@@ -2,6 +2,12 @@
 
 一套轻量、零依赖的 Windows PowerShell 通知工具，采用 **Material Design 3** 白色圆角卡片风格，内置平滑多卡片堆叠动画、剪贴板快捷编辑、本地通知记录和温和提示音。
 
+## 界面预览
+
+| 剪贴板通知卡片 | 剪贴板编辑窗口 | MD3 通知记录 |
+| :---: | :---: | :---: |
+| <img src="screenshots/notification-card.png" alt="剪贴板通知卡片" width="300"> | <img src="screenshots/clipboard-editor.png" alt="剪贴板编辑窗口" width="230"> | <img src="screenshots/notification-history.png" alt="MD3 通知记录窗口" width="230"> |
+
 ## 功能亮点
 
 - **MD3 通知卡片**：高分屏清晰渲染（WPF + `SetProcessDPIAware`），支持 `BottomRight` / `TopRight` / `TopCenter` 三种位置，悬停暂停消失、点击关闭。
