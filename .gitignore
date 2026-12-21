@@ -1,0 +1,6 @@
+# 个人配置与本地数据（请勿提交到仓库）
+md3_config.json
+notify_history.json
+editor_state.json
+run_hidden.vbs
+*.log
