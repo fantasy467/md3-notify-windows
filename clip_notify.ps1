@@ -69,6 +69,31 @@ $easeIn.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseIn
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
 
+# 加载自定义 MD3 图标（同目录 app_icon.ico）
+$AppIconPath = Join-Path $PSScriptRoot "app_icon.ico"
+$script:trayIconObj = $null
+$script:wpfIcon = $null
+if (Test-Path -LiteralPath $AppIconPath -PathType Leaf) {
+    try {
+        $script:trayIconObj = New-Object System.Drawing.Icon($AppIconPath)
+        $icoStream = [System.IO.File]::OpenRead($AppIconPath)
+        try {
+            $decoder = New-Object System.Windows.Media.Imaging.IconBitmapDecoder(
+                $icoStream,
+                [System.Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat,
+                [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+            )
+            $bestFrame = $decoder.Frames | Sort-Object PixelWidth -Descending | Select-Object -First 1
+            if ($bestFrame) {
+                $bestFrame.Freeze()
+                $script:wpfIcon = $bestFrame
+            }
+        } finally {
+            $icoStream.Dispose()
+        }
+    } catch {}
+}
+
 $script:soundMuted = $false
 $script:activeToasts = New-Object 'System.Collections.Generic.List[object]'
 
@@ -299,15 +324,41 @@ function Dismiss-Toast {
 
 $EditorStateFile = Join-Path $PSScriptRoot "editor_state.json"
 
+function Read-WindowState {
+    if (Test-Path -LiteralPath $EditorStateFile) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($EditorStateFile, [System.Text.Encoding]::UTF8)
+            if ($raw) { return ($raw | ConvertFrom-Json) }
+        } catch {}
+    }
+    return $null
+}
+
+function Write-WindowState {
+    param([hashtable]$Updates)
+    try {
+        $existing = Read-WindowState
+        $data = [ordered]@{}
+        if ($existing) {
+            foreach ($p in $existing.PSObject.Properties) {
+                $data[$p.Name] = $p.Value
+            }
+        }
+        foreach ($k in $Updates.Keys) {
+            $data[$k] = $Updates[$k]
+        }
+        $json = ([pscustomobject]$data) | ConvertTo-Json
+        [System.IO.File]::WriteAllText($EditorStateFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {}
+}
+
 function Get-EditorSize {
     $defW = 440.0
     $defH = 520.0
-    if (Test-Path -LiteralPath $EditorStateFile) {
-        try {
-            $st = Get-Content -LiteralPath $EditorStateFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($st.Width -and [double]$st.Width -ge 340)   { $defW = [double]$st.Width }
-            if ($st.Height -and [double]$st.Height -ge 320) { $defH = [double]$st.Height }
-        } catch {}
+    $st = Read-WindowState
+    if ($st) {
+        if ($st.Width -and [double]$st.Width -ge 340)   { $defW = [double]$st.Width }
+        if ($st.Height -and [double]$st.Height -ge 320) { $defH = [double]$st.Height }
     }
     $wa = [System.Windows.SystemParameters]::WorkArea
     $defW = [Math]::Min($defW, [Math]::Max(340.0, $wa.Width - 40))
@@ -317,14 +368,34 @@ function Get-EditorSize {
 
 function Save-EditorSize {
     param([double]$Width, [double]$Height)
-    try {
-        if ($Width -lt 340 -or $Height -lt 320) { return }
-        $obj = [pscustomobject]@{
-            Width  = [Math]::Round($Width)
-            Height = [Math]::Round($Height)
-        }
-        [System.IO.File]::WriteAllText($EditorStateFile, ($obj | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
-    } catch {}
+    if ($Width -lt 340 -or $Height -lt 320) { return }
+    Write-WindowState @{
+        Width  = [Math]::Round($Width)
+        Height = [Math]::Round($Height)
+    }
+}
+
+function Get-HistorySize {
+    $defW = 470.0
+    $defH = 620.0
+    $st = Read-WindowState
+    if ($st) {
+        if ($st.HistoryWidth -and [double]$st.HistoryWidth -ge 380)   { $defW = [double]$st.HistoryWidth }
+        if ($st.HistoryHeight -and [double]$st.HistoryHeight -ge 420) { $defH = [double]$st.HistoryHeight }
+    }
+    $wa = [System.Windows.SystemParameters]::WorkArea
+    $defW = [Math]::Min($defW, [Math]::Max(380.0, $wa.Width - 40))
+    $defH = [Math]::Min($defH, [Math]::Max(420.0, $wa.Height - 40))
+    return @{ Width = [Math]::Round($defW); Height = [Math]::Round($defH) }
+}
+
+function Save-HistorySize {
+    param([double]$Width, [double]$Height)
+    if ($Width -lt 380 -or $Height -lt 420) { return }
+    Write-WindowState @{
+        HistoryWidth  = [Math]::Round($Width)
+        HistoryHeight = [Math]::Round($Height)
+    }
 }
 
 function Show-ClipboardEditor {
@@ -490,6 +561,7 @@ function Show-ClipboardEditor {
         }
     }.GetNewClosure())
 
+    if ($script:wpfIcon) { $ew.Icon = $script:wpfIcon }
     $ew.Show()
     $ew.Activate() | Out-Null
     $box.Focus() | Out-Null
@@ -581,7 +653,8 @@ function Show-Md3Toast {
 
 # ===== 通知记录（保存在同目录 notify_history.json）=====
 $HistoryMaxItems = 200
-$HistoryFile = Join-Path $PSScriptRoot "notify_history.json"
+$ScriptBaseDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+$HistoryFile = Join-Path $ScriptBaseDir "notify_history.json"
 $script:historyList = New-Object 'System.Collections.Generic.List[object]'
 $script:historyWindow = $null
 $script:historyFilter = "all"
@@ -589,31 +662,54 @@ $script:suppressNextClipToast = $false
 
 function Load-History {
     $script:historyList.Clear()
-    if (-not (Test-Path -LiteralPath $HistoryFile)) { return }
+    if (-not (Test-Path -LiteralPath $HistoryFile -PathType Leaf)) { return }
     try {
-        $raw = Get-Content -LiteralPath $HistoryFile -Raw -Encoding UTF8
+        $raw = [System.IO.File]::ReadAllText($HistoryFile, [System.Text.Encoding]::UTF8)
         if ([string]::IsNullOrWhiteSpace($raw)) { return }
-        $parsed = $raw | ConvertFrom-Json
-        foreach ($item in @($parsed)) {
-            if ($null -ne $item -and $item.Title) {
+        $parsed = $raw.TrimStart([char]0xFEFF) | ConvertFrom-Json
+        if ($null -eq $parsed) { return }
+        $items = if ($parsed -is [System.Array]) { $parsed } else { @($parsed) }
+        foreach ($item in $items) {
+            if ($null -ne $item -and ($item.Title -or $item.Body)) {
                 $script:historyList.Add([pscustomobject]@{
                     Time  = [string]$item.Time
-                    Kind  = [string]$item.Kind
+                    Kind  = if ($item.Kind) { [string]$item.Kind } else { "notif" }
                     Title = [string]$item.Title
                     Body  = [string]$item.Body
                     Full  = if ($item.Full) { [string]$item.Full } else { [string]$item.Body }
                 })
             }
         }
-    } catch {}
+    } catch {
+        try {
+            $errLine = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Load-History error: $($_.Exception.Message)`r`n"
+            [System.IO.File]::AppendAllText((Join-Path $ScriptBaseDir "history_error.log"), $errLine, [System.Text.Encoding]::UTF8)
+        } catch {}
+    }
 }
 
 function Save-History {
     try {
-        $json = ConvertTo-Json -InputObject @($script:historyList) -Depth 3
-        if (-not $json) { $json = "[]" }
-        [System.IO.File]::WriteAllText($HistoryFile, $json, (New-Object System.Text.UTF8Encoding($false)))
-    } catch {}
+        $arr = $script:historyList.ToArray()
+        if ($arr.Count -eq 0) {
+            $json = "[]"
+        } else {
+            $json = ConvertTo-Json -InputObject $arr -Depth 4
+            if (-not $json) {
+                $json = "[]"
+            } elseif ($arr.Count -eq 1 -and -not $json.TrimStart().StartsWith('[')) {
+                $json = "[$json]"
+            }
+        }
+        $tmp = "$HistoryFile.tmp"
+        [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $tmp -Destination $HistoryFile -Force
+    } catch {
+        try {
+            $errLine = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] Save-History error: $($_.Exception.Message)`r`n"
+            [System.IO.File]::AppendAllText((Join-Path $ScriptBaseDir "history_error.log"), $errLine, [System.Text.Encoding]::UTF8)
+        } catch {}
+    }
 }
 
 function Add-HistoryItem {
@@ -644,15 +740,27 @@ function Refresh-HistoryView {
     if (-not $script:historyWindow) { return }
     $panel = $script:historyWindow.FindName("ItemsPanel")
     $countTxt = $script:historyWindow.FindName("CountText")
-    $emptyTxt = $script:historyWindow.FindName("EmptyText")
+    $badgeTxt = $script:historyWindow.FindName("BadgeText")
+    $emptyBox = $script:historyWindow.FindName("EmptyState")
     $btnAll = $script:historyWindow.FindName("TabAll")
     $btnNotif = $script:historyWindow.FindName("TabNotif")
     $btnClip = $script:historyWindow.FindName("TabClip")
+    $actionStyle = $script:historyWindow.FindResource("Md3ActionBtn")
 
-    $activeBg = $brushConverter.ConvertFromString("#D3E3FD")
-    $activeFg = $brushConverter.ConvertFromString("#0B57D0")
-    $idleBg   = $brushConverter.ConvertFromString("#F1F3F4")
-    $idleFg   = $brushConverter.ConvertFromString("#444746")
+    $activeBg     = $brushConverter.ConvertFromString("#C2E7FF")
+    $activeFg     = $brushConverter.ConvertFromString("#001D35")
+    $activeBorder = $brushConverter.ConvertFromString("#C2E7FF")
+    $idleBg       = $brushConverter.ConvertFromString("#FFFFFF")
+    $idleFg       = $brushConverter.ConvertFromString("#444746")
+    $idleBorder   = $brushConverter.ConvertFromString("#DCE1EA")
+
+    $totalCount = $script:historyList.Count
+    $notifCount = @($script:historyList | Where-Object { $_.Kind -eq "notif" }).Count
+    $clipCount  = @($script:historyList | Where-Object { $_.Kind -eq "clip" }).Count
+
+    $btnAll.Content   = "全部 · $totalCount"
+    $btnNotif.Content = "手机通知 · $notifCount"
+    $btnClip.Content  = "剪贴板 · $clipCount"
 
     foreach ($pair in @(
         @($btnAll,   "all"),
@@ -660,11 +768,13 @@ function Refresh-HistoryView {
         @($btnClip,  "clip")
     )) {
         if ($script:historyFilter -eq $pair[1]) {
-            $pair[0].Background = $activeBg
-            $pair[0].Foreground = $activeFg
+            $pair[0].Background  = $activeBg
+            $pair[0].Foreground  = $activeFg
+            $pair[0].BorderBrush = $activeBorder
         } else {
-            $pair[0].Background = $idleBg
-            $pair[0].Foreground = $idleFg
+            $pair[0].Background  = $idleBg
+            $pair[0].Foreground  = $idleFg
+            $pair[0].BorderBrush = $idleBorder
         }
     }
 
@@ -672,21 +782,43 @@ function Refresh-HistoryView {
     $items = @($script:historyList | Where-Object {
         $script:historyFilter -eq "all" -or $_.Kind -eq $script:historyFilter
     })
+    $badgeTxt.Text = "$($items.Count) 条"
     $countTxt.Text = "共 $($items.Count) 条（最多保留 $HistoryMaxItems 条）"
-    $emptyTxt.Visibility = if ($items.Count -eq 0) {
+    $emptyBox.Visibility = if ($items.Count -eq 0) {
         [System.Windows.Visibility]::Visible
     } else {
         [System.Windows.Visibility]::Collapsed
     }
 
+    $cardBg          = $brushConverter.ConvertFromString("#FFFFFF")
+    $cardBorder      = $brushConverter.ConvertFromString("#E3E7EF")
+    $cardHoverBorder = $brushConverter.ConvertFromString("#A8C7FA")
+    $editBg          = $brushConverter.ConvertFromString("#E8F0FE")
+    $editFg          = $brushConverter.ConvertFromString("#0B57D0")
+    $copyBg          = $brushConverter.ConvertFromString("#F1F4F9")
+    $copyFg          = $brushConverter.ConvertFromString("#1F1F1F")
+    $copiedBg        = $brushConverter.ConvertFromString("#E6F4EA")
+    $copiedFg        = $brushConverter.ConvertFromString("#137333")
+    $timeFg          = $brushConverter.ConvertFromString("#747775")
+    $titleFg         = $brushConverter.ConvertFromString("#1F1F1F")
+    $bodyFg          = $brushConverter.ConvertFromString("#444746")
+
     foreach ($it in $items) {
         $card = New-Object System.Windows.Controls.Border
-        $card.Background = $brushConverter.ConvertFromString("#FFFFFF")
-        $card.BorderBrush = $brushConverter.ConvertFromString("#E8EAED")
+        $card.Background = $cardBg
+        $card.BorderBrush = $cardBorder
         $card.BorderThickness = New-Object System.Windows.Thickness(1)
-        $card.CornerRadius = New-Object System.Windows.CornerRadius(14)
-        $card.Padding = New-Object System.Windows.Thickness(12, 10, 12, 10)
-        $card.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
+        $card.CornerRadius = New-Object System.Windows.CornerRadius(18)
+        $card.Padding = New-Object System.Windows.Thickness(14, 12, 14, 12)
+        $card.Margin = New-Object System.Windows.Thickness(0, 0, 0, 9)
+        $card.Add_MouseEnter({
+            param($sender, $e)
+            $sender.BorderBrush = $cardHoverBorder
+        }.GetNewClosure())
+        $card.Add_MouseLeave({
+            param($sender, $e)
+            $sender.BorderBrush = $cardBorder
+        }.GetNewClosure())
 
         $grid = New-Object System.Windows.Controls.Grid
         $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = [System.Windows.GridLength]::Auto
@@ -697,12 +829,12 @@ function Refresh-HistoryView {
         [void]$grid.ColumnDefinitions.Add($c2)
 
         $dot = New-Object System.Windows.Controls.Border
-        $dot.Width = 28; $dot.Height = 28
-        $dot.CornerRadius = New-Object System.Windows.CornerRadius(14)
+        $dot.Width = 32; $dot.Height = 32
+        $dot.CornerRadius = New-Object System.Windows.CornerRadius(16)
         $dot.VerticalAlignment = [System.Windows.VerticalAlignment]::Top
-        $dot.Margin = New-Object System.Windows.Thickness(0, 2, 10, 0)
+        $dot.Margin = New-Object System.Windows.Thickness(0, 1, 12, 0)
         $path = New-Object System.Windows.Shapes.Path
-        $path.Width = 14; $path.Height = 14
+        $path.Width = 15; $path.Height = 15
         $path.Stretch = [System.Windows.Media.Stretch]::Uniform
         $path.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
         $path.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
@@ -724,16 +856,16 @@ function Refresh-HistoryView {
         $timeBlock = New-Object System.Windows.Controls.TextBlock
         $timeBlock.Text = $it.Time
         $timeBlock.FontSize = 11
-        $timeBlock.Foreground = $brushConverter.ConvertFromString("#80868B")
-        $timeBlock.Margin = New-Object System.Windows.Thickness(8, 1, 0, 0)
+        $timeBlock.Foreground = $timeFg
+        $timeBlock.Margin = New-Object System.Windows.Thickness(8, 2, 0, 0)
         [System.Windows.Controls.DockPanel]::SetDock($timeBlock, [System.Windows.Controls.Dock]::Right)
         [void]$head.Children.Add($timeBlock)
 
         $titleBlock = New-Object System.Windows.Controls.TextBlock
         $titleBlock.Text = $it.Title
-        $titleBlock.FontSize = 13
+        $titleBlock.FontSize = 13.5
         $titleBlock.FontWeight = [System.Windows.FontWeights]::SemiBold
-        $titleBlock.Foreground = $brushConverter.ConvertFromString("#1F1F1F")
+        $titleBlock.Foreground = $titleFg
         $titleBlock.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
         [void]$head.Children.Add($titleBlock)
         [void]$sp.Children.Add($head)
@@ -742,11 +874,11 @@ function Refresh-HistoryView {
             $bodyBlock = New-Object System.Windows.Controls.TextBlock
             $bodyBlock.Text = $it.Body
             $bodyBlock.FontSize = 12.5
-            $bodyBlock.Foreground = $brushConverter.ConvertFromString("#444746")
+            $bodyBlock.Foreground = $bodyFg
             $bodyBlock.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $bodyBlock.MaxHeight = 96
             $bodyBlock.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
-            $bodyBlock.Margin = New-Object System.Windows.Thickness(0, 3, 0, 0)
+            $bodyBlock.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
             [void]$sp.Children.Add($bodyBlock)
         }
         [System.Windows.Controls.Grid]::SetColumn($sp, 1)
@@ -756,18 +888,15 @@ function Refresh-HistoryView {
         $btnPanel = New-Object System.Windows.Controls.StackPanel
         $btnPanel.Orientation = [System.Windows.Controls.Orientation]::Horizontal
         $btnPanel.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
-        $btnPanel.Margin = New-Object System.Windows.Thickness(8, 0, 0, 0)
+        $btnPanel.Margin = New-Object System.Windows.Thickness(10, 0, 0, 0)
 
         $editBtn = New-Object System.Windows.Controls.Button
+        $editBtn.Style = $actionStyle
         $editBtn.Content = "编辑"
         $editBtn.Tag = $copyText
-        $editBtn.FontSize = 11.5
-        $editBtn.Padding = New-Object System.Windows.Thickness(8, 4, 8, 4)
         $editBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 0)
-        $editBtn.Background = $brushConverter.ConvertFromString("#E8F0FE")
-        $editBtn.Foreground = $brushConverter.ConvertFromString("#0B57D0")
-        $editBtn.BorderThickness = New-Object System.Windows.Thickness(0)
-        $editBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+        $editBtn.Background = $editBg
+        $editBtn.Foreground = $editFg
         $editBtn.Add_Click({
             param($sender, $e)
             Show-ClipboardEditor -InitialText ([string]$sender.Tag)
@@ -775,15 +904,12 @@ function Refresh-HistoryView {
         [void]$btnPanel.Children.Add($editBtn)
 
         $copyBtn = New-Object System.Windows.Controls.Button
+        $copyBtn.Style = $actionStyle
         $copyBtn.Content = "复制"
         $copyBtn.Tag = $copyText
-        $copyBtn.FontSize = 11.5
-        $copyBtn.Padding = New-Object System.Windows.Thickness(9, 4, 9, 4)
         $copyBtn.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
-        $copyBtn.Background = $brushConverter.ConvertFromString("#F1F3F4")
-        $copyBtn.Foreground = $brushConverter.ConvertFromString("#1F1F1F")
-        $copyBtn.BorderThickness = New-Object System.Windows.Thickness(0)
-        $copyBtn.Cursor = [System.Windows.Input.Cursors]::Hand
+        $copyBtn.Background = $copyBg
+        $copyBtn.Foreground = $copyFg
         $copyBtn.Add_Click({
             param($sender, $e)
             try {
@@ -792,8 +918,10 @@ function Refresh-HistoryView {
                 $script:lastText = $val
                 [System.Windows.Forms.Clipboard]::SetText($val)
                 $sender.Content = "已复制"
+                $sender.Background = $copiedBg
+                $sender.Foreground = $copiedFg
             } catch {}
-        })
+        }.GetNewClosure())
         [void]$btnPanel.Children.Add($copyBtn)
         [System.Windows.Controls.Grid]::SetColumn($btnPanel, 2)
         [void]$grid.Children.Add($btnPanel)
@@ -809,19 +937,114 @@ function Show-HistoryWindow {
         $script:historyWindow.Activate() | Out-Null
         return
     }
+    $savedHistorySize = Get-HistorySize
+    $hwWidth = $savedHistorySize.Width
+    $hwHeight = $savedHistorySize.Height
     [xml]$hx = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="MD3 通知记录"
-        Width="470" Height="620"
+        Width="$hwWidth" Height="$hwHeight"
         MinWidth="380" MinHeight="420"
-        Background="#F6F8FC"
+        Background="#F3F6FC"
         WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft YaHei UI, Microsoft YaHei"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="ClearType"
         UseLayoutRounding="True">
-    <Grid Margin="16">
+    <Window.Resources>
+        <Style x:Key="Md3Chip" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="15,7"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="16"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.76"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Md3ActionBtn" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="14"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.72"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="{x:Type ScrollBar}">
+            <Setter Property="Width" Value="7"/>
+            <Setter Property="MinWidth" Value="7"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ScrollBar}">
+                        <Grid Background="Transparent" Margin="2,4,0,4">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="ThumbBd" Background="#CBD2DF" CornerRadius="3.5"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ThumbBd" Property="Background" Value="#9AA3B2"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="18,16,18,14">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -829,43 +1052,63 @@ function Show-HistoryWindow {
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="通知与剪贴板记录" FontSize="17" FontWeight="SemiBold" Foreground="#1F1F1F"/>
-            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                <Button Name="TabAll"   Content="全部"     Padding="14,6" Margin="0,0,8,0" BorderThickness="0" FontSize="12.5" FontWeight="SemiBold" Cursor="Hand"/>
-                <Button Name="TabNotif" Content="手机通知" Padding="14,6" Margin="0,0,8,0" BorderThickness="0" FontSize="12.5" FontWeight="SemiBold" Cursor="Hand"/>
-                <Button Name="TabClip"  Content="剪贴板"   Padding="14,6" Margin="0,0,8,0" BorderThickness="0" FontSize="12.5" FontWeight="SemiBold" Cursor="Hand"/>
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="32" Height="32" CornerRadius="16" Background="#D3E3FD" Margin="0,0,10,0">
+                        <Path Width="16" Height="16" Stretch="Uniform" Fill="#0B57D0"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Data="M12,22 C13.1,22 14,21.1 14,20 L10,20 C10,21.1 10.9,22 12,22 Z M18,16 L18,11 C18,7.93 16.36,5.36 13.5,4.68 L13.5,4 C13.5,3.17 12.83,2.5 12,2.5 C11.17,2.5 10.5,3.17 10.5,4 L10.5,4.68 C7.63,5.36 6,7.92 6,11 L6,16 L4,18 L4,19 L20,19 L20,18 L18,16 Z"/>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="通知与剪贴板记录" FontSize="17" FontWeight="SemiBold" Foreground="#1F1F1F"/>
+                    </StackPanel>
+                </StackPanel>
+                <Border DockPanel.Dock="Right" Background="#E8F0FE" CornerRadius="12" Padding="10,4" VerticalAlignment="Center">
+                    <TextBlock Name="BadgeText" Text="0 条" FontSize="11.5" FontWeight="SemiBold" Foreground="#0B57D0"/>
+                </Border>
+            </DockPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <Button Name="TabAll"   Style="{StaticResource Md3Chip}" Content="全部"     Margin="0,0,8,0"/>
+                <Button Name="TabNotif" Style="{StaticResource Md3Chip}" Content="手机通知" Margin="0,0,8,0"/>
+                <Button Name="TabClip"  Style="{StaticResource Md3Chip}" Content="剪贴板"   Margin="0,0,0,0"/>
             </StackPanel>
         </StackPanel>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
             <Grid>
                 <StackPanel Name="ItemsPanel"/>
-                <TextBlock Name="EmptyText"
-                           Text="暂无记录"
-                           FontSize="13.5"
-                           Foreground="#80868B"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           Margin="0,60,0,0"
-                           Visibility="Collapsed"/>
+                <StackPanel Name="EmptyState"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Margin="0,56,0,0"
+                            Visibility="Collapsed">
+                    <Border Width="52" Height="52" CornerRadius="26" Background="#E8ECF3" HorizontalAlignment="Center" Margin="0,0,0,10">
+                        <Path Width="22" Height="22" Stretch="Uniform" Fill="#747775"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Data="M12,22 C13.1,22 14,21.1 14,20 L10,20 C10,21.1 10.9,22 12,22 Z M18,16 L18,11 C18,7.93 16.36,5.36 13.5,4.68 L13.5,4 C13.5,3.17 12.83,2.5 12,2.5 C11.17,2.5 10.5,3.17 10.5,4 L10.5,4.68 C7.63,5.36 6,7.92 6,11 L6,16 L4,18 L4,19 L20,19 L20,18 L18,16 Z"/>
+                    </Border>
+                    <TextBlock Text="暂无记录" FontSize="14" FontWeight="SemiBold" Foreground="#444746" HorizontalAlignment="Center"/>
+                    <TextBlock Text="新通知或复制内容会自动保存在这里" FontSize="12" Foreground="#747775" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                </StackPanel>
             </Grid>
         </ScrollViewer>
 
         <DockPanel Grid.Row="2" Margin="0,12,0,0">
             <Button Name="ClearBtn"
+                    Style="{StaticResource Md3ActionBtn}"
                     Content="清空记录"
                     DockPanel.Dock="Right"
-                    Padding="12,6"
+                    Padding="15,7"
                     FontSize="12"
                     Background="#FCE8E6"
-                    Foreground="#C5221F"
-                    BorderThickness="0"
-                    Cursor="Hand"/>
+                    Foreground="#B3261E"/>
             <TextBlock Name="CountText"
                        Text=""
                        FontSize="12"
                        Foreground="#5F6368"
-                       VerticalAlignment="Center"/>
+                       VerticalAlignment="Center"
+                       Margin="2,0,0,0"/>
         </DockPanel>
     </Grid>
 </Window>
@@ -882,10 +1125,16 @@ function Show-HistoryWindow {
         Save-History
         Refresh-HistoryView
     })
+    $hw.Add_Closing({
+        if ($hw.WindowState -eq [System.Windows.WindowState]::Normal) {
+            Save-HistorySize -Width $hw.ActualWidth -Height $hw.ActualHeight
+        }
+    }.GetNewClosure())
     $hw.Add_Closed({
         $script:historyWindow = $null
     })
 
+    if ($script:wpfIcon) { $hw.Icon = $script:wpfIcon }
     Refresh-HistoryView
     $hw.Show()
 }
@@ -954,7 +1203,7 @@ function Close-AllToasts {
 
 # 托盘图标 + 右键菜单
 $notify = New-Object System.Windows.Forms.NotifyIcon
-$notify.Icon = [System.Drawing.SystemIcons]::Information
+$notify.Icon = if ($script:trayIconObj) { $script:trayIconObj } else { [System.Drawing.SystemIcons]::Information }
 $notify.Text = "MD3 剪贴板与手机通知"
 $notify.Visible = $true
 
@@ -963,7 +1212,12 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $historyItem = New-Object System.Windows.Forms.ToolStripMenuItem("查看通知记录")
 $historyItem.Font = New-Object System.Drawing.Font($historyItem.Font, [System.Drawing.FontStyle]::Bold)
 $historyItem.Add_Click({ Show-HistoryWindow })
-$notify.Add_DoubleClick({ Show-HistoryWindow })
+$notify.Add_MouseClick({
+    param($sender, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        Show-HistoryWindow
+    }
+})
 
 $pauseClipItem = New-Object System.Windows.Forms.ToolStripMenuItem("暂停剪贴板通知")
 $pauseClipItem.Add_Click({
