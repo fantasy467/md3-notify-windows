@@ -20,7 +20,16 @@
 - Windows 10 / 11（使用系统自带的 **PowerShell 5.1 + WPF**，无需安装额外运行库）
 - *可选*：如需手机通知转发、跨端剪贴板同步和右键发送文件，请安装电脑端和手机端 **KDE Connect** 并完成配对（并确保 Windows 通知中心允许 KDE Connect 通知）。
 
-## 一键安装（零配置）
+## 安装方式
+
+### 方式一：安装包（推荐）
+前往 [Releases](https://github.com/fantasy467/md3-notify-windows/releases) 下载最新的 `MD3Notify-Setup-vX.Y.exe`，双击安装即可：
+- 默认安装到 `%LOCALAPPDATA%\MD3Notify`（**无需管理员权限**）。
+- **覆盖升级**时自动先停止旧进程，并完整保留你的 `md3_config.json`、`notify_history.json` 和 `editor_state.json`。
+- 自动添加开机自启与右键「发送到手机」，安装完成自动后台启动。
+- 可直接在 Windows **设置 → 应用** 中一键卸载。
+
+### 方式二：免安装压缩包（脚本版）
 
 1. 将本项目解压到任意固定目录（例如 `D:\MD3Notify`）。
 2. **双击运行 `一键安装.bat`**（会自动创建配置文件、识别已配对的 KDE Connect 手机、添加开机自启与右键「发送到手机」，并立即静默启动）。
