@@ -45,6 +45,15 @@ jobs:
           if (-not (Test-Path $iscc)) {
             throw "ISCC.exe not found after installation"
           }
+          $langDir = "C:\Program Files (x86)\Inno Setup 6\Languages"
+          $zhIsl = Join-Path $langDir "ChineseSimplified.isl"
+          if (-not (Test-Path $zhIsl)) {
+            New-Item -ItemType Directory -Force -Path $langDir | Out-Null
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" -OutFile $zhIsl -UseBasicParsing
+          }
+          if (-not (Test-Path $zhIsl) -or (Get-Item $zhIsl).Length -lt 1000) {
+            throw "ChineseSimplified.isl missing or invalid"
+          }
           echo "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build installer (.exe)
