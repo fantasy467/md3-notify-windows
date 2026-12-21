@@ -2,7 +2,7 @@
 
 一套轻量、零依赖的 Windows PowerShell 通知工具，采用 **Material Design 3** 白色圆角卡片风格，内置平滑多卡片堆叠动画、剪贴板快捷编辑、本地通知记录和温和提示音。
 
-> **推荐使用 [Shizuku 版 KDE Connect（Android）](https://github.com/fantasy467/kdeconnect-android-shizuku)**：支持 Android 10+ 通过 Shizuku 在后台自动同步剪贴板，保留 KDE Connect 的全部常规功能，与本项目的通知转发和跨端剪贴板体验更搭；电脑端仍使用官方 Windows 版 KDE Connect。
+> **推荐使用 [Shizuku 版 KDE Connect（Android）](https://github.com/fantasy467/kdeconnect-android-shizuku)**：支持 Android 10+ 通过 Shizuku 在后台自动同步剪贴板，保留 KDE Connect 的全部常规功能，与本项目的通知转发和跨端剪贴板体验更搭；电脑端仍使用[官方 Windows 版 KDE Connect](https://github.com/KDE/kdeconnect-kde)。
 
 ## 界面预览
 
@@ -26,7 +26,7 @@
 ## 环境要求
 
 - Windows 10 / 11（使用系统自带的 **PowerShell 5.1 + WPF**，无需安装额外运行库）
-- *可选*：如需手机通知转发、跨端剪贴板同步和右键发送文件，请安装电脑端 KDE Connect 与手机端 **[Shizuku 版 KDE Connect](https://github.com/fantasy467/kdeconnect-android-shizuku)**（推荐，支持 Android 10+ 后台剪贴板同步）并完成配对（并确保 Windows 通知中心允许 KDE Connect 通知）。
+- *可选*：如需手机通知转发、跨端剪贴板同步和右键发送文件，请安装[电脑端 KDE Connect](https://github.com/KDE/kdeconnect-kde)与手机端 **[Shizuku 版 KDE Connect](https://github.com/fantasy467/kdeconnect-android-shizuku)**（推荐，支持 Android 10+ 后台剪贴板同步）并完成配对（并确保 Windows 通知中心允许[KDE Connect](https://github.com/KDE/kdeconnect-kde)通知）。
 
 ## 安装方式
 
