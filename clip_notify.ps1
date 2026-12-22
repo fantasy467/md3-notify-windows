@@ -201,11 +201,11 @@ function Build-ToastWindow {
                 <TextBlock Name="BodyText"
                            FontFamily="$Md3FontFamily"
                            FontWeight="Normal"
-                           FontSize="$($script:Md3Type.BodySmall)"
+                           FontSize="$($script:Md3Type.BodyMedium)"
                            Foreground="$($t.onSurfaceVariant)"
                            TextWrapping="Wrap"
                            MaxHeight="280"
-                           LineHeight="18"
+                           LineHeight="20"
                            TextTrimming="CharacterEllipsis"/>
             </StackPanel>
         </Grid>
@@ -853,7 +853,7 @@ function Refresh-HistoryView {
         if ($it.Body) {
             $bodyBlock = New-Object System.Windows.Controls.TextBlock
             $bodyBlock.Text = $it.Body
-            $bodyBlock.FontSize = $script:Md3Type.BodySmall
+            $bodyBlock.FontSize = $script:Md3Type.BodyMedium
             $bodyBlock.Foreground = $bodyFg
             $bodyBlock.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $bodyBlock.MaxHeight = 96

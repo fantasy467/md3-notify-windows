@@ -146,7 +146,7 @@ $md3ResXml
                                TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="SubText"
                                Text="正在检测设备连接状态..."
-                               FontSize="$($script:Md3Type.BodySmall)"
+                               FontSize="$($script:Md3Type.BodyMedium)"
                                Foreground="$($t.onSurfaceVariant)"
                                Margin="0,3,0,0"
                                TextWrapping="Wrap"
