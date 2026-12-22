@@ -29,16 +29,17 @@ if (Test-Path -LiteralPath $cfgFile) {
 }
 
 # 统一 MD3 主题、色板、Per-Monitor V2 DPI、多屏工作区与动效库
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
 . (Join-Path $PSScriptRoot 'md3_theme.ps1')
 Enable-Md3PerMonitorDpi
 $t = Update-Md3Theme
 $Md3FontFamily = Get-Md3FontFamilyString
 $md3ResXml = Get-Md3ResourcesXml
-
-Add-Type -AssemblyName PresentationFramework
-Add-Type -AssemblyName PresentationCore
-Add-Type -AssemblyName WindowsBase
 
 function Format-FileSize([long]$bytes) {
     if ($bytes -ge 1GB) { return ('{0:N2} GB' -f ($bytes / 1GB)) }

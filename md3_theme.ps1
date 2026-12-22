@@ -1,6 +1,12 @@
 ﻿# MD3 Unified Theme, Token, DPI, Multi-Monitor, State-Layer & Motion Library
 # Shared by clip_notify.ps1 and send_to_phone.ps1 (PowerShell 5.1 + WPF)
 
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
 if (-not ("Md3Native.DpiHelper" -as [type])) {
     Add-Type -TypeDefinition @"
 using System;
@@ -211,6 +217,9 @@ function Update-Md3Theme {
 
 function Get-Md3Brush {
     param([string]$Role)
+    if (-not $script:Md3BrushConverter) {
+        $script:Md3BrushConverter = New-Object System.Windows.Media.BrushConverter
+    }
     $hex = $script:Md3Theme[$Role]
     if (-not $hex) { $hex = $Role }
     return $script:Md3BrushConverter.ConvertFromString($hex)

@@ -43,14 +43,14 @@ public static class NativeMethods {
     public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 }
 "@
-. (Join-Path $PSScriptRoot "md3_theme.ps1")
-Enable-Md3PerMonitorDpi
-
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+
+. (Join-Path $PSScriptRoot "md3_theme.ps1")
+Enable-Md3PerMonitorDpi
 
 $brushConverter = $script:Md3BrushConverter
 $ClipBg = Get-Md3Brush "primaryContainer"
