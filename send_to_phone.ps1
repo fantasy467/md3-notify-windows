@@ -28,16 +28,13 @@ if (Test-Path -LiteralPath $cfgFile) {
     } catch {}
 }
 
-# 启用高 DPI 清晰渲染
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class WinDpi {
-    [DllImport("user32.dll")]
-    public static extern bool SetProcessDPIAware();
-}
-"@ -ErrorAction SilentlyContinue
-try { [WinDpi]::SetProcessDPIAware() | Out-Null } catch {}
+# 统一 MD3 主题、色板、Per-Monitor V2 DPI、多屏工作区与动效库
+Add-Type -AssemblyName System.Windows.Forms
+. (Join-Path $PSScriptRoot 'md3_theme.ps1')
+Enable-Md3PerMonitorDpi
+$t = Update-Md3Theme
+$Md3FontFamily = Get-Md3FontFamilyString
+$md3ResXml = Get-Md3ResourcesXml
 
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
@@ -101,21 +98,28 @@ if ($Files) {
         ShowInTaskbar="False"
         SizeToContent="WidthAndHeight"
         ResizeMode="NoResize"
-        FontFamily="Microsoft YaHei UI, Microsoft YaHei"
-        TextOptions.TextFormattingMode="Display"
+        FontFamily="$Md3FontFamily"
+        TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="ClearType"
         UseLayoutRounding="True"
-        SnapsToDevicePixels="True">
+        SnapsToDevicePixels="True"
+        Opacity="0">
+    <Window.Resources>
+$md3ResXml
+    </Window.Resources>
     <Border x:Name="CardBorder"
             Margin="16"
-            Background="#FFFFFF"
-            BorderBrush="#E0E3EB"
+            Background="$($t.surfaceContainerLowest)"
+            BorderBrush="$($t.outlineVariant)"
             BorderThickness="1"
-            CornerRadius="$CornerRadius"
+            CornerRadius="$($script:Md3Shape.Card)"
             Width="430"
-            Padding="18,15,18,15">
+            Padding="18,16,18,16">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="SlideTransform" X="0" Y="0"/>
+        </Border.RenderTransform>
         <Border.Effect>
-            <DropShadowEffect Color="#1A2030" BlurRadius="22" ShadowDepth="4" Opacity="0.14"/>
+            <DropShadowEffect Color="$($t.shadowColor)" BlurRadius="20" ShadowDepth="4" Opacity="$($t.shadowOpacity)"/>
         </Border.Effect>
         <StackPanel>
             <Grid>
@@ -126,63 +130,55 @@ if ($Files) {
                 </Grid.ColumnDefinitions>
 
                 <Border x:Name="Badge"
-                        Width="34" Height="34"
-                        CornerRadius="17"
-                        Background="#E8F0FE"
+                        Width="40" Height="40"
+                        CornerRadius="20"
+                        Background="$($t.primaryContainer)"
                         VerticalAlignment="Top"
-                        Margin="0,1,12,0">
-                    <TextBlock x:Name="BadgeText"
-                               Text="↑"
-                               FontSize="16"
-                               FontWeight="SemiBold"
-                               Foreground="#1A73E8"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"/>
-                </Border>
+                        Margin="0,0,12,0"/>
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="TitleText"
                                Text="正在发送到 My Phone"
-                               FontSize="14.5"
+                               FontSize="$($script:Md3Type.TitleSmall)"
                                FontWeight="SemiBold"
-                               Foreground="#1F1F1F"
+                               Foreground="$($t.onSurface)"
                                TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="SubText"
                                Text="正在检测设备连接状态..."
-                               FontSize="12.5"
-                               Foreground="#5F6368"
+                               FontSize="$($script:Md3Type.BodySmall)"
+                               Foreground="$($t.onSurfaceVariant)"
                                Margin="0,3,0,0"
                                TextWrapping="Wrap"
                                MaxHeight="96"/>
                 </StackPanel>
 
                 <Button x:Name="CloseBtn"
+                        Style="{StaticResource Md3ActionBtn}"
                         Grid.Column="2"
                         Content="✕"
-                        FontSize="12"
-                        Width="26" Height="26"
+                        FontSize="$($script:Md3Type.LabelMedium)"
+                        Padding="0"
+                        Width="28" Height="28"
                         Margin="8,0,0,0"
                         VerticalAlignment="Top"
                         Background="Transparent"
-                        BorderThickness="0"
-                        Foreground="#80868B"
-                        Cursor="Hand"/>
+                        Foreground="$($t.onSurfaceVariant)"/>
             </Grid>
 
             <ProgressBar x:Name="Bar"
-                         Height="5"
-                         Margin="0,13,0,0"
+                         Height="4"
+                         Margin="0,14,0,0"
                          Minimum="0"
                          Maximum="100"
                          IsIndeterminate="True"
-                         Foreground="#1A73E8"
-                         Background="#E8EAED"
+                         Foreground="$($t.primary)"
+                         Background="$($t.surfaceContainerHighest)"
                          BorderThickness="0"/>
 
             <TextBlock x:Name="FootText"
                        Text="提示：KDE Connect 命令行不返回字节百分比，大文件进度请看手机通知栏"
-                       FontSize="11"
-                       Foreground="#80868B"
+                       FontSize="$($script:Md3Type.LabelSmall)"
+                       Foreground="$($t.outline)"
                        Margin="0,8,0,0"
                        TextWrapping="Wrap"/>
         </StackPanel>
@@ -194,7 +190,8 @@ $reader = New-Object System.Xml.XmlNodeReader $xaml
 $win = [Windows.Markup.XamlReader]::Load($reader)
 
 $badge     = $win.FindName('Badge')
-$badgeText = $win.FindName('BadgeText')
+$badge.Child = (New-Md3IconElement -Name 'upload' -Size 20 -ColorRole 'onPrimaryContainer')
+$slide     = $win.FindName('SlideTransform')
 $titleText = $win.FindName('TitleText')
 $subText   = $win.FindName('SubText')
 $bar       = $win.FindName('Bar')
@@ -213,9 +210,17 @@ $card.Add_MouseLeave({
     $script:isHover = $false
     if ($script:canAutoClose -and $script:closeTimer) { $script:closeTimer.Start() }
 })
-$closeBtn.Add_Click({
+$script:isClosing = $false
+function Close-CardSmooth {
+    if ($script:isClosing) { return }
+    $script:isClosing = $true
     if ($script:closeTimer) { $script:closeTimer.Stop() }
-    $win.Close()
+    $endY = if ($CardPosition -eq 'BottomRight') { 16.0 } else { -16.0 }
+    Invoke-Md3CardExit -Window $win -SlideTransform $slide -EndOffsetY $endY -OnCompleted { $win.Close() }
+}
+
+$closeBtn.Add_Click({
+    Close-CardSmooth
 })
 
 $script:canAutoClose = $false
@@ -224,7 +229,7 @@ function Position-TopCenter {
     $win.UpdateLayout()
     $w = if ($win.ActualWidth -gt 0) { $win.ActualWidth } else { 462 }
     $h = if ($win.ActualHeight -gt 0) { $win.ActualHeight } else { 150 }
-    $wa = [System.Windows.SystemParameters]::WorkArea
+    $wa = Get-Md3ActiveWorkArea
     switch ($CardPosition) {
         'TopCenter' {
             $win.Left = [Math]::Round($wa.Left + ($wa.Width - $w) / 2)
@@ -249,29 +254,25 @@ function Pump-UI {
 }
 
 function Set-Tone([string]$mode) {
-    $bc = New-Object System.Windows.Media.BrushConverter
     switch ($mode) {
         'ok' {
-            $badge.Background = $bc.ConvertFrom('#E6F4EA')
-            $badgeText.Foreground = $bc.ConvertFrom('#137333')
-            $badgeText.Text = '✓'
-            $bar.Foreground = $bc.ConvertFrom('#1E8E3E')
+            $badge.Background = Get-Md3Brush 'successContainer'
+            $badge.Child = (New-Md3IconElement -Name 'check_circle' -Size 20 -ColorRole 'onSuccessContainer')
+            $bar.Foreground = Get-Md3Brush 'success'
             $bar.IsIndeterminate = $false
             $bar.Value = 100
         }
         'err' {
-            $badge.Background = $bc.ConvertFrom('#FCE8E6')
-            $badgeText.Foreground = $bc.ConvertFrom('#C5221F')
-            $badgeText.Text = '!'
-            $bar.Foreground = $bc.ConvertFrom('#D93025')
+            $badge.Background = Get-Md3Brush 'errorContainer'
+            $badge.Child = (New-Md3IconElement -Name 'error' -Size 20 -ColorRole 'onErrorContainer')
+            $bar.Foreground = Get-Md3Brush 'error'
             $bar.IsIndeterminate = $false
             $bar.Value = 100
         }
         default {
-            $badge.Background = $bc.ConvertFrom('#E8F0FE')
-            $badgeText.Foreground = $bc.ConvertFrom('#1A73E8')
-            $badgeText.Text = '↑'
-            $bar.Foreground = $bc.ConvertFrom('#1A73E8')
+            $badge.Background = Get-Md3Brush 'primaryContainer'
+            $badge.Child = (New-Md3IconElement -Name 'upload' -Size 20 -ColorRole 'onPrimaryContainer')
+            $bar.Foreground = Get-Md3Brush 'primary'
             $bar.IsIndeterminate = $true
         }
     }
@@ -293,35 +294,37 @@ function Show-DevicePicker {
         Background="Transparent"
         Topmost="True"
         WindowStartupLocation="CenterScreen"
-        FontFamily="Microsoft YaHei UI, Microsoft YaHei"
-        TextOptions.TextFormattingMode="Display"
+        FontFamily="$Md3FontFamily"
+        TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="ClearType"
         UseLayoutRounding="True">
+    <Window.Resources>
+$md3ResXml
+    </Window.Resources>
     <Border Margin="16"
-            Background="#FFFFFF"
-            BorderBrush="#E0E3EB"
+            Background="$($t.surfaceContainerHigh)"
+            BorderBrush="$($t.outlineVariant)"
             BorderThickness="1"
-            CornerRadius="$CornerRadius"
-            Padding="18,16,18,16">
+            CornerRadius="$($script:Md3Shape.Dialog)"
+            Padding="20,18,20,18">
         <Border.Effect>
-            <DropShadowEffect Color="#1A2030" BlurRadius="22" ShadowDepth="4" Opacity="0.14"/>
+            <DropShadowEffect Color="$($t.shadowColor)" BlurRadius="24" ShadowDepth="6" Opacity="$($t.shadowOpacity)"/>
         </Border.Effect>
         <StackPanel>
-            <DockPanel Margin="0,0,0,10">
+            <DockPanel Margin="0,0,0,12">
                 <Button Name="PickerCloseBtn"
+                        Style="{StaticResource Md3ActionBtn}"
                         DockPanel.Dock="Right"
                         Content="✕"
-                        FontSize="12"
-                        Width="26" Height="26"
+                        FontSize="$($script:Md3Type.LabelMedium)"
+                        Padding="0"
+                        Width="28" Height="28"
                         Background="Transparent"
-                        BorderThickness="0"
-                        Foreground="#80868B"
-                        FocusVisualStyle="{x:Null}"
-                        Cursor="Hand"/>
+                        Foreground="$($t.onSurfaceVariant)"/>
                 <TextBlock Text="选择接收文件的手机"
-                           FontSize="15"
+                           FontSize="$($script:Md3Type.TitleMedium)"
                            FontWeight="SemiBold"
-                           Foreground="#1F1F1F"
+                           Foreground="$($t.onSurface)"
                            VerticalAlignment="Center"/>
             </DockPanel>
 
@@ -329,8 +332,8 @@ function Show-DevicePicker {
 
             <CheckBox Name="RememberBox"
                       Content="设为默认设备（下次直接发送）"
-                      FontSize="12"
-                      Foreground="#5F6368"
+                      FontSize="$($script:Md3Type.BodySmall)"
+                      Foreground="$($t.onSurfaceVariant)"
                       Margin="2,10,0,0"/>
         </StackPanel>
     </Border>
@@ -347,28 +350,29 @@ function Show-DevicePicker {
 
     foreach ($dev in $Devices) {
         $btn = New-Object System.Windows.Controls.Button
+        $btn.Style = $pw.FindResource('Md3Chip')
         $btn.Tag = $dev
         $btn.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
         $btn.Padding = New-Object System.Windows.Thickness(14, 10, 14, 10)
         $btn.HorizontalContentAlignment = [System.Windows.HorizontalAlignment]::Left
-        $btn.Background = $bc.ConvertFrom('#F1F5FF')
-        $btn.BorderBrush = $bc.ConvertFrom('#D3E3FD')
-        $btn.BorderThickness = New-Object System.Windows.Thickness(1)
-        $btn.Cursor = [System.Windows.Input.Cursors]::Hand
+        $btn.Background = Get-Md3Brush 'surfaceContainerLowest'
+        $btn.BorderBrush = Get-Md3Brush 'outlineVariant'
+        $btn.Foreground = Get-Md3Brush 'onSurface'
 
         $sp = New-Object System.Windows.Controls.StackPanel
         $nm = New-Object System.Windows.Controls.TextBlock
         $nm.Text = $dev.Name
-        $nm.FontSize = 13.5
+        $nm.FontSize = $script:Md3Type.TitleSmall
         $nm.FontWeight = [System.Windows.FontWeights]::SemiBold
-        $nm.Foreground = $bc.ConvertFrom('#0B57D0')
+        $nm.Foreground = Get-Md3Brush 'primary'
         [void]$sp.Children.Add($nm)
 
         $idTxt = New-Object System.Windows.Controls.TextBlock
         $shortId = if ($dev.Id.Length -gt 12) { $dev.Id.Substring(0, 12) + '...' } else { $dev.Id }
         $idTxt.Text = "ID: $shortId"
-        $idTxt.FontSize = 11
-        $idTxt.Foreground = $bc.ConvertFrom('#5F6368')
+        $idTxt.FontSize = $script:Md3Type.LabelSmall
+        [System.Windows.Documents.Typography]::SetNumeralAlignment($idTxt, [System.Windows.FontNumeralAlignment]::Tabular)
+        $idTxt.Foreground = Get-Md3Brush 'onSurfaceVariant'
         $idTxt.Margin = New-Object System.Windows.Thickness(0, 2, 0, 0)
         [void]$sp.Children.Add($idTxt)
 
@@ -393,6 +397,8 @@ function Show-DevicePicker {
 
 $win.Add_SourceInitialized({
     Position-TopCenter
+    $startY = if ($CardPosition -eq 'BottomRight') { 20.0 } else { -20.0 }
+    Invoke-Md3CardEnter -Window $win -SlideTransform $slide -StartOffsetY $startY
 })
 
 $win.Add_ContentRendered({
@@ -537,7 +543,7 @@ $win.Add_ContentRendered({
         $script:closeTimer.Interval = [TimeSpan]::FromMilliseconds($SuccessHoldMs)
         $script:closeTimer.Add_Tick({
             $script:closeTimer.Stop()
-            if (-not $script:isHover) { $win.Close() }
+            if (-not $script:isHover) { Close-CardSmooth }
         })
         if (-not $script:isHover) { $script:closeTimer.Start() }
     } else {

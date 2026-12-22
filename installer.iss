@@ -1,6 +1,6 @@
 ﻿; MD3 Notify for Windows - Inno Setup 6 Installer Script
 #ifndef MyAppVersion
-  #define MyAppVersion "1.10"
+  #define MyAppVersion "1.20"
 #endif
 
 [Setup]
@@ -30,7 +30,9 @@ CloseApplications=yes
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]
+Source: "md3_theme.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "clip_notify.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "send_to_phone.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "app_icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "pixel_warm_soft.wav"; DestDir: "{app}"; Flags: ignoreversion

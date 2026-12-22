@@ -9,7 +9,7 @@ on:
       version:
         description: 'Version number (without leading v, e.g. 1.10)'
         required: false
-        default: '1.10'
+        default: '1.20'
 
 permissions:
   contents: write
@@ -49,12 +49,25 @@ jobs:
           $zhIsl = Join-Path $langDir "ChineseSimplified.isl"
           if (-not (Test-Path $zhIsl)) {
             New-Item -ItemType Directory -Force -Path $langDir | Out-Null
-            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" -OutFile $zhIsl -UseBasicParsing
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile $zhIsl -UseBasicParsing
           }
           if (-not (Test-Path $zhIsl) -or (Get-Item $zhIsl).Length -lt 1000) {
             throw "ChineseSimplified.isl missing or invalid"
           }
           echo "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Fetch Material Symbols Rounded font (official)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path fonts | Out-Null
+          $symPath = "fonts\MaterialSymbolsRounded.ttf"
+          if (-not (Test-Path $symPath)) {
+            try {
+              Invoke-WebRequest -Uri "https://raw.githubusercontent.com/google/material-design-icons/master/variablefont/MaterialSymbolsRounded%5BFILL%2CGRAD%2Copsz%2Cwght%5D.ttf" -OutFile $symPath -UseBasicParsing
+            } catch {
+              Write-Warning "Material Symbols download skipped: $_"
+            }
+          }
 
       - name: Build installer (.exe)
         shell: pwsh

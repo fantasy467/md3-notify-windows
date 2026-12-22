@@ -43,7 +43,8 @@ public static class NativeMethods {
     public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 }
 "@
-[void][NativeMethods]::SetProcessDPIAware()
+. (Join-Path $PSScriptRoot "md3_theme.ps1")
+Enable-Md3PerMonitorDpi
 
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
@@ -51,14 +52,21 @@ Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$ClipIconData = "M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5C3.9,3 3,3.9 3,5V19C3,20.1 3.9,21 5,21H19C20.1,21 21,20.1 21,19V5C21,3.9 20.1,3 19,3M12,3A1,1 0 0,1 13,4A1,1 0 0,1 12,5A1,1 0 0,1 11,4A1,1 0 0,1 12,3M19,19H5V5H7V7H17V5H19V19Z"
-$BellIconData = "M12,22A2,2 0 0,0 14,20H10A2,2 0 0,0 12,22M18,16V11C18,7.93 16.36,5.36 13.5,4.68V4A1.5,1.5 0 0,0 12,2.5A1.5,1.5 0 0,0 10.5,4V4.68C7.63,5.36 6,7.92 6,11V16L4,18V19H20V18L18,16Z"
+$brushConverter = $script:Md3BrushConverter
+$ClipBg = Get-Md3Brush "primaryContainer"
+$ClipFg = Get-Md3Brush "primary"
+$NotifBg = Get-Md3Brush "tertiaryContainer"
+$NotifFg = Get-Md3Brush "tertiary"
+$Md3FontFamily = Get-Md3FontFamilyString
 
-$brushConverter = New-Object System.Windows.Media.BrushConverter
-$ClipBg = $brushConverter.ConvertFromString("#D3E3FD")
-$ClipFg = $brushConverter.ConvertFromString("#0B57D0")
-$NotifBg = $brushConverter.ConvertFromString("#E8DEF8")
-$NotifFg = $brushConverter.ConvertFromString("#6750A4")
+function Sync-Md3Brushes {
+    [void](Update-Md3Theme)
+    $script:ClipBg = Get-Md3Brush "primaryContainer"
+    $script:ClipFg = Get-Md3Brush "primary"
+    $script:NotifBg = Get-Md3Brush "tertiaryContainer"
+    $script:NotifFg = Get-Md3Brush "tertiary"
+    $script:Md3FontFamily = Get-Md3FontFamilyString
+}
 
 # MD3 Emphasized-like easing curves
 $easeOut = New-Object System.Windows.Media.Animation.CubicEase
@@ -122,6 +130,8 @@ function Build-ToastWindow {
         [string]$Body,
         [string]$Kind = "clip"
     )
+    Sync-Md3Brushes
+    $t = $script:Md3Theme
     $totalLen = $Title.Length + $Body.Length
     $cardWidth = if ($totalLen -gt 80) { 500 } elseif ($totalLen -gt 28) { 440 } else { 380 }
 
@@ -143,9 +153,9 @@ function Build-ToastWindow {
         TextOptions.TextRenderingMode="ClearType">
     <Border Name="CardRoot"
             Margin="$ShadowMarginPx"
-            CornerRadius="$CornerRadius"
-            Background="#FFFFFF"
-            BorderBrush="#E0E3EB"
+            CornerRadius="$($script:Md3Shape.Card)"
+            Background="$($t.surfaceContainerLowest)"
+            BorderBrush="$($t.outlineVariant)"
             BorderThickness="1"
             Padding="16,14,18,14"
             Cursor="Hand">
@@ -153,10 +163,10 @@ function Build-ToastWindow {
             <TranslateTransform x:Name="SlideTransform" X="0" Y="0"/>
         </Border.RenderTransform>
         <Border.Effect>
-            <DropShadowEffect Color="#1A1C1E"
-                              Opacity="0.16"
-                              BlurRadius="22"
-                              ShadowDepth="6"
+            <DropShadowEffect Color="$($t.shadowColor)"
+                              Opacity="$($t.shadowOpacity)"
+                              BlurRadius="20"
+                              ShadowDepth="4"
                               Direction="270"/>
         </Border.Effect>
         <Grid>
@@ -182,20 +192,20 @@ function Build-ToastWindow {
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock Name="TitleText"
-                           FontFamily="Microsoft YaHei UI, Microsoft YaHei"
+                           FontFamily="$Md3FontFamily"
                            FontWeight="SemiBold"
-                           FontSize="14"
-                           Foreground="#1F1F1F"
+                           FontSize="$($script:Md3Type.TitleSmall)"
+                           Foreground="$($t.onSurface)"
                            TextTrimming="CharacterEllipsis"
-                           Margin="0,0,0,3"/>
+                           Margin="0,0,0,2"/>
                 <TextBlock Name="BodyText"
-                           FontFamily="Microsoft YaHei UI, Microsoft YaHei"
-                           FontWeight="SemiBold"
-                           FontSize="13"
-                           Foreground="#444746"
+                           FontFamily="$Md3FontFamily"
+                           FontWeight="Normal"
+                           FontSize="$($script:Md3Type.BodySmall)"
+                           Foreground="$($t.onSurfaceVariant)"
                            TextWrapping="Wrap"
                            MaxHeight="280"
-                           LineHeight="19"
+                           LineHeight="18"
                            TextTrimming="CharacterEllipsis"/>
             </StackPanel>
         </Grid>
@@ -206,19 +216,16 @@ function Build-ToastWindow {
     $reader = New-Object System.Xml.XmlNodeReader $xaml
     $win = [Windows.Markup.XamlReader]::Load($reader)
     $iconBg = $win.FindName("IconBg")
-    $iconPath = $win.FindName("IconPath")
     $titleText = $win.FindName("TitleText")
     $bodyText = $win.FindName("BodyText")
     $slide = $win.FindName("SlideTransform")
 
     if ($Kind -eq "notif") {
         $iconBg.Background = $NotifBg
-        $iconPath.Fill = $NotifFg
-        $iconPath.Data = [System.Windows.Media.Geometry]::Parse($BellIconData)
+        $iconBg.Child = (New-Md3IconElement -Name "notifications" -Size 20 -ColorRole "tertiary")
     } else {
         $iconBg.Background = $ClipBg
-        $iconPath.Fill = $ClipFg
-        $iconPath.Data = [System.Windows.Media.Geometry]::Parse($ClipIconData)
+        $iconBg.Child = (New-Md3IconElement -Name "content_paste" -Size 20 -ColorRole "primary")
     }
 
     $titleText.Text = $Title
@@ -245,7 +252,7 @@ function Build-ToastWindow {
 }
 
 function Reposition-Toasts {
-    $wa = [System.Windows.SystemParameters]::WorkArea
+    $wa = (Get-Md3ActiveWorkArea)
     # 减去两倍阴影外边距，让相邻两张卡片的可见间距正好等于 $ToastGapPx
     $stepOffset = ($ShadowMarginPx * 2) - $ToastGapPx
     $cursor = 0.0
@@ -360,7 +367,7 @@ function Get-EditorSize {
         if ($st.Width -and [double]$st.Width -ge 340)   { $defW = [double]$st.Width }
         if ($st.Height -and [double]$st.Height -ge 320) { $defH = [double]$st.Height }
     }
-    $wa = [System.Windows.SystemParameters]::WorkArea
+    $wa = (Get-Md3ActiveWorkArea)
     $defW = [Math]::Min($defW, [Math]::Max(340.0, $wa.Width - 40))
     $defH = [Math]::Min($defH, [Math]::Max(320.0, $wa.Height - 40))
     return @{ Width = [Math]::Round($defW); Height = [Math]::Round($defH) }
@@ -383,7 +390,7 @@ function Get-HistorySize {
         if ($st.HistoryWidth -and [double]$st.HistoryWidth -ge 380)   { $defW = [double]$st.HistoryWidth }
         if ($st.HistoryHeight -and [double]$st.HistoryHeight -ge 420) { $defH = [double]$st.HistoryHeight }
     }
-    $wa = [System.Windows.SystemParameters]::WorkArea
+    $wa = (Get-Md3ActiveWorkArea)
     $defW = [Math]::Min($defW, [Math]::Max(380.0, $wa.Width - 40))
     $defH = [Math]::Min($defH, [Math]::Max(420.0, $wa.Height - 40))
     return @{ Width = [Math]::Round($defW); Height = [Math]::Round($defH) }
@@ -401,6 +408,9 @@ function Save-HistorySize {
 function Show-ClipboardEditor {
     param([string]$InitialText)
     if ($null -eq $InitialText) { $InitialText = "" }
+    Sync-Md3Brushes
+    $t = $script:Md3Theme
+    $md3ResXml = Get-Md3ResourcesXml
     $savedSize = Get-EditorSize
     $ewWidth = $savedSize.Width
     $ewHeight = $savedSize.Height
@@ -411,12 +421,15 @@ function Show-ClipboardEditor {
         Title="编辑剪贴板"
         Width="$ewWidth" Height="$ewHeight"
         MinWidth="340" MinHeight="320"
-        Background="#F6F8FC"
+        Background="$($t.surfaceContainer)"
         WindowStartupLocation="CenterScreen"
-        FontFamily="Microsoft YaHei UI, Microsoft YaHei"
+        FontFamily="$Md3FontFamily"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="ClearType"
         UseLayoutRounding="True">
+    <Window.Resources>
+$md3ResXml
+    </Window.Resources>
     <Grid Margin="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -426,66 +439,39 @@ function Show-ClipboardEditor {
 
         <DockPanel Grid.Row="0" Margin="0,0,0,14" LastChildFill="False">
             <Button Name="DoneBtn"
+                    Style="{StaticResource Md3PillBtn}"
                     DockPanel.Dock="Left"
                     Content="完成"
-                    Padding="22,8"
-                    FontSize="13.5"
-                    FontWeight="SemiBold"
-                    Foreground="#FFFFFF"
-                    Background="#2F5E7E"
-                    BorderThickness="0"
-                    FocusVisualStyle="{x:Null}"
-                    Cursor="Hand">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="18"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Button.Template>
-            </Button>
+                    Foreground="$($t.onPrimary)"
+                    Background="$($t.primary)"/>
 
             <Button Name="SaveTxtBtn"
+                    Style="{StaticResource Md3PillBtn}"
                     DockPanel.Dock="Right"
                     Content="保存为 TXT"
-                    Padding="16,8"
-                    FontSize="12.5"
-                    FontWeight="SemiBold"
-                    Foreground="#0B57D0"
-                    Background="#E8F0FE"
-                    BorderThickness="0"
-                    FocusVisualStyle="{x:Null}"
-                    Cursor="Hand">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                CornerRadius="18"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Button.Template>
-            </Button>
+                    Padding="16,9"
+                    Foreground="$($t.onPrimaryContainer)"
+                    Background="$($t.primaryContainer)"/>
         </DockPanel>
 
         <TextBlock Name="MetaText"
                    Grid.Row="1"
                    Text="剪贴板内容"
-                   FontSize="12"
-                   Foreground="#5F6368"
+                   FontSize="$($script:Md3Type.LabelMedium)"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="$($t.onSurfaceVariant)"
                    Margin="4,0,0,8"/>
 
         <Border Grid.Row="2"
-                Background="#FFFFFF"
-                BorderBrush="#E0E3EB"
+                Background="$($t.surfaceContainerLowest)"
+                BorderBrush="$($t.outlineVariant)"
                 BorderThickness="1"
-                CornerRadius="18"
+                CornerRadius="$($script:Md3Shape.Card)"
                 Padding="14,12">
             <TextBox Name="EditorBox"
-                     FontSize="14.5"
-                     Foreground="#1F1F1F"
+                     FontSize="$($script:Md3Type.BodyMedium)"
+                     Foreground="$($t.onSurface)"
+                     CaretBrush="$($t.primary)"
                      Background="Transparent"
                      BorderThickness="0"
                      TextWrapping="Wrap"
@@ -747,12 +733,13 @@ function Refresh-HistoryView {
     $btnClip = $script:historyWindow.FindName("TabClip")
     $actionStyle = $script:historyWindow.FindResource("Md3ActionBtn")
 
-    $activeBg     = $brushConverter.ConvertFromString("#C2E7FF")
-    $activeFg     = $brushConverter.ConvertFromString("#001D35")
-    $activeBorder = $brushConverter.ConvertFromString("#C2E7FF")
-    $idleBg       = $brushConverter.ConvertFromString("#FFFFFF")
-    $idleFg       = $brushConverter.ConvertFromString("#444746")
-    $idleBorder   = $brushConverter.ConvertFromString("#DCE1EA")
+    Sync-Md3Brushes
+    $activeBg     = Get-Md3Brush "secondaryContainer"
+    $activeFg     = Get-Md3Brush "onSecondaryContainer"
+    $activeBorder = Get-Md3Brush "secondaryContainer"
+    $idleBg       = Get-Md3Brush "surfaceContainerLowest"
+    $idleFg       = Get-Md3Brush "onSurfaceVariant"
+    $idleBorder   = Get-Md3Brush "outlineVariant"
 
     $totalCount = $script:historyList.Count
     $notifCount = @($script:historyList | Where-Object { $_.Kind -eq "notif" }).Count
@@ -790,25 +777,25 @@ function Refresh-HistoryView {
         [System.Windows.Visibility]::Collapsed
     }
 
-    $cardBg          = $brushConverter.ConvertFromString("#FFFFFF")
-    $cardBorder      = $brushConverter.ConvertFromString("#E3E7EF")
-    $cardHoverBorder = $brushConverter.ConvertFromString("#A8C7FA")
-    $editBg          = $brushConverter.ConvertFromString("#E8F0FE")
-    $editFg          = $brushConverter.ConvertFromString("#0B57D0")
-    $copyBg          = $brushConverter.ConvertFromString("#F1F4F9")
-    $copyFg          = $brushConverter.ConvertFromString("#1F1F1F")
-    $copiedBg        = $brushConverter.ConvertFromString("#E6F4EA")
-    $copiedFg        = $brushConverter.ConvertFromString("#137333")
-    $timeFg          = $brushConverter.ConvertFromString("#747775")
-    $titleFg         = $brushConverter.ConvertFromString("#1F1F1F")
-    $bodyFg          = $brushConverter.ConvertFromString("#444746")
+    $cardBg          = Get-Md3Brush "surfaceContainerLowest"
+    $cardBorder      = Get-Md3Brush "outlineVariant"
+    $cardHoverBorder = Get-Md3Brush "primary"
+    $editBg          = Get-Md3Brush "primaryContainer"
+    $editFg          = Get-Md3Brush "onPrimaryContainer"
+    $copyBg          = Get-Md3Brush "surfaceContainerHigh"
+    $copyFg          = Get-Md3Brush "onSurface"
+    $copiedBg        = Get-Md3Brush "successContainer"
+    $copiedFg        = Get-Md3Brush "onSuccessContainer"
+    $timeFg          = Get-Md3Brush "outline"
+    $titleFg         = Get-Md3Brush "onSurface"
+    $bodyFg          = Get-Md3Brush "onSurfaceVariant"
 
     foreach ($it in $items) {
         $card = New-Object System.Windows.Controls.Border
         $card.Background = $cardBg
         $card.BorderBrush = $cardBorder
         $card.BorderThickness = New-Object System.Windows.Thickness(1)
-        $card.CornerRadius = New-Object System.Windows.CornerRadius(18)
+        $card.CornerRadius = New-Object System.Windows.CornerRadius($script:Md3Shape.Card)
         $card.Padding = New-Object System.Windows.Thickness(14, 12, 14, 12)
         $card.Margin = New-Object System.Windows.Thickness(0, 0, 0, 9)
         $card.Add_MouseEnter({
@@ -833,21 +820,13 @@ function Refresh-HistoryView {
         $dot.CornerRadius = New-Object System.Windows.CornerRadius(16)
         $dot.VerticalAlignment = [System.Windows.VerticalAlignment]::Top
         $dot.Margin = New-Object System.Windows.Thickness(0, 1, 12, 0)
-        $path = New-Object System.Windows.Shapes.Path
-        $path.Width = 15; $path.Height = 15
-        $path.Stretch = [System.Windows.Media.Stretch]::Uniform
-        $path.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
-        $path.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
         if ($it.Kind -eq "notif") {
             $dot.Background = $NotifBg
-            $path.Fill = $NotifFg
-            $path.Data = [System.Windows.Media.Geometry]::Parse($BellIconData)
+            $dot.Child = (New-Md3IconElement -Name "notifications" -Size 16 -ColorRole "tertiary")
         } else {
             $dot.Background = $ClipBg
-            $path.Fill = $ClipFg
-            $path.Data = [System.Windows.Media.Geometry]::Parse($ClipIconData)
+            $dot.Child = (New-Md3IconElement -Name "content_paste" -Size 16 -ColorRole "primary")
         }
-        $dot.Child = $path
         [System.Windows.Controls.Grid]::SetColumn($dot, 0)
         [void]$grid.Children.Add($dot)
 
@@ -855,7 +834,8 @@ function Refresh-HistoryView {
         $head = New-Object System.Windows.Controls.DockPanel
         $timeBlock = New-Object System.Windows.Controls.TextBlock
         $timeBlock.Text = $it.Time
-        $timeBlock.FontSize = 11
+        $timeBlock.FontSize = $script:Md3Type.LabelSmall
+        [System.Windows.Documents.Typography]::SetNumeralAlignment($timeBlock, [System.Windows.FontNumeralAlignment]::Tabular)
         $timeBlock.Foreground = $timeFg
         $timeBlock.Margin = New-Object System.Windows.Thickness(8, 2, 0, 0)
         [System.Windows.Controls.DockPanel]::SetDock($timeBlock, [System.Windows.Controls.Dock]::Right)
@@ -863,7 +843,7 @@ function Refresh-HistoryView {
 
         $titleBlock = New-Object System.Windows.Controls.TextBlock
         $titleBlock.Text = $it.Title
-        $titleBlock.FontSize = 13.5
+        $titleBlock.FontSize = $script:Md3Type.TitleSmall
         $titleBlock.FontWeight = [System.Windows.FontWeights]::SemiBold
         $titleBlock.Foreground = $titleFg
         $titleBlock.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
@@ -873,7 +853,7 @@ function Refresh-HistoryView {
         if ($it.Body) {
             $bodyBlock = New-Object System.Windows.Controls.TextBlock
             $bodyBlock.Text = $it.Body
-            $bodyBlock.FontSize = 12.5
+            $bodyBlock.FontSize = $script:Md3Type.BodySmall
             $bodyBlock.Foreground = $bodyFg
             $bodyBlock.TextWrapping = [System.Windows.TextWrapping]::Wrap
             $bodyBlock.MaxHeight = 96
@@ -937,6 +917,9 @@ function Show-HistoryWindow {
         $script:historyWindow.Activate() | Out-Null
         return
     }
+    Sync-Md3Brushes
+    $t = $script:Md3Theme
+    $md3ResXml = Get-Md3ResourcesXml
     $savedHistorySize = Get-HistorySize
     $hwWidth = $savedHistorySize.Width
     $hwHeight = $savedHistorySize.Height
@@ -946,102 +929,14 @@ function Show-HistoryWindow {
         Title="MD3 通知记录"
         Width="$hwWidth" Height="$hwHeight"
         MinWidth="380" MinHeight="420"
-        Background="#F3F6FC"
+        Background="$($t.surfaceContainer)"
         WindowStartupLocation="CenterScreen"
-        FontFamily="Microsoft YaHei UI, Microsoft YaHei"
+        FontFamily="$Md3FontFamily"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="ClearType"
         UseLayoutRounding="True">
     <Window.Resources>
-        <Style x:Key="Md3Chip" TargetType="Button">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="15,7"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="16"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.76"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="Md3ActionBtn" TargetType="Button">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="11,5"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="14"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.85"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.72"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style TargetType="{x:Type ScrollBar}">
-            <Setter Property="Width" Value="7"/>
-            <Setter Property="MinWidth" Value="7"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type ScrollBar}">
-                        <Grid Background="Transparent" Margin="2,4,0,4">
-                            <Track x:Name="PART_Track" IsDirectionReversed="True">
-                                <Track.Thumb>
-                                    <Thumb>
-                                        <Thumb.Template>
-                                            <ControlTemplate TargetType="Thumb">
-                                                <Border x:Name="ThumbBd" Background="#CBD2DF" CornerRadius="3.5"/>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ThumbBd" Property="Background" Value="#9AA3B2"/>
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
-                                </Track.Thumb>
-                            </Track>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+$md3ResXml
     </Window.Resources>
 
     <Grid Margin="18,16,18,14">
@@ -1054,24 +949,18 @@ function Show-HistoryWindow {
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="32" Height="32" CornerRadius="16" Background="#D3E3FD" Margin="0,0,10,0">
-                        <Path Width="16" Height="16" Stretch="Uniform" Fill="#0B57D0"
-                              HorizontalAlignment="Center" VerticalAlignment="Center"
-                              Data="M12,22 C13.1,22 14,21.1 14,20 L10,20 C10,21.1 10.9,22 12,22 Z M18,16 L18,11 C18,7.93 16.36,5.36 13.5,4.68 L13.5,4 C13.5,3.17 12.83,2.5 12,2.5 C11.17,2.5 10.5,3.17 10.5,4 L10.5,4.68 C7.63,5.36 6,7.92 6,11 L6,16 L4,18 L4,19 L20,19 L20,18 L18,16 Z"/>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="通知与剪贴板记录" FontSize="17" FontWeight="SemiBold" Foreground="#1F1F1F"/>
-                    </StackPanel>
+                    <Border Name="HeaderIconHost" Width="32" Height="32" CornerRadius="16" Background="$($t.primaryContainer)" Margin="0,0,10,0"/>
+                    <TextBlock Text="通知与剪贴板记录" FontSize="$($script:Md3Type.TitleMedium)" FontWeight="SemiBold" Foreground="$($t.onSurface)" VerticalAlignment="Center"/>
                 </StackPanel>
-                <Border DockPanel.Dock="Right" Background="#E8F0FE" CornerRadius="12" Padding="10,4" VerticalAlignment="Center">
-                    <TextBlock Name="BadgeText" Text="0 条" FontSize="11.5" FontWeight="SemiBold" Foreground="#0B57D0"/>
+                <Border DockPanel.Dock="Right" Background="$($t.primaryContainer)" CornerRadius="$($script:Md3Shape.Chip)" Padding="10,4" VerticalAlignment="Center">
+                    <TextBlock Name="BadgeText" Text="0 条" FontSize="$($script:Md3Type.LabelMedium)" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="$($t.onPrimaryContainer)"/>
                 </Border>
             </DockPanel>
 
             <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                <Button Name="TabAll"   Style="{StaticResource Md3Chip}" Content="全部"     Margin="0,0,8,0"/>
-                <Button Name="TabNotif" Style="{StaticResource Md3Chip}" Content="手机通知" Margin="0,0,8,0"/>
-                <Button Name="TabClip"  Style="{StaticResource Md3Chip}" Content="剪贴板"   Margin="0,0,0,0"/>
+                <Button Name="TabAll"   Style="{StaticResource Md3Chip}" Typography.NumeralAlignment="Tabular" Content="全部"     Margin="0,0,8,0"/>
+                <Button Name="TabNotif" Style="{StaticResource Md3Chip}" Typography.NumeralAlignment="Tabular" Content="手机通知" Margin="0,0,8,0"/>
+                <Button Name="TabClip"  Style="{StaticResource Md3Chip}" Typography.NumeralAlignment="Tabular" Content="剪贴板"/>
             </StackPanel>
         </StackPanel>
 
@@ -1083,13 +972,9 @@ function Show-HistoryWindow {
                             VerticalAlignment="Center"
                             Margin="0,56,0,0"
                             Visibility="Collapsed">
-                    <Border Width="52" Height="52" CornerRadius="26" Background="#E8ECF3" HorizontalAlignment="Center" Margin="0,0,0,10">
-                        <Path Width="22" Height="22" Stretch="Uniform" Fill="#747775"
-                              HorizontalAlignment="Center" VerticalAlignment="Center"
-                              Data="M12,22 C13.1,22 14,21.1 14,20 L10,20 C10,21.1 10.9,22 12,22 Z M18,16 L18,11 C18,7.93 16.36,5.36 13.5,4.68 L13.5,4 C13.5,3.17 12.83,2.5 12,2.5 C11.17,2.5 10.5,3.17 10.5,4 L10.5,4.68 C7.63,5.36 6,7.92 6,11 L6,16 L4,18 L4,19 L20,19 L20,18 L18,16 Z"/>
-                    </Border>
-                    <TextBlock Text="暂无记录" FontSize="14" FontWeight="SemiBold" Foreground="#444746" HorizontalAlignment="Center"/>
-                    <TextBlock Text="新通知或复制内容会自动保存在这里" FontSize="12" Foreground="#747775" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    <Border Name="EmptyIconHost" Width="56" Height="56" CornerRadius="28" Background="$($t.surfaceContainerHighest)" HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                    <TextBlock Text="暂无记录" FontSize="$($script:Md3Type.TitleSmall)" FontWeight="SemiBold" Foreground="$($t.onSurface)" HorizontalAlignment="Center"/>
+                    <TextBlock Text="新通知或复制内容会自动保存在这里" FontSize="$($script:Md3Type.BodySmall)" Foreground="$($t.onSurfaceVariant)" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
             </Grid>
         </ScrollViewer>
@@ -1099,14 +984,14 @@ function Show-HistoryWindow {
                     Style="{StaticResource Md3ActionBtn}"
                     Content="清空记录"
                     DockPanel.Dock="Right"
-                    Padding="15,7"
-                    FontSize="12"
-                    Background="#FCE8E6"
-                    Foreground="#B3261E"/>
+                    Padding="16,7"
+                    Background="$($t.errorContainer)"
+                    Foreground="$($t.onErrorContainer)"/>
             <TextBlock Name="CountText"
                        Text=""
-                       FontSize="12"
-                       Foreground="#5F6368"
+                       FontSize="$($script:Md3Type.LabelMedium)"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="$($t.onSurfaceVariant)"
                        VerticalAlignment="Center"
                        Margin="2,0,0,0"/>
         </DockPanel>
@@ -1134,6 +1019,8 @@ function Show-HistoryWindow {
         $script:historyWindow = $null
     })
 
+    $hw.FindName("HeaderIconHost").Child = (New-Md3IconElement -Name "notifications" -Size 16 -ColorRole "onPrimaryContainer")
+    $hw.FindName("EmptyIconHost").Child = (New-Md3IconElement -Name "notifications" -Size 24 -ColorRole "onSurfaceVariant")
     if ($script:wpfIcon) { $hw.Icon = $script:wpfIcon }
     Refresh-HistoryView
     $hw.Show()
