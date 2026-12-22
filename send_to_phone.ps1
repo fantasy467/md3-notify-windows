@@ -141,7 +141,7 @@ $md3ResXml
                     <TextBlock x:Name="TitleText"
                                Text="正在发送到 My Phone"
                                FontSize="$($script:Md3Type.TitleSmall)"
-                               FontWeight="SemiBold"
+                               FontWeight="Medium"
                                Foreground="$($t.onSurface)"
                                TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="SubText"
@@ -324,7 +324,7 @@ $md3ResXml
                         Foreground="$($t.onSurfaceVariant)"/>
                 <TextBlock Text="选择接收文件的手机"
                            FontSize="$($script:Md3Type.TitleMedium)"
-                           FontWeight="SemiBold"
+                           FontWeight="Medium"
                            Foreground="$($t.onSurface)"
                            VerticalAlignment="Center"/>
             </DockPanel>
@@ -364,7 +364,7 @@ $md3ResXml
         $nm = New-Object System.Windows.Controls.TextBlock
         $nm.Text = $dev.Name
         $nm.FontSize = $script:Md3Type.TitleSmall
-        $nm.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $nm.FontWeight = [System.Windows.FontWeights]::Medium
         $nm.Foreground = Get-Md3Brush 'primary'
         [void]$sp.Children.Add($nm)
 

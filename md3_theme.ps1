@@ -226,12 +226,25 @@ function Get-Md3Brush {
 }
 
 function Get-Md3FontFamilyString {
-    $robotoFile = Join-Path $script:Md3FontsDir "Roboto-Regular.ttf"
-    if (Test-Path -LiteralPath $robotoFile) {
-        $uriDir = ([System.Uri]$script:Md3FontsDir).AbsoluteUri.TrimEnd('/') + '/'
-        return "$uriDir#Roboto, Microsoft YaHei UI, Microsoft YaHei"
+    try {
+        $sysFont = [System.Windows.SystemFonts]::MessageFontFamily.Source
+        if (-not [string]::IsNullOrWhiteSpace($sysFont)) {
+            if ($sysFont -match "Segoe UI Emoji") { return $sysFont }
+            return "$sysFont, Segoe UI Emoji"
+        }
+    } catch {}
+    return "Segoe UI, Segoe UI Emoji"
+}
+
+function Get-Md3MenuFont {
+    try {
+        if ([System.Drawing.SystemFonts]::MenuFont) {
+            return [System.Drawing.SystemFonts]::MenuFont
+        }
+        return [System.Drawing.SystemFonts]::MessageBoxFont
+    } catch {
+        return $null
     }
-    return "Segoe UI, Microsoft YaHei UI, Microsoft YaHei"
 }
 
 function Get-Md3IconFontInfo {
@@ -280,6 +293,22 @@ $script:Md3Icons = @{
     upload = [pscustomobject]@{
         Glyph = [char]0xF09B
         Path  = "M9,16 L15,16 L15,10 L19,10 L12,3 L5,10 L9,10 L9,16 Z M5,18 L19,18 L19,20 L5,20 L5,18 Z"
+    }
+    edit = [pscustomobject]@{
+        Glyph = [char]0xE3C9
+        Path  = "M3,17.25 L3,21 L6.75,21 L17.81,9.94 L14.06,6.19 L3,17.25 Z M20.71,7.04 C21.1,6.65 21.1,6.02 20.71,5.63 L18.37,3.29 C17.98,2.9 17.35,2.9 16.96,3.29 L15.13,5.12 L18.88,8.87 L20.71,7.04 Z"
+    }
+    content_copy = [pscustomobject]@{
+        Glyph = [char]0xE14D
+        Path  = "M16,1 L4,1 C2.9,1 2,1.9 2,3 L2,17 L4,17 L4,3 L16,3 L16,1 Z M19,5 L8,5 C6.9,5 6,5.9 6,7 L6,21 C6,22.1 6.9,23 8,23 L19,23 C20.1,23 21,22.1 21,21 L21,7 C21,5.9 20.1,5 19,5 Z M19,21 L8,21 L8,7 L19,7 L19,21 Z"
+    }
+    check = [pscustomobject]@{
+        Glyph = [char]0xE5CA
+        Path  = "M9,16.17 L4.83,12 L3.41,13.41 L9,19 L21,7 L19.59,5.59 L9,16.17 Z"
+    }
+    save = [pscustomobject]@{
+        Glyph = [char]0xE161
+        Path  = "M17,3 L5,3 C3.89,3 3,3.9 3,5 L3,19 C3,20.1 3.89,21 5,21 L19,21 C20.1,21 21,20.1 21,19 L21,7 L17,3 Z M12,19 C10.34,19 9,17.66 9,16 C9,14.34 10.34,13 12,13 C13.66,13 15,14.34 15,16 C15,17.66 13.66,19 12,19 Z M15,9 L5,9 L5,5 L15,5 L15,9 Z"
     }
 }
 
@@ -333,7 +362,7 @@ function Get-Md3ResourcesXml {
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontSize" Value="$labelMedium"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Padding" Value="14,7"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Template">
@@ -380,7 +409,7 @@ function Get-Md3ResourcesXml {
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontSize" Value="$labelLarge"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Padding" Value="20,9"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Template">
@@ -427,7 +456,7 @@ function Get-Md3ResourcesXml {
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontSize" Value="$labelMedium"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Padding" Value="12,5"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Template">
@@ -451,6 +480,121 @@ function Get-Md3ResourcesXml {
                                                       VerticalAlignment="Center"/>
                                 </Grid>
                             </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="StateLayer" Property="Opacity" Value="0.08"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="StateLayer" Property="Opacity" Value="0.12"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="FocusRing" Property="Opacity" Value="1"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Md3TrackTab" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="$labelMedium"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="16"
+                                ClipToBounds="True">
+                            <Grid>
+                                <Border x:Name="StateLayer"
+                                        Background="{TemplateBinding Foreground}"
+                                        CornerRadius="16"
+                                        Opacity="0"
+                                        IsHitTestVisible="False"/>
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="StateLayer" Property="Opacity" Value="0.06"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="StateLayer" Property="Opacity" Value="0.10"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Md3IconBtn" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="FocusRing" CornerRadius="18" Margin="-2"
+                                    BorderBrush="$focusHex" BorderThickness="2" Opacity="0" IsHitTestVisible="False"/>
+                            <Border x:Name="StateLayer"
+                                    Background="{TemplateBinding Foreground}"
+                                    CornerRadius="16"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="StateLayer" Property="Opacity" Value="0.08"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="StateLayer" Property="Opacity" Value="0.12"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="FocusRing" Property="Opacity" Value="1"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="Md3TextBtn" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="$labelMedium"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="FocusRing" CornerRadius="18" Margin="-2"
+                                    BorderBrush="$focusHex" BorderThickness="2" Opacity="0" IsHitTestVisible="False"/>
+                            <Border x:Name="StateLayer"
+                                    Background="{TemplateBinding Foreground}"
+                                    CornerRadius="16"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"/>
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
