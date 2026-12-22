@@ -33,6 +33,7 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 Source: "md3_theme.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "clip_notify.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "scrcpy\*"; DestDir: "{app}\scrcpy"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "send_to_phone.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "app_icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "pixel_warm_soft.wav"; DestDir: "{app}"; Flags: ignoreversion

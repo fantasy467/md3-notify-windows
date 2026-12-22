@@ -8,6 +8,12 @@ $CornerRadius = 20
 $NotifSoundEnabled = $true
 $ClipSoundEnabled = $false
 $NotifSoundFile = ""
+$WatchedApps       = @("KDE Connect", "AyuGram", "Telegram", "SyncTrayzor")
+$TelegramExePath   = ""
+$SyncTrayzorFolder = "E:\截图"
+$PhoneScrcpyEnabled = $true
+$ScrcpyExePath      = ""
+$ScrcpyArgs         = ""
 $MaxStackedToasts = 5
 $ToastGapPx = 10
 $ShadowMarginPx = 18
@@ -25,6 +31,12 @@ if (Test-Path -LiteralPath $cfgFile) {
         if ($null -ne $cfg.NotifSoundEnabled) { $NotifSoundEnabled = [bool]$cfg.NotifSoundEnabled }
         if ($null -ne $cfg.ClipSoundEnabled)  { $ClipSoundEnabled  = [bool]$cfg.ClipSoundEnabled }
         if ($null -ne $cfg.NotifSoundFile)    { $NotifSoundFile    = [string]$cfg.NotifSoundFile }
+        if ($cfg.WatchedApps)                 { $WatchedApps       = @($cfg.WatchedApps | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+        if ($null -ne $cfg.TelegramExePath)   { $TelegramExePath   = [string]$cfg.TelegramExePath }
+        if ($null -ne $cfg.SyncTrayzorFolder)  { $SyncTrayzorFolder  = [string]$cfg.SyncTrayzorFolder }
+        if ($null -ne $cfg.PhoneScrcpyEnabled) { $PhoneScrcpyEnabled = [bool]$cfg.PhoneScrcpyEnabled }
+        if ($null -ne $cfg.ScrcpyExePath)      { $ScrcpyExePath      = [string]$cfg.ScrcpyExePath }
+        if ($null -ne $cfg.ScrcpyArgs)         { $ScrcpyArgs         = [string]$cfg.ScrcpyArgs }
     } catch {}
 }
 
@@ -41,6 +53,12 @@ public static class NativeMethods {
 
     [DllImport("user32.dll")]
     public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
 }
 "@
 Add-Type -AssemblyName PresentationFramework
@@ -48,6 +66,29 @@ Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+
+if (-not ("Md3HistoryCardVm" -as [type])) {
+    Add-Type -ReferencedAssemblies @("PresentationCore", "PresentationFramework", "WindowsBase") -TypeDefinition @"
+using System.Windows;
+using System.Windows.Media;
+
+public class Md3HistoryCardVm {
+    public string GroupKey { get; set; }
+    public string Title { get; set; }
+    public string Body { get; set; }
+    public string TimeText { get; set; }
+    public string CopyText { get; set; }
+    public Visibility TitleVisibility { get; set; }
+    public Thickness BodyMargin { get; set; }
+    public Brush DotBg { get; set; }
+    public Brush IconFg { get; set; }
+    public string IconGlyph { get; set; }
+    public string IconPath { get; set; }
+    public Visibility GlyphVisibility { get; set; }
+    public Visibility PathVisibility { get; set; }
+}
+"@
+}
 
 . (Join-Path $PSScriptRoot "md3_theme.ps1")
 Enable-Md3PerMonitorDpi
@@ -573,6 +614,113 @@ $md3ResXml
     $box.CaretIndex = 0
 }
 
+function Resolve-ScrcpyExe {
+    $bundled = Join-Path $PSScriptRoot "scrcpy\scrcpy.exe"
+    if (Test-Path -LiteralPath $bundled -PathType Leaf) {
+        return $bundled
+    }
+    if ($ScrcpyExePath -and (Test-Path -LiteralPath $ScrcpyExePath -PathType Leaf)) {
+        return $ScrcpyExePath
+    }
+    try {
+        $cmd = Get-Command "scrcpy.exe" -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source) { return $cmd.Source }
+    } catch {}
+    $candidates = @(
+        "D:\scrcpy\scrcpy.exe",
+        "C:\scrcpy\scrcpy.exe",
+        "C:\Tools\scrcpy\scrcpy.exe",
+        (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\scrcpy.exe")
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+    }
+    try {
+        $wingetDir = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
+        if (Test-Path -LiteralPath $wingetDir -PathType Container) {
+            $found = Get-ChildItem -LiteralPath $wingetDir -Filter "scrcpy.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { return $found.FullName }
+        }
+    } catch {}
+    return ""
+}
+
+function Open-PhoneScrcpy {
+    if (-not $PhoneScrcpyEnabled) { return }
+    try {
+        # Focus existing scrcpy window if already running
+        $procs = @(Get-Process -Name "scrcpy" -ErrorAction SilentlyContinue)
+        foreach ($pr in $procs) {
+            if ($pr.MainWindowHandle -ne [IntPtr]::Zero) {
+                [void][NativeMethods]::ShowWindow($pr.MainWindowHandle, 9) # SW_RESTORE
+                [void][NativeMethods]::SetForegroundWindow($pr.MainWindowHandle)
+                return
+            }
+        }
+        $exe = Resolve-ScrcpyExe
+        if (-not $exe) { return }
+        $workDir = Split-Path -Parent $exe
+        $argList = if ([string]::IsNullOrWhiteSpace($ScrcpyArgs)) { $null } else { $ScrcpyArgs }
+        $noconsoleVbs = Join-Path $workDir "scrcpy-noconsole.vbs"
+        if (-not $argList -and (Test-Path -LiteralPath $noconsoleVbs -PathType Leaf)) {
+            Start-Process -FilePath "wscript.exe" -ArgumentList "`"$noconsoleVbs`"" -WorkingDirectory $workDir | Out-Null
+            return
+        }
+        if ($argList) {
+            Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory $workDir -WindowStyle Hidden | Out-Null
+        } else {
+            Start-Process -FilePath $exe -WorkingDirectory $workDir -WindowStyle Hidden | Out-Null
+        }
+    } catch {}
+}
+
+function Open-DesktopApp {
+    param([string]$AppName)
+    if ([string]::IsNullOrWhiteSpace($AppName)) { return }
+    try {
+        $isTg = ($AppName -match "AyuGram|Telegram")
+        if ($AppName -match "AyuGram") {
+            $procNames = @("AyuGram", "Telegram")
+        } elseif ($AppName -match "Telegram") {
+            $procNames = @("Telegram", "AyuGram")
+        } elseif ($AppName -match "SyncTrayzor") {
+            if ($SyncTrayzorFolder -and (Test-Path -LiteralPath $SyncTrayzorFolder -PathType Container)) {
+                Start-Process -FilePath "explorer.exe" -ArgumentList "`"$SyncTrayzorFolder`"" | Out-Null
+                return
+            }
+            $procNames = @("SyncTrayzor")
+        } else {
+            $compact = ($AppName -replace "\s+", "")
+            $procNames = @($AppName.Trim(), $compact) | Select-Object -Unique
+        }
+        foreach ($pn in $procNames) {
+            $procs = @(Get-Process -Name $pn -ErrorAction SilentlyContinue)
+            foreach ($pr in $procs) {
+                if ($pr.MainWindowHandle -ne [IntPtr]::Zero) {
+                    [void][NativeMethods]::ShowWindow($pr.MainWindowHandle, 9) # SW_RESTORE
+                    [void][NativeMethods]::SetForegroundWindow($pr.MainWindowHandle)
+                    return
+                }
+            }
+            # Running minimized to tray (no visible window handle) -> re-launch exe to trigger single-instance restore
+            foreach ($pr in $procs) {
+                if ($pr.Path -and (Test-Path -LiteralPath $pr.Path -PathType Leaf)) {
+                    Start-Process -FilePath $pr.Path | Out-Null
+                    return
+                }
+            }
+        }
+        if ($isTg) {
+            if ($TelegramExePath -and (Test-Path -LiteralPath $TelegramExePath -PathType Leaf)) {
+                Start-Process -FilePath $TelegramExePath | Out-Null
+                return
+            }
+            # Final fallback via registered tg:// protocol handler
+            Start-Process "tg://" | Out-Null
+        }
+    } catch {}
+}
+
 function Show-Md3Toast {
     param(
         [string]$Title,
@@ -580,7 +728,8 @@ function Show-Md3Toast {
         [string]$Kind = "clip",
         [int]$DurationMs = 1500,
         [switch]$Silent,
-        [string]$FullText = ""
+        [string]$FullText = "",
+        [string]$SourceApp = ""
     )
 
     # 超出最大堆叠数时，提前平滑收起最旧的一条
@@ -622,10 +771,15 @@ function Show-Md3Toast {
 
     $editPayload = if ($FullText) { $FullText } else { $Body }
     $isEditableClip = ($Kind -eq "clip" -and -not $Silent)
+    $toastSourceApp = $SourceApp
     $win.Add_MouseLeftButtonDown({
         Dismiss-Toast -Toast $toast
         if ($isEditableClip) {
             Show-ClipboardEditor -InitialText $editPayload
+        } elseif ($toastSourceApp -match "KDE Connect") {
+            Open-PhoneScrcpy
+        } elseif ($toastSourceApp) {
+            Open-DesktopApp -AppName $toastSourceApp
         }
     }.GetNewClosure())
 
@@ -663,6 +817,12 @@ $HistoryFile = Join-Path $ScriptBaseDir "notify_history.json"
 $script:historyList = New-Object 'System.Collections.Generic.List[object]'
 $script:historyWindow = $null
 $script:historyFilter = "all"
+$script:historyPageSize = 40
+$script:historyVisibleLimit = 40
+$script:historyDirty = $true
+$script:isExiting = $false
+$script:historyGroupLabels = @{}
+$script:historyChipButtons = @{}
 $script:suppressNextClipToast = $false
 
 function Load-History {
@@ -677,11 +837,12 @@ function Load-History {
         foreach ($item in $items) {
             if ($null -ne $item -and ($item.Title -or $item.Body)) {
                 $script:historyList.Add([pscustomobject]@{
-                    Time  = [string]$item.Time
-                    Kind  = if ($item.Kind) { [string]$item.Kind } else { "notif" }
-                    Title = [string]$item.Title
-                    Body  = [string]$item.Body
-                    Full  = if ($item.Full) { [string]$item.Full } else { [string]$item.Body }
+                    Time   = [string]$item.Time
+                    Kind   = if ($item.Kind) { [string]$item.Kind } else { "notif" }
+                    Source = if ($item.Source) { [string]$item.Source } else { "" }
+                    Title  = [string]$item.Title
+                    Body   = [string]$item.Body
+                    Full   = if ($item.Full) { [string]$item.Full } else { [string]$item.Body }
                 })
             }
         }
@@ -717,281 +878,360 @@ function Save-History {
     }
 }
 
+function Get-HistoryGroupInfo {
+    param([string]$Kind, [string]$Source)
+    if ($Kind -eq "clip") {
+        return [pscustomobject]@{ Key = "clip"; Label = "剪贴板" }
+    }
+    $s = if ($Source) { $Source.Trim() } else { "" }
+    if (-not $s -or $s -match "KDE Connect") {
+        return [pscustomobject]@{ Key = "notif"; Label = "手机通知" }
+    }
+    if ($s -match "AyuGram|Telegram") {
+        return [pscustomobject]@{ Key = "app:telegram"; Label = "Telegram" }
+    }
+    if ($s -match "SyncTrayzor") {
+        return [pscustomobject]@{ Key = "app:synctrayzor"; Label = "SyncTrayzor" }
+    }
+    $slug = ($s.ToLowerInvariant() -replace "[^a-z0-9\u4e00-\u9fff]+", "_").Trim("_")
+    if (-not $slug) { $slug = "other" }
+    return [pscustomobject]@{ Key = "app:$slug"; Label = $s }
+}
+
 function Add-HistoryItem {
     param(
         [string]$Kind,
         [string]$Title,
         [string]$Body,
-        [string]$FullText = ""
+        [string]$FullText = "",
+        [string]$Source = ""
     )
     $entry = [pscustomobject]@{
-        Time  = (Get-Date).ToString("MM-dd HH:mm:ss")
-        Kind  = $Kind
-        Title = $Title
-        Body  = $Body
-        Full  = if ($FullText) { $FullText } else { $Body }
+        Time   = (Get-Date).ToString("MM-dd HH:mm:ss")
+        Kind   = $Kind
+        Source = $Source
+        Title  = $Title
+        Body   = $Body
+        Full   = if ($FullText) { $FullText } else { $Body }
     }
     $script:historyList.Insert(0, $entry)
     while ($script:historyList.Count -gt $HistoryMaxItems) {
         $script:historyList.RemoveAt($script:historyList.Count - 1)
     }
+    $script:historyDirty = $true
     Save-History
     if ($script:historyWindow -and $script:historyWindow.IsVisible) {
         Refresh-HistoryView
     }
 }
 
-function Format-HistoryTime {
-    param([string]$RawTime)
+function Format-HistoryTimeFast {
+    param([string]$RawTime, [string]$TodayMd)
     if ([string]::IsNullOrWhiteSpace($RawTime)) { return "" }
-    $todayMd = (Get-Date).ToString("MM-dd")
     $s = $RawTime.Trim()
-    # Format: "MM-dd HH:mm:ss" or "yyyy-MM-dd HH:mm:ss"
-    if ($s -match '^\d{4}-(\d{2}-\d{2})\s+(\d{2}:\d{2})') {
-        if ($matches[1] -eq $todayMd) { return $matches[2] }
-        return "$($matches[1]) $($matches[2])"
+    # Format: "yyyy-MM-dd HH:mm:ss"
+    if ($s.Length -ge 16 -and $s[4] -eq '-' -and $s[7] -eq '-') {
+        $md = $s.Substring(5, 5)
+        $hm = $s.Substring(11, 5)
+        if ($md -eq $TodayMd) { return $hm }
+        return "$md $hm"
     }
-    if ($s -match '^(\d{2}-\d{2})\s+(\d{2}:\d{2})') {
-        if ($matches[1] -eq $todayMd) { return $matches[2] }
-        return "$($matches[1]) $($matches[2])"
+    # Format: "MM-dd HH:mm:ss"
+    if ($s.Length -ge 11 -and $s[2] -eq '-' -and $s[5] -eq ' ') {
+        $md = $s.Substring(0, 5)
+        $hm = $s.Substring(6, 5)
+        if ($md -eq $TodayMd) { return $hm }
+        return "$md $hm"
     }
     return $s
 }
 
-function Move-SegmentThumb {
-    param([int]$Index, [switch]$Instant)
-    if (-not $script:historyWindow) { return }
-    $segGrid = $script:historyWindow.FindName("SegmentGrid")
-    $thumbSlide = $script:historyWindow.FindName("SegmentThumbSlide")
-    if (-not $segGrid -or -not $thumbSlide) { return }
-    $colW = if ($segGrid.ActualWidth -gt 0) { $segGrid.ActualWidth / 3.0 } else { 0.0 }
-    $targetX = $colW * $Index
-    if ($Instant -or $colW -le 0) {
-        $thumbSlide.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $null)
-        $thumbSlide.X = $targetX
-        return
-    }
-    $ease = New-Object System.Windows.Media.Animation.CubicEase
-    $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
-    $anim = New-Object System.Windows.Media.Animation.DoubleAnimation
-    $anim.To = $targetX
-    $anim.Duration = [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(200))
-    $anim.EasingFunction = $ease
-    $thumbSlide.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $anim)
+function Init-HistoryLayoutCache {
+    if ($script:histLayoutReady) { return }
+    $script:histCardBorderThick = New-Object System.Windows.Thickness(1)
+    $script:histCardCorner      = New-Object System.Windows.CornerRadius($script:Md3Shape.Card)
+    $script:histCardPadding     = New-Object System.Windows.Thickness(14, 12, 10, 12)
+    $script:histCardMargin      = New-Object System.Windows.Thickness(0, 0, 0, 8)
+    $script:histDotCorner       = New-Object System.Windows.CornerRadius(16)
+    $script:histDotMargin       = New-Object System.Windows.Thickness(0, 2, 12, 0)
+    $script:histBodyMargin      = New-Object System.Windows.Thickness(0, 3, 0, 0)
+    $script:histTrailMargin     = New-Object System.Windows.Thickness(10, 0, 0, 0)
+    $script:histTimeMargin      = New-Object System.Windows.Thickness(0, 0, 8, 2)
+    $script:histChipCorner      = New-Object System.Windows.CornerRadius(16)
+    $script:histChipPadding     = New-Object System.Windows.Thickness(12, 6, 12, 6)
+    $script:histChipMargin      = New-Object System.Windows.Thickness(0, 0, 6, 0)
+    $script:histChipBorderZero  = New-Object System.Windows.Thickness(0)
+    $script:histChipBorderFocus = New-Object System.Windows.Thickness(1.5)
+    $script:histMoreMargin      = New-Object System.Windows.Thickness(0, 2, 0, 8)
+    $script:histStarLen         = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+    $script:histLayoutReady     = $true
 }
 
-function Refresh-HistoryView {
-    param([switch]$SkipTabAnim)
-    if (-not $script:historyWindow) { return }
-    $panel = $script:historyWindow.FindName("ItemsPanel")
-    $countTxt = $script:historyWindow.FindName("CountText")
-    $emptyBox = $script:historyWindow.FindName("EmptyState")
-    $btnAll = $script:historyWindow.FindName("TabAll")
-    $btnNotif = $script:historyWindow.FindName("TabNotif")
-    $btnClip = $script:historyWindow.FindName("TabClip")
-    $iconBtnStyle = $script:historyWindow.FindResource("Md3IconBtn")
+function Update-HistoryChips {
+    param(
+        $ChipsPanel,
+        [string[]]$OrderedKeys,
+        [hashtable]$Counts,
+        [hashtable]$Labels,
+        [int]$TotalCount
+    )
+    $selBg   = Get-Md3Brush "secondaryContainer"
+    $selFg   = Get-Md3Brush "onSecondaryContainer"
+    $idleBg  = Get-Md3Brush "surfaceContainerHighest"
+    $idleFg  = Get-Md3Brush "onSurfaceVariant"
+    $hoverBg = Get-Md3Brush "surfaceContainerHigh"
+    $focusBd = Get-Md3Brush "outline"
 
-    Sync-Md3Brushes
-    $activeFg = Get-Md3Brush "onSurface"
-    $idleFg   = Get-Md3Brush "onSurfaceVariant"
+    $script:histChipSelBg   = $selBg
+    $script:histChipIdleBg  = $idleBg
+    $script:histChipHoverBg = $hoverBg
+    $script:histChipFocusBd = $focusBd
 
+    $existingKeys = ($ChipsPanel.Children | ForEach-Object { [string]$_.Tag }) -join "|"
+    $desiredKeys  = $OrderedKeys -join "|"
+    if ($existingKeys -ne $desiredKeys) {
+        $ChipsPanel.Children.Clear()
+        $script:historyChipButtons = @{}
+        if (-not $script:histChipTemplate) {
+            $tmplXml = '<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate>'
+            $script:histChipTemplate = [Windows.Markup.XamlReader]::Parse($tmplXml)
+        }
+        $chipPad = New-Object System.Windows.Thickness(10, 5, 10, 5)
+        $chipMar = New-Object System.Windows.Thickness(0, 0, 6, 6)
+        foreach ($key in $OrderedKeys) {
+            $chip = New-Object System.Windows.Controls.Button
+            $chip.Tag = $key
+            $chip.Cursor = [System.Windows.Input.Cursors]::Hand
+            $chip.FocusVisualStyle = $null
+            $chip.Margin = $chipMar
+            $chip.Padding = $chipPad
+            $chip.BorderThickness = $script:histChipBorderZero
+            $chip.FontSize = $script:Md3Type.LabelMedium
+            $chip.FontWeight = [System.Windows.FontWeights]::Medium
+            [System.Windows.Documents.Typography]::SetNumeralAlignment($chip, [System.Windows.FontNumeralAlignment]::Tabular)
+            $chip.Template = $script:histChipTemplate
+
+            $chip.Add_MouseEnter({
+                param($sender, $e)
+                if ([string]$sender.Tag -ne $script:historyFilter) {
+                    $sender.Background = $script:histChipHoverBg
+                }
+            })
+            $chip.Add_MouseLeave({
+                param($sender, $e)
+                if ([string]$sender.Tag -ne $script:historyFilter) {
+                    $sender.Background = $script:histChipIdleBg
+                }
+            })
+            $chip.Add_GotKeyboardFocus({
+                param($sender, $e)
+                if ($script:historyNavByTab) {
+                    $sender.BorderBrush = $script:histChipFocusBd
+                    $sender.BorderThickness = $script:histChipBorderFocus
+                } else {
+                    $sender.BorderThickness = $script:histChipBorderZero
+                }
+            })
+            $chip.Add_LostKeyboardFocus({
+                param($sender, $e)
+                $sender.BorderThickness = $script:histChipBorderZero
+            })
+            $chip.Add_Click({
+                param($sender, $e)
+                $newFilter = [string]$sender.Tag
+                if ($script:historyFilter -ne $newFilter) {
+                    $script:historyFilter = $newFilter
+                    Apply-HistoryFilter
+                }
+            })
+
+            [void]$ChipsPanel.Children.Add($chip)
+            $script:historyChipButtons[$key] = $chip
+        }
+    }
+
+    foreach ($key in $OrderedKeys) {
+        $chip = $script:historyChipButtons[$key]
+        if (-not $chip) { continue }
+        $cnt = if ($key -eq "all") { $TotalCount } elseif ($Counts.ContainsKey($key)) { $Counts[$key] } else { 0 }
+        $lbl = if ($key -eq "all") { "全部" } else { [string]$Labels[$key] }
+        $chip.Content = "$lbl · $cnt"
+        $isSel = ($key -eq $script:historyFilter)
+        $chip.Background = if ($isSel) { $selBg } else { $idleBg }
+        $chip.Foreground = if ($isSel) { $selFg } else { $idleFg }
+    }
+}
+
+function Build-HistoryVmList {
+    $iconInfo = Get-Md3IconFontInfo
+    $useFont  = [bool]$iconInfo.Available
+    $glyphVis = if ($useFont) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $pathVis  = if ($useFont) { [System.Windows.Visibility]::Collapsed } else { [System.Windows.Visibility]::Visible }
+    $primaryBrush  = Get-Md3Brush "primary"
+    $tertiaryBrush = Get-Md3Brush "tertiary"
+    $todayMd       = (Get-Date).ToString("MM-dd")
+    $visVisible    = [System.Windows.Visibility]::Visible
+    $visCollapsed  = [System.Windows.Visibility]::Collapsed
+    $zeroMargin    = New-Object System.Windows.Thickness(0)
+    $bodyMargin    = $script:histBodyMargin
+
+    $counts = @{}
+    $labels = @{
+        "notif" = "手机通知"
+        "clip"  = "剪贴板"
+    }
+    $orderedAppKeys = New-Object 'System.Collections.Generic.List[string]'
+    $seenAppKeys = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($wa in $WatchedApps) {
+        if (-not $wa -or $wa -match "KDE Connect") { continue }
+        $gi = Get-HistoryGroupInfo -Kind "notif" -Source $wa
+        if (-not $labels.ContainsKey($gi.Key)) { $labels[$gi.Key] = $gi.Label }
+        if ($seenAppKeys.Add($gi.Key)) { [void]$orderedAppKeys.Add($gi.Key) }
+    }
+
+    $allVms = New-Object 'System.Collections.Generic.List[Md3HistoryCardVm]'
     $totalCount = $script:historyList.Count
-    $notifCount = @($script:historyList | Where-Object { $_.Kind -eq "notif" }).Count
-    $clipCount  = @($script:historyList | Where-Object { $_.Kind -eq "clip" }).Count
+    for ($i = 0; $i -lt $totalCount; $i++) {
+        $it = $script:historyList[$i]
+        $gi = Get-HistoryGroupInfo -Kind ([string]$it.Kind) -Source ([string]$it.Source)
+        $gKey = $gi.Key
+        if (-not $labels.ContainsKey($gKey)) { $labels[$gKey] = $gi.Label }
+        if ($gKey.StartsWith("app:") -and $seenAppKeys.Add($gKey)) { [void]$orderedAppKeys.Add($gKey) }
+        if ($counts.ContainsKey($gKey)) { $counts[$gKey]++ } else { $counts[$gKey] = 1 }
 
-    $btnAll.Content   = "全部 · $totalCount"
-    $btnNotif.Content = "手机通知 · $notifCount"
-    $btnClip.Content  = "剪贴板 · $clipCount"
+        $heroText = if ($it.Body) { [string]$it.Body } else { [string]$it.Title }
+        $heroText = ($heroText -replace "\r\n", " " -replace "\n", " ").Trim()
+        $copyText = if ($it.Full) { [string]$it.Full } else { $heroText }
 
-    $selIndex = switch ($script:historyFilter) {
-        "notif" { 1 }
-        "clip"  { 2 }
-        default { 0 }
+        if ($gKey -eq "clip") {
+            $iconDef = $script:Md3Icons["content_paste"]
+            $dotBg = $ClipBg; $iconFg = $primaryBrush
+        } elseif ($gKey -eq "app:telegram") {
+            $iconDef = $script:Md3Icons["send"]
+            $dotBg = $ClipBg; $iconFg = $primaryBrush
+        } elseif ($gKey -eq "app:synctrayzor") {
+            $iconDef = $script:Md3Icons["sync"]
+            $dotBg = $NotifBg; $iconFg = $tertiaryBrush
+        } else {
+            $iconDef = $script:Md3Icons["notifications"]
+            $dotBg = $NotifBg; $iconFg = $tertiaryBrush
+        }
+
+        $vm = New-Object Md3HistoryCardVm
+        $vm.GroupKey        = $gKey
+        $vm.Title           = [string]$it.Title
+        $vm.Body            = $heroText
+        $vm.TimeText        = Format-HistoryTimeFast -RawTime ([string]$it.Time) -TodayMd $todayMd
+        $vm.CopyText        = $copyText
+        $vm.TitleVisibility = if ($gKey -ne "clip") { $visVisible } else { $visCollapsed }
+        $vm.BodyMargin      = if ($gKey -ne "clip") { $bodyMargin } else { $zeroMargin }
+        $vm.DotBg           = $dotBg
+        $vm.IconFg          = $iconFg
+        $vm.IconGlyph       = [string]$iconDef.Glyph
+        $vm.IconPath        = [string]$iconDef.Path
+        $vm.GlyphVisibility = $glyphVis
+        $vm.PathVisibility  = $pathVis
+        [void]$allVms.Add($vm)
     }
-    $tabBtns = @($btnAll, $btnNotif, $btnClip)
-    for ($i = 0; $i -lt 3; $i++) {
-        $tabBtns[$i].Foreground = if ($i -eq $selIndex) { $activeFg } else { $idleFg }
-    }
-    Move-SegmentThumb -Index $selIndex -Instant:$SkipTabAnim
 
-    $panel.Children.Clear()
-    $items = @($script:historyList | Where-Object {
-        $script:historyFilter -eq "all" -or $_.Kind -eq $script:historyFilter
-    })
+    $orderedKeys = New-Object 'System.Collections.Generic.List[string]'
+    [void]$orderedKeys.Add("all")
+    [void]$orderedKeys.Add("notif")
+    [void]$orderedKeys.Add("clip")
+    foreach ($ak in $orderedAppKeys) { [void]$orderedKeys.Add($ak) }
+
+    $script:historyAllVms      = $allVms
+    $script:historyCounts      = $counts
+    $script:historyLabels      = $labels
+    $script:historyOrderedKeys = $orderedKeys.ToArray()
+    $script:historyDirty       = $false
+}
+
+function Apply-HistoryFilter {
+    if (-not $script:historyWindow) { return }
+    $chipsPanel = $script:historyWindow.FindName("ChipsPanel")
+    $listCtrl   = $script:historyWindow.FindName("ItemsList")
+    $countTxt   = $script:historyWindow.FindName("CountText")
+    $emptyBox   = $script:historyWindow.FindName("EmptyState")
+
+    if (-not $script:historyLabels.ContainsKey($script:historyFilter) -and $script:historyFilter -ne "all") {
+        $script:historyFilter = "all"
+    }
+
+    Update-HistoryChips -ChipsPanel $chipsPanel -OrderedKeys $script:historyOrderedKeys -Counts $script:historyCounts -Labels $script:historyLabels -TotalCount $script:historyAllVms.Count
+
+    $f = $script:historyFilter
+    if ($f -eq "all") {
+        $viewItems = $script:historyAllVms
+    } else {
+        $viewItems = New-Object 'System.Collections.Generic.List[Md3HistoryCardVm]'
+        foreach ($vm in $script:historyAllVms) {
+            if ($vm.GroupKey -eq $f) { [void]$viewItems.Add($vm) }
+        }
+    }
+
+    $listCtrl.ItemsSource = $viewItems
     $countTxt.Text = "最多保留 $HistoryMaxItems 条"
-    $emptyBox.Visibility = if ($items.Count -eq 0) {
+    $emptyBox.Visibility = if ($viewItems.Count -eq 0) {
         [System.Windows.Visibility]::Visible
     } else {
         [System.Windows.Visibility]::Collapsed
     }
 
-    $cardBg      = Get-Md3Brush "surfaceContainerLowest"
-    $cardHoverBg = Get-Md3Brush "surfaceContainerHigh"
-    $cardBorder  = Get-Md3Brush "outlineVariant"
-    $metaFg      = Get-Md3Brush "onSurfaceVariant"
-    $bodyFg      = Get-Md3Brush "onSurface"
-    $actionFg    = Get-Md3Brush "onSurfaceVariant"
+    $sv = Get-VisualDescendant -Root $listCtrl -Type ([System.Windows.Controls.ScrollViewer])
+    if ($sv) { $sv.ScrollToTop() }
+}
 
-    foreach ($it in $items) {
-        $card = New-Object System.Windows.Controls.Border
-        $card.Background = $cardBg
-        $card.BorderBrush = $cardBorder
-        $card.BorderThickness = New-Object System.Windows.Thickness(1)
-        $card.CornerRadius = New-Object System.Windows.CornerRadius($script:Md3Shape.Card)
-        $card.Padding = New-Object System.Windows.Thickness(14, 12, 10, 12)
-        $card.Margin = New-Object System.Windows.Thickness(0, 0, 0, 8)
-        $card.VerticalAlignment = [System.Windows.VerticalAlignment]::Top
-        $card.Cursor = [System.Windows.Input.Cursors]::Hand
-
-        $card.Add_MouseEnter({
-            param($sender, $e)
-            $sender.Background = $cardHoverBg
-        }.GetNewClosure())
-        $card.Add_MouseLeave({
-            param($sender, $e)
-            $sender.Background = $cardBg
-        }.GetNewClosure())
-
-        $grid = New-Object System.Windows.Controls.Grid
-        $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = [System.Windows.GridLength]::Auto
-        $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
-        $c2 = New-Object System.Windows.Controls.ColumnDefinition; $c2.Width = [System.Windows.GridLength]::Auto
-        [void]$grid.ColumnDefinitions.Add($c0)
-        [void]$grid.ColumnDefinitions.Add($c1)
-        [void]$grid.ColumnDefinitions.Add($c2)
-
-        $dot = New-Object System.Windows.Controls.Border
-        $dot.Width = 32; $dot.Height = 32
-        $dot.CornerRadius = New-Object System.Windows.CornerRadius(16)
-        $dot.VerticalAlignment = [System.Windows.VerticalAlignment]::Top
-        $dot.Margin = New-Object System.Windows.Thickness(0, 2, 12, 0)
-        if ($it.Kind -eq "notif") {
-            $dot.Background = $NotifBg
-            $dot.Child = (New-Md3IconElement -Name "notifications" -Size 16 -ColorRole "tertiary")
-        } else {
-            $dot.Background = $ClipBg
-            $dot.Child = (New-Md3IconElement -Name "content_paste" -Size 16 -ColorRole "primary")
-        }
-        [System.Windows.Controls.Grid]::SetColumn($dot, 0)
-        [void]$grid.Children.Add($dot)
-
-        $timeStr = Format-HistoryTime -RawTime ([string]$it.Time)
-        $heroText = if ($it.Body) { [string]$it.Body } else { [string]$it.Title }
-        $heroText = ($heroText -replace "\r\n", " " -replace "\n", " ").Trim()
-
-        # Col 1 (content): takes full remaining width (*)
-        $sp = New-Object System.Windows.Controls.StackPanel
-        $sp.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
-
-        if ($it.Kind -eq "notif") {
-            $sourceBlock = New-Object System.Windows.Controls.TextBlock
-            $sourceBlock.Text = [string]$it.Title
-            $sourceBlock.FontSize = $script:Md3Type.LabelMedium
-            $sourceBlock.FontWeight = [System.Windows.FontWeights]::Normal
-            $sourceBlock.Foreground = $metaFg
-            $sourceBlock.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
-            [void]$sp.Children.Add($sourceBlock)
-
-            $bodyBlock = New-Object System.Windows.Controls.TextBlock
-            $bodyBlock.Text = $heroText
-            $bodyBlock.FontSize = $script:Md3Type.BodyMedium
-            $bodyBlock.FontWeight = [System.Windows.FontWeights]::Normal
-            $bodyBlock.Foreground = $bodyFg
-            $bodyBlock.LineHeight = 20
-            $bodyBlock.TextWrapping = [System.Windows.TextWrapping]::Wrap
-            $bodyBlock.MaxHeight = 60
-            $bodyBlock.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
-            $bodyBlock.Margin = New-Object System.Windows.Thickness(0, 3, 0, 0)
-            [void]$sp.Children.Add($bodyBlock)
-        } else {
-            $bodyBlock = New-Object System.Windows.Controls.TextBlock
-            $bodyBlock.Text = $heroText
-            $bodyBlock.FontSize = $script:Md3Type.BodyMedium
-            $bodyBlock.FontWeight = [System.Windows.FontWeights]::Normal
-            $bodyBlock.Foreground = $bodyFg
-            $bodyBlock.LineHeight = 20
-            $bodyBlock.TextWrapping = [System.Windows.TextWrapping]::Wrap
-            $bodyBlock.MaxHeight = 60
-            $bodyBlock.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
-            [void]$sp.Children.Add($bodyBlock)
-        }
-
-        [System.Windows.Controls.Grid]::SetColumn($sp, 1)
-        [void]$grid.Children.Add($sp)
-
-        # Col 2 (trailing): compact right-aligned stack (time above + copy icon button below)
-        $trailing = New-Object System.Windows.Controls.StackPanel
-        $trailing.MinWidth = 48
-        $trailing.Margin = New-Object System.Windows.Thickness(10, 0, 0, 0)
-        $trailing.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
-        $trailing.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
-
-        $timeBlock = New-Object System.Windows.Controls.TextBlock
-        $timeBlock.Text = $timeStr
-        $timeBlock.FontSize = $script:Md3Type.LabelMedium
-        $timeBlock.FontWeight = [System.Windows.FontWeights]::Normal
-        [System.Windows.Documents.Typography]::SetNumeralAlignment($timeBlock, [System.Windows.FontNumeralAlignment]::Tabular)
-        $timeBlock.Foreground = $metaFg
-        $timeBlock.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
-        $timeBlock.Margin = New-Object System.Windows.Thickness(0, 0, 8, 2)
-        [void]$trailing.Children.Add($timeBlock)
-
-        $copyText = if ($it.Full) { $it.Full } else { $heroText }
-        $copyBtn = New-Object System.Windows.Controls.Button
-        $copyBtn.Style = $iconBtnStyle
-        $copyBtn.Tag = $copyText
-        $copyBtn.ToolTip = "复制"
-        $copyBtn.Foreground = $actionFg
-        $copyBtn.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
-        $copyBtn.Content = (New-Md3IconElement -Name "content_copy" -Size 17 -ColorRole "onSurfaceVariant")
-        $copyBtn.Add_PreviewMouseLeftButtonDown({
-            param($sender, $e)
-            $script:skipNextCardEdit = $true
-        })
-        $copyBtn.Add_Click({
-            param($sender, $e)
-            $e.Handled = $true
-            try {
-                $val = [string]$sender.Tag
-                $script:suppressNextClipToast = $true
-                $script:lastText = $val
-                [System.Windows.Forms.Clipboard]::SetText($val)
-                $sender.Content = (New-Md3IconElement -Name "check" -Size 17 -ColorRole "success")
-                $sender.ToolTip = "已复制"
-            } catch {}
-        }.GetNewClosure())
-        [void]$trailing.Children.Add($copyBtn)
-
-        [System.Windows.Controls.Grid]::SetColumn($trailing, 2)
-        [void]$grid.Children.Add($trailing)
-
-        $card.Tag = $copyText
-        $card.Add_MouseLeftButtonUp({
-            param($sender, $e)
-            if ($script:skipNextCardEdit) {
-                $script:skipNextCardEdit = $false
-                return
-            }
-            Show-ClipboardEditor -InitialText ([string]$sender.Tag)
-        }.GetNewClosure())
-
-        $card.Child = $grid
-        [void]$panel.Children.Add($card)
+function Get-VisualDescendant {
+    param($Root, [type]$Type)
+    if (-not $Root) { return $null }
+    $cnt = [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Root)
+    for ($i = 0; $i -lt $cnt; $i++) {
+        $child = [System.Windows.Media.VisualTreeHelper]::GetChild($Root, $i)
+        if ($Type.IsInstanceOfType($child)) { return $child }
+        $sub = Get-VisualDescendant -Root $child -Type $Type
+        if ($sub) { return $sub }
     }
+    return $null
+}
+
+function Refresh-HistoryView {
+    param([switch]$SkipTabAnim)
+    if (-not $script:historyWindow) { return }
+    Init-HistoryLayoutCache
+    Sync-Md3Brushes
+    Build-HistoryVmList
+    Apply-HistoryFilter
 }
 
 function Show-HistoryWindow {
-    if ($script:historyWindow -and $script:historyWindow.IsVisible) {
-        Refresh-HistoryView
-        $script:historyWindow.Activate() | Out-Null
+    param([switch]$Prewarm)
+    if ($script:historyWindow) {
+        if ($script:historyDirty) {
+            Refresh-HistoryView
+        }
+        if (-not $Prewarm) {
+            if (-not $script:historyWindow.IsVisible) {
+                $script:historyWindow.Show()
+            }
+            $script:historyWindow.Activate() | Out-Null
+        }
         return
     }
     Sync-Md3Brushes
+    Init-HistoryLayoutCache
     $t = $script:Md3Theme
     $md3ResXml = Get-Md3ResourcesXml
     $savedHistorySize = Get-HistorySize
     $hwWidth = $savedHistorySize.Width
     $hwHeight = $savedHistorySize.Height
+    $iconInfo = Get-Md3IconFontInfo
+    $iconFontAttr = if ($iconInfo.Available) { "FontFamily=`"$($iconInfo.FontFamilyStr)`"" } else { "" }
+    $copyGlyph = [string]($script:Md3Icons["content_copy"].Glyph)
+    $copyPath  = [string]($script:Md3Icons["content_copy"].Path)
+    $copyGlyphVis = if ($iconInfo.Available) { "Visible" } else { "Collapsed" }
+    $copyPathVis  = if ($iconInfo.Available) { "Collapsed" } else { "Visible" }
+
     [xml]$hx = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -1006,6 +1246,120 @@ function Show-HistoryWindow {
         UseLayoutRounding="True">
     <Window.Resources>
 $md3ResXml
+        <Style x:Key="Md3CardBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="$($t.surfaceContainerLowest)"/>
+            <Setter Property="BorderBrush" Value="$($t.outlineVariant)"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="$($script:Md3Shape.Card)"/>
+            <Setter Property="Padding" Value="14,12,10,12"/>
+            <Setter Property="Margin" Value="0,0,4,8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="$($t.surfaceContainerHigh)"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="Md3VirtItemStyle" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <ContentPresenter/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="Md3HistoryCardTemplate">
+            <Border Style="{StaticResource Md3CardBorderStyle}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Width="32" Height="32"
+                            CornerRadius="16"
+                            VerticalAlignment="Top"
+                            Margin="0,2,12,0"
+                            Background="{Binding DotBg}">
+                        <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding IconGlyph}"
+                                       $iconFontAttr
+                                       FontSize="16"
+                                       Foreground="{Binding IconFg}"
+                                       Visibility="{Binding GlyphVisibility}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"/>
+                            <Path Data="{Binding IconPath}"
+                                  Fill="{Binding IconFg}"
+                                  Stretch="Uniform"
+                                  Width="15" Height="15"
+                                  Visibility="{Binding PathVisibility}"/>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}"
+                                   FontSize="$($script:Md3Type.LabelMedium)"
+                                   FontWeight="Normal"
+                                   Foreground="$($t.onSurfaceVariant)"
+                                   TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding TitleVisibility}"/>
+                        <TextBlock Text="{Binding Body}"
+                                   FontSize="$($script:Md3Type.BodyMedium)"
+                                   FontWeight="Normal"
+                                   Foreground="$($t.onSurface)"
+                                   LineHeight="20"
+                                   TextWrapping="Wrap"
+                                   MaxHeight="60"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="{Binding BodyMargin}"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2"
+                                MinWidth="48"
+                                Margin="10,0,0,0"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center">
+                        <TextBlock Text="{Binding TimeText}"
+                                   FontSize="$($script:Md3Type.LabelMedium)"
+                                   FontWeight="Normal"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="$($t.onSurfaceVariant)"
+                                   HorizontalAlignment="Right"
+                                   Margin="0,0,8,2"/>
+                        <Button Style="{StaticResource Md3IconBtn}"
+                                Tag="{Binding CopyText}"
+                                ToolTip="复制"
+                                Foreground="$($t.onSurfaceVariant)"
+                                HorizontalAlignment="Right">
+                            <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="$copyGlyph"
+                                           $iconFontAttr
+                                           FontSize="17"
+                                           Foreground="$($t.onSurfaceVariant)"
+                                           Visibility="$copyGlyphVis"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"/>
+                                <Path Data="$copyPath"
+                                      Fill="$($t.onSurfaceVariant)"
+                                      Stretch="Uniform"
+                                      Width="16" Height="16"
+                                      Visibility="$copyPathVis"/>
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
 
     <Grid Margin="18,14,18,12">
@@ -1015,51 +1369,35 @@ $md3ResXml
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <Border Margin="0,0,0,0"
-                    Background="$($t.surfaceContainerHighest)"
-                    CornerRadius="20"
-                    Padding="4">
-                <Grid Name="SegmentGrid">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <Border Name="SegmentThumb"
-                            Grid.Column="0"
-                            Background="$($t.surfaceContainerLowest)"
-                            CornerRadius="16"
-                            IsHitTestVisible="False">
-                        <Border.RenderTransform>
-                            <TranslateTransform x:Name="SegmentThumbSlide" X="0" Y="0"/>
-                        </Border.RenderTransform>
-                    </Border>
-                    <Button Name="TabAll"   Grid.Column="0" Style="{StaticResource Md3TrackTab}" Typography.NumeralAlignment="Tabular" Content="全部"/>
-                    <Button Name="TabNotif" Grid.Column="1" Style="{StaticResource Md3TrackTab}" Typography.NumeralAlignment="Tabular" Content="手机通知"/>
-                    <Button Name="TabClip"  Grid.Column="2" Style="{StaticResource Md3TrackTab}" Typography.NumeralAlignment="Tabular" Content="剪贴板"/>
-                </Grid>
-            </Border>
-        </StackPanel>
+        <WrapPanel Name="ChipsPanel"
+                   Grid.Row="0"
+                   Orientation="Horizontal"
+                   Margin="0,0,0,6"/>
 
-        <ScrollViewer Grid.Row="1"
-                      VerticalScrollBarVisibility="Auto"
-                      FocusVisualStyle="{x:Null}"
-                      Focusable="False"
-                      Padding="0,0,4,0">
-            <Grid>
-                <StackPanel Name="ItemsPanel"/>
-                <StackPanel Name="EmptyState"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Margin="0,56,0,0"
-                            Visibility="Collapsed">
-                    <Border Name="EmptyIconHost" Width="56" Height="56" CornerRadius="28" Background="$($t.surfaceContainerHighest)" HorizontalAlignment="Center" Margin="0,0,0,12"/>
-                    <TextBlock Text="暂无记录" FontSize="$($script:Md3Type.TitleSmall)" FontWeight="Medium" Foreground="$($t.onSurface)" HorizontalAlignment="Center"/>
-                    <TextBlock Text="新通知或复制内容会自动保存在这里" FontSize="$($script:Md3Type.BodySmall)" Foreground="$($t.onSurfaceVariant)" HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                </StackPanel>
-            </Grid>
-        </ScrollViewer>
+        <Grid Grid.Row="1">
+            <ListBox Name="ItemsList"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="0"
+                     FocusVisualStyle="{x:Null}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     ItemContainerStyle="{StaticResource Md3VirtItemStyle}"
+                     ItemTemplate="{StaticResource Md3HistoryCardTemplate}"/>
+            <StackPanel Name="EmptyState"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Margin="0,56,0,0"
+                        Visibility="Collapsed">
+                <Border Name="EmptyIconHost" Width="56" Height="56" CornerRadius="28" Background="$($t.surfaceContainerHighest)" HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                <TextBlock Text="暂无记录" FontSize="$($script:Md3Type.TitleSmall)" FontWeight="Medium" Foreground="$($t.onSurface)" HorizontalAlignment="Center"/>
+                <TextBlock Text="新通知或复制内容会自动保存在这里" FontSize="$($script:Md3Type.BodySmall)" Foreground="$($t.onSurfaceVariant)" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+            </StackPanel>
+        </Grid>
 
         <DockPanel Grid.Row="2" Margin="0,10,0,0">
             <Button Name="ClearBtn"
@@ -1082,61 +1420,93 @@ $md3ResXml
     $hw = [Windows.Markup.XamlReader]::Load($hr)
     $script:historyWindow = $hw
 
-    $tabFocusBorder = Get-Md3Brush "outline"
     $hw.Add_PreviewKeyDown({
         param($sender, $e)
         if ($e.Key -eq [System.Windows.Input.Key]::Tab) { $script:historyNavByTab = $true }
     })
     $hw.Add_PreviewMouseDown({
         $script:historyNavByTab = $false
-        foreach ($tb in @($hw.FindName("TabAll"), $hw.FindName("TabNotif"), $hw.FindName("TabClip"))) {
-            $tb.BorderThickness = New-Object System.Windows.Thickness(0)
+        foreach ($cb in $script:historyChipButtons.Values) {
+            $cb.BorderThickness = $script:histChipBorderZero
         }
-    }.GetNewClosure())
-    foreach ($tb in @($hw.FindName("TabAll"), $hw.FindName("TabNotif"), $hw.FindName("TabClip"))) {
-        $tb.Add_GotKeyboardFocus({
+    })
+
+    $itemsList = $hw.FindName("ItemsList")
+    # Single routed handler for all copy buttons inside virtualized cards
+    $itemsList.AddHandler(
+        [System.Windows.UIElement]::PreviewMouseLeftButtonDownEvent,
+        [System.Windows.Input.MouseButtonEventHandler]{
             param($sender, $e)
-            if ($script:historyNavByTab) {
-                $sender.BorderBrush = $tabFocusBorder
-                $sender.BorderThickness = New-Object System.Windows.Thickness(1.5)
-            } else {
-                $sender.BorderThickness = New-Object System.Windows.Thickness(0)
+            $dep = $e.OriginalSource
+            while ($dep -and $dep -ne $sender) {
+                if ($dep -is [System.Windows.Controls.Button]) {
+                    $script:skipNextCardEdit = $true
+                    return
+                }
+                $dep = [System.Windows.Media.VisualTreeHelper]::GetParent($dep)
             }
-        }.GetNewClosure())
-        $tb.Add_LostKeyboardFocus({
+        }
+    )
+    $itemsList.AddHandler(
+        [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,
+        [System.Windows.RoutedEventHandler]{
             param($sender, $e)
-            $sender.BorderThickness = New-Object System.Windows.Thickness(0)
-        }.GetNewClosure())
-    }
-    $hw.FindName("TabAll").Add_Click({   $script:historyFilter = "all";   Refresh-HistoryView })
-    $hw.FindName("TabNotif").Add_Click({ $script:historyFilter = "notif"; Refresh-HistoryView })
-    $hw.FindName("TabClip").Add_Click({  $script:historyFilter = "clip";  Refresh-HistoryView })
+            $btn = $e.OriginalSource -as [System.Windows.Controls.Button]
+            if (-not $btn) { return }
+            $e.Handled = $true
+            try {
+                $val = [string]$btn.Tag
+                $script:suppressNextClipToast = $true
+                $script:lastText = $val
+                [System.Windows.Forms.Clipboard]::SetText($val)
+                $btn.Content = (New-Md3IconElement -Name "check" -Size 17 -ColorRole "success")
+                $btn.ToolTip = "已复制"
+            } catch {}
+        }
+    )
+    $itemsList.Add_MouseLeftButtonUp({
+        param($sender, $e)
+        if ($script:skipNextCardEdit) {
+            $script:skipNextCardEdit = $false
+            return
+        }
+        $dep = $e.OriginalSource
+        while ($dep -and $dep -ne $sender) {
+            $fe = $dep -as [System.Windows.FrameworkElement]
+            if ($fe -and $fe.DataContext -is [Md3HistoryCardVm]) {
+                Show-ClipboardEditor -InitialText $fe.DataContext.CopyText
+                return
+            }
+            $dep = [System.Windows.Media.VisualTreeHelper]::GetParent($dep)
+        }
+    })
+
     $hw.FindName("ClearBtn").Add_Click({
         $script:historyList.Clear()
+        $script:historyDirty = $true
         Save-History
         Refresh-HistoryView
     })
     $hw.Add_Closing({
-        if ($hw.WindowState -eq [System.Windows.WindowState]::Normal) {
-            Save-HistorySize -Width $hw.ActualWidth -Height $hw.ActualHeight
+        param($sender, $e)
+        if ($sender.WindowState -eq [System.Windows.WindowState]::Normal) {
+            Save-HistorySize -Width $sender.ActualWidth -Height $sender.ActualHeight
         }
-    }.GetNewClosure())
+        if (-not $script:isExiting) {
+            $e.Cancel = $true
+            $sender.Hide()
+        }
+    })
     $hw.Add_Closed({
         $script:historyWindow = $null
     })
 
     $hw.FindName("EmptyIconHost").Child = (New-Md3IconElement -Name "notifications" -Size 24 -ColorRole "onSurfaceVariant")
     if ($script:wpfIcon) { $hw.Icon = $script:wpfIcon }
-    $hw.FindName("SegmentGrid").Add_SizeChanged({
-        $idx = switch ($script:historyFilter) {
-            "notif" { 1 }
-            "clip"  { 2 }
-            default { 0 }
-        }
-        Move-SegmentThumb -Index $idx -Instant
-    })
     Refresh-HistoryView -SkipTabAnim
-    $hw.Show()
+    if (-not $Prewarm) {
+        $hw.Show()
+    }
 }
 
 Load-History
@@ -1214,6 +1584,8 @@ if ($sysMenuFont) { $menu.Font = $sysMenuFont }
 $historyItem = New-Object System.Windows.Forms.ToolStripMenuItem("查看通知记录")
 $historyItem.Font = New-Object System.Drawing.Font($historyItem.Font, [System.Drawing.FontStyle]::Bold)
 $historyItem.Add_Click({ Show-HistoryWindow })
+$scrcpyItem = New-Object System.Windows.Forms.ToolStripMenuItem("打开手机投屏")
+$scrcpyItem.Add_Click({ Open-PhoneScrcpy })
 $notify.Add_MouseClick({
     param($sender, $e)
     if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
@@ -1254,6 +1626,7 @@ $restartItem.Add_Click({
     $notifTimer.Stop()
     $notify.Visible = $false
     $notify.Dispose()
+    $script:isExiting = $true
     if ($script:historyWindow) { try { $script:historyWindow.Close() } catch {} }
     Close-AllToasts
     if ($scriptPath) {
@@ -1273,12 +1646,14 @@ $exitItem.Add_Click({
     $notifTimer.Stop()
     $notify.Visible = $false
     $notify.Dispose()
+    $script:isExiting = $true
     if ($script:historyWindow) { try { $script:historyWindow.Close() } catch {} }
     Close-AllToasts
     $app.Shutdown()
 })
 
 [void]$menu.Items.Add($historyItem)
+[void]$menu.Items.Add($scrcpyItem)
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add($pauseClipItem)
 [void]$menu.Items.Add($pauseNotifItem)
@@ -1306,7 +1681,7 @@ $pollTimer.Add_Tick({
                 if ($script:suppressNextClipToast) {
                     $script:suppressNextClipToast = $false
                 } elseif ($preview) {
-                    Add-HistoryItem -Kind "clip" -Title "剪贴板已更新" -Body $preview -FullText $text
+                    Add-HistoryItem -Kind "clip" -Title "剪贴板已更新" -Body $preview -FullText $text -Source "剪贴板"
                     Show-Md3Toast -Title "剪贴板已更新" -Body $preview -Kind "clip" -DurationMs $ClipDisplayMs -FullText $text
                 }
             }
@@ -1331,7 +1706,8 @@ $notifTimer.Add_Tick({
 
             $appName = ""
             try { $appName = $n.AppInfo.DisplayInfo.DisplayName } catch {}
-            if ($appName -notmatch "KDE Connect") { continue }
+            $watchedPattern = ($WatchedApps | ForEach-Object { [regex]::Escape($_) }) -join "|"
+            if (-not $appName -or $appName -notmatch $watchedPattern) { continue }
 
             $binding = $n.Notification.Visual.GetBinding([Windows.UI.Notifications.KnownNotificationBindings]::ToastGeneric)
             if (-not $binding) { continue }
@@ -1346,8 +1722,8 @@ $notifTimer.Add_Tick({
                 $nBody = $nBody.Substring(0, 360) + "..."
             }
 
-            Add-HistoryItem -Kind "notif" -Title $nTitle -Body $nBody -FullText $nBody
-            Show-Md3Toast -Title $nTitle -Body $nBody -Kind "notif" -DurationMs $NotifDisplayMs
+            Add-HistoryItem -Kind "notif" -Title $nTitle -Body $nBody -FullText $nBody -Source $appName
+            Show-Md3Toast -Title $nTitle -Body $nBody -Kind "notif" -DurationMs $NotifDisplayMs -SourceApp $appName
         }
     } catch {}
 })
@@ -1355,5 +1731,17 @@ $notifTimer.Start()
 
 $startupBody = if ($notifReady) { "剪贴板 1.5s + 手机通知 3s 均已就绪" } elseif ($notifStatusTip) { $notifStatusTip } else { "已启动" }
 Show-Md3Toast -Title "MD3 通知卡片" -Body $startupBody -Kind "clip" -DurationMs 2200 -Silent
+
+$prewarmTimer = New-Object System.Windows.Threading.DispatcherTimer
+$prewarmTimer.Interval = [TimeSpan]::FromMilliseconds(1500)
+$prewarmTimer.Add_Tick({
+    $prewarmTimer.Stop()
+    try {
+        if (-not $script:historyWindow) {
+            Show-HistoryWindow -Prewarm
+        }
+    } catch {}
+})
+$prewarmTimer.Start()
 
 [void]$app.Run()

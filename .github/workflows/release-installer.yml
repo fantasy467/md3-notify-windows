@@ -69,6 +69,31 @@ jobs:
             }
           }
 
+      - name: Fetch latest scrcpy (win64 portable)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "scrcpy\scrcpy.exe")) {
+            try {
+              $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Genymobile/scrcpy/releases/latest" -Headers @{ "User-Agent" = "md3-notify-windows-ci" }
+              $asset = $rel.assets | Where-Object { $_.name -match '^scrcpy-win64-.*\.zip$' } | Select-Object -First 1
+              if ($asset) {
+                $zipFile = Join-Path $env:RUNNER_TEMP "scrcpy-win64.zip"
+                $extractDir = Join-Path $env:RUNNER_TEMP "scrcpy-extract"
+                if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
+                Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipFile -UseBasicParsing
+                Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force
+                $srcDir = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
+                if ($srcDir -and (Test-Path (Join-Path $srcDir.FullName "scrcpy.exe"))) {
+                  New-Item -ItemType Directory -Force -Path "scrcpy" | Out-Null
+                  Copy-Item -Path (Join-Path $srcDir.FullName "*") -Destination "scrcpy" -Recurse -Force
+                  Write-Host "Bundled $($asset.name) into scrcpy\"
+                }
+              }
+            } catch {
+              Write-Warning "scrcpy download skipped: $_"
+            }
+          }
+
       - name: Build installer (.exe)
         shell: pwsh
         run: |

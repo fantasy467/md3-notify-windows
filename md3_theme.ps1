@@ -215,14 +215,20 @@ function Update-Md3Theme {
     return $script:Md3Theme
 }
 
+$script:Md3BrushCache = @{}
 function Get-Md3Brush {
     param([string]$Role)
+    $key = "$($script:Md3Theme.IsDark)|$Role"
+    if ($script:Md3BrushCache.ContainsKey($key)) { return $script:Md3BrushCache[$key] }
     if (-not $script:Md3BrushConverter) {
         $script:Md3BrushConverter = New-Object System.Windows.Media.BrushConverter
     }
     $hex = $script:Md3Theme[$Role]
     if (-not $hex) { $hex = $Role }
-    return $script:Md3BrushConverter.ConvertFromString($hex)
+    $b = $script:Md3BrushConverter.ConvertFromString($hex)
+    if ($b -and $b.CanFreeze) { $b.Freeze() }
+    $script:Md3BrushCache[$key] = $b
+    return $b
 }
 
 function Get-Md3FontFamilyString {
@@ -247,7 +253,9 @@ function Get-Md3MenuFont {
     }
 }
 
+$script:Md3IconFontCache = $null
 function Get-Md3IconFontInfo {
+    if ($null -ne $script:Md3IconFontCache) { return $script:Md3IconFontCache }
     $candidates = @(
         "MaterialSymbolsRounded.ttf",
         "MaterialSymbolsRounded-Regular.ttf",
@@ -258,14 +266,17 @@ function Get-Md3IconFontInfo {
         if (Test-Path -LiteralPath $p) {
             $uriDir = ([System.Uri]$script:Md3FontsDir).AbsoluteUri.TrimEnd('/') + '/'
             $famName = if ($name -like "*Outlined*") { "Material Symbols Outlined" } else { "Material Symbols Rounded" }
-            return [pscustomobject]@{
+            $script:Md3IconFontCache = [pscustomobject]@{
                 Available  = $true
-                FontFamily = "$uriDir#$famName"
+                FontFamily = New-Object System.Windows.Media.FontFamily("$uriDir#$famName")
+                FontFamilyStr = "$uriDir#$famName"
                 Path       = $p
             }
+            return $script:Md3IconFontCache
         }
     }
-    return [pscustomobject]@{ Available = $false; FontFamily = ""; Path = "" }
+    $script:Md3IconFontCache = [pscustomobject]@{ Available = $false; FontFamily = $null; FontFamilyStr = ""; Path = "" }
+    return $script:Md3IconFontCache
 }
 
 # Official Material Symbols codepoints + clean fallback geometry
@@ -306,6 +317,14 @@ $script:Md3Icons = @{
         Glyph = [char]0xE5CA
         Path  = "M9,16.17 L4.83,12 L3.41,13.41 L9,19 L21,7 L19.59,5.59 L9,16.17 Z"
     }
+    sync = [pscustomobject]@{
+        Glyph = [char]0xE627
+        Path  = "M12,4 L12,1 L8,5 L12,9 L12,6 C15.31,6 18,8.69 18,12 C18,13.01 17.75,13.97 17.3,14.8 L18.76,16.26 C19.54,15.03 20,13.57 20,12 C20,7.58 16.42,4 12,4 Z M12,18 C8.69,18 6,15.31 6,12 C6,10.99 6.25,10.03 6.7,9.2 L5.24,7.74 C4.46,8.97 4,10.43 4,12 C4,16.42 7.58,20 12,20 L12,23 L16,19 L12,15 L12,18 Z"
+    }
+    send = [pscustomobject]@{
+        Glyph = [char]0xE163
+        Path  = "M2.01,21 L23,12 L2.01,3 L2,10 L17,12 L2,14 L2.01,21 Z"
+    }
     save = [pscustomobject]@{
         Glyph = [char]0xE161
         Path  = "M17,3 L5,3 C3.89,3 3,3.9 3,5 L3,19 C3,20.1 3.89,21 5,21 L19,21 C20.1,21 21,20.1 21,19 L21,7 L17,3 Z M12,19 C10.34,19 9,17.66 9,16 C9,14.34 10.34,13 12,13 C13.66,13 15,14.34 15,16 C15,17.66 13.66,19 12,19 Z M15,9 L5,9 L5,5 L15,5 L15,9 Z"
@@ -326,7 +345,7 @@ function New-Md3IconElement {
     if ($info.Available) {
         $tb = New-Object System.Windows.Controls.TextBlock
         $tb.Text = [string]$def.Glyph
-        $tb.FontFamily = New-Object System.Windows.Media.FontFamily($info.FontFamily)
+        $tb.FontFamily = $info.FontFamily
         $tb.FontSize = $Size
         $tb.Foreground = $brush
         $tb.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
