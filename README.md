@@ -4,12 +4,6 @@
 
 一套轻量、开箱即用的 Windows **Material Design 3** 桌面通知与跨端效率工具，基于 **PowerShell 5.1 + WPF**，集成平滑多卡片堆叠弹窗、虚拟化通知与剪贴板历史、多应用通知接管（KDE Connect / Telegram / SyncTrayzor）、剪贴板编辑器、右键发文件到手机，以及随包内置的 **`scrcpy` 手机投屏与图形化设置面板**。
 
-## 界面预览
-
-| 剪贴板通知卡片 | 剪贴板编辑窗口 | MD3 通知记录 |
-| :---: | :---: | :---: |
-| <img src="screenshots/notification-card.png" alt="剪贴板通知卡片" width="300"> | <img src="screenshots/clipboard-editor.png" alt="剪贴板编辑窗口" width="230"> | <img src="screenshots/notification-history.png" alt="MD3 通知记录窗口" width="230"> |
-
 ## 功能亮点
 
 ### 1. Material Design 3 通知卡片
