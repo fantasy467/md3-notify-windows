@@ -1,10 +1,8 @@
 # MD3 Notify for Windows
 
-[简体中文](README.md) | English
+English | [简体中文](README.md)
 
-A lightweight, zero-dependency Windows PowerShell notification toolkit featuring **Material Design 3** white rounded cards, smooth multi-card stacking animations, a quick clipboard editor, local notification history, and gentle notification sounds.
-
-> **Recommended: [KDE Connect for Android (Shizuku Edition)](https://github.com/fantasy467/kdeconnect-android-shizuku)** — an enhanced Android fork with automatic background clipboard sync on Android 10+ via Shizuku. It keeps all standard KDE Connect features and pairs nicely with this project's notification forwarding and cross-device clipboard workflow. On desktop, use the [official Windows version of KDE Connect](https://github.com/KDE/kdeconnect-kde).
+A lightweight **Material Design 3** notification, clipboard, and phone-mirroring suite for Windows built with **PowerShell 5.1 + WPF**. It brings smooth stacked toast cards, a virtualized notification & clipboard history, multi-app notification takeover (KDE Connect / Telegram / SyncTrayzor), a minimal clipboard editor, right-click file sending to Android, and built-in **`scrcpy` mirroring with a tabbed settings UI**.
 
 ## Preview
 
@@ -12,76 +10,89 @@ A lightweight, zero-dependency Windows PowerShell notification toolkit featuring
 | :---: | :---: | :---: |
 | <img src="screenshots/notification-card.png" alt="Clipboard notification card" width="300"> | <img src="screenshots/clipboard-editor.png" alt="Clipboard editor window" width="230"> | <img src="screenshots/notification-history.png" alt="MD3 notification history window" width="230"> |
 
-## Features
+## Highlights
 
-- **MD3 notification cards**: crisp high-DPI rendering (WPF + `SetProcessDPIAware`), supports `BottomRight` / `TopRight` / `TopCenter` positions; hover to pause dismissal, click to close.
-- **Smooth multi-card stacking**: new notifications smoothly push existing cards up (`CubicEase EaseOut`), showing up to 5 cards at once, each with its own countdown.
-- **Android-style clipboard editor**: click a clipboard card to open the minimal editor (`完成` (Done) / `Ctrl+Enter` writes back to the clipboard, `Esc` cancels); remembers window size and supports **Save as TXT**.
-- **MD3 notification & clipboard history**: **left-click** (or right-click) the tray icon to open the **MD3-style** history window, with rounded filter tabs showing live counts, a thin rounded scrollbar, hover-highlighted cards, one-click copy (with a green "已复制" (Copied) pill), edit and clear; remembers window size (shared `editor_state.json` with the editor), and persists history in `notify_history.json` (last 200 entries by default, survives script restarts).
-- **Gentle notification sounds**: includes the short, warm `pixel_warm_soft.wav`; works with any custom `.wav`, supports independent toggles and one-click tray mute.
-- **KDE Connect enhancements (optional)** (Shizuku Edition recommended on Android):
-  - Automatically captures [KDE Connect](https://github.com/fantasy467/kdeconnect-android-shizuku) phone notifications from Windows Notification Center and shows them as MD3 cards;
-  - Right-click any file and choose "Send to → 发送到手机 (Send to phone)" for a status card with an animated progress bar (including offline detection and persistent error messages).
-- **Truly console-free background startup**: launched through `wscript.exe` + `run_hidden.vbs`, avoiding the Windows 11 Terminal flash.
-- **Custom MD3 tray & window icon**: bundled high-DPI multi-size `app_icon.ico`, giving the taskbar, tray, history window and clipboard editor a consistent, crisp icon.
+### 1. Material Design 3 Toast Cards
+- **Automatic Light / Dark Theme**: Follows Windows `AppsUseLightTheme` with unified Surface Container palettes, `Roboto` typography, and `Material Symbols Rounded` icons (with automatic vector-path fallback).
+- **Crisp High-DPI Rendering**: Per-Monitor V2 DPI aware, using `TextFormattingMode="Ideal"`, `ClearType`, and `UseLayoutRounding="True"`, inheriting Windows system message fonts (fully compatible with **noMeiryoUI** and Emoji fallback).
+- **Smooth Card Stacking**: Supports `BottomRight`, `TopRight`, and `TopCenter` placement (up to 5 simultaneous cards), pushing older cards smoothly with `CubicEase EaseOut`. Hover pauses auto-dismiss; clicking triggers the relevant app action.
+- **Gentle Notification Sound**: Bundles `pixel_warm_soft.wav` with per-type toggles and one-click mute from the tray.
+
+### 2. Fast Virtualized History Window (Left-Click Tray Icon)
+- **Native UI Virtualization**: Powered by a compiled C# view model (`Md3HistoryCardVm`), WPF `ListBox` with `VirtualizingStackPanel` recycling, and a compiled XAML `DataTemplate` for smooth tab switching and low memory usage.
+- **Window Reuse & Idle Pre-Warm**: Closing hides (`Hide()`) the window instead of destroying it, and a one-shot idle pre-warm 1.5s after launch makes even the first open feel instant.
+- **Dynamic Auto-Wrapping Filter Chips**: Uses a `WrapPanel` of pill chips with tabular numerals (`tnum`). Besides `All`, `Phone Notifications`, and `Clipboard`, dedicated filter groups are automatically created for apps in `WatchedApps` (`Telegram` and `SyncTrayzor` built in).
+- **MD3E 3-Slot Compact Cards**: Leading type icon, full-width content (redundant clipboard label hidden), right-aligned compact timestamp (`HH:mm` today / `MM-dd HH:mm` earlier), and a copy icon button. **Click anywhere on a card to edit**.
+- **Local Persistence**: Saved in `notify_history.json` (200 items max by default, optional `Source` field, backward-compatible with older records).
+
+### 3. Minimal Clipboard Editor
+- Clean 3-row layout: source header with **Save as TXT** / **Done** actions, rounded editor box, and footer with character count and shortcut hints.
+- `Ctrl+Enter` / **Done** writes back to clipboard, `Esc` cancels, and window size is remembered in `editor_state.json`.
+
+### 4. Multi-App Notification Takeover & Smart Actions
+- **KDE Connect**: Captures phone notifications from Windows Action Center; clicking opens/focuses your primary phone's `scrcpy` window.
+- **Telegram / AyuGram**: Grouped under `Telegram`; clicking restores or launches the desktop client (supports `TelegramExePath` and `tg://` fallback).
+- **SyncTrayzor**: Grouped under `SyncTrayzor`; clicking opens your sync folder directly (default `E:\截图`, customizable via `SyncTrayzorFolder`; leave empty to open the app instead).
+- **Extensible**: Add any Windows toast display name to `WatchedApps` in `md3_config.json` to capture, group, and click-to-focus it automatically.
+
+### 5. Integrated `scrcpy` Mirroring & Settings UI
+- **Auto-Bundled Portable Sidecar**: GitHub Actions automatically fetches the latest `Genymobile/scrcpy` Windows 64-bit release into `scrcpy\` inside the installer. `Resolve-ScrcpyExe` checks the bundled folder first before falling back to `ScrcpyExePath`, `PATH`, or `WinGet`.
+- **Primary Phone & Multi-Device Control**: Pick a **Primary Phone** (`ScrcpySerial`). Once set, **Open Phone Mirroring**, notification clicks, and **Auto-Open on Connect** only launch/focus your primary phone; secondary devices (e.g., a test phone) can be opened individually from the tray **Mirror Specific Device ▸** submenu.
+- **Auto-Open on Connect**: Checks connected `adb` devices 2.5s after launch and polls every 5s. Manually closed windows stay closed until the device disconnects and reconnects.
+- **3-Tab MD3 `scrcpy` Settings Window**: Configure everything visually with live persistence to `md3_config.json` and a **Save & Restart Mirroring** action:
+  - **General & Window**: Primary phone, auto-open, `--turn-screen-off`, `--stay-awake`, `--power-off-on-close`, `--always-on-top`, `--window-borderless` (off by default on Windows), `--fullscreen`, `--disable-screensaver`, `--show-touches`, window height (default `1080`), window title.
+  - **Video & Audio**: `--no-audio` (on by default), `--audio-dup`, audio source, `--max-size`, `--max-fps`, `--video-bit-rate`, video codec (H.264 / H.265 / AV1), rotation.
+  - **Control & Advanced**: `--no-clipboard-autosync` (on by default so KDE Connect handles clipboard sync cleanly), `--no-control`, `--no-mouse-hover`, `--no-power-on`, keyboard/mouse mode (`sdk` / `uhid` / `aoa` / `disabled`), shortcut modifier, and freeform extra args.
+
+### 6. KDE Connect File Sharing & Reliability
+- **Send to → Send to Phone**: Right-click any file to send via KDE Connect with an MD3 progress card, offline check, and multi-device picker.
+- **Truly Hidden Startup**: Launched via `wscript.exe` + `run_hidden.vbs` to prevent Windows Terminal flash windows.
+- **Crash Guard & Logging**: Global WPF `DispatcherUnhandledException` and `AppDomain.UnhandledException` handlers log stack traces to `crash.log`, and `scrcpy` launch/exit logs are written to `scrcpy_error.log`.
 
 ## Requirements
 
-- Windows 10 / 11 (uses built-in **PowerShell 5.1 + WPF**, no extra runtime required)
-- *Optional*: for phone notification forwarding, cross-device clipboard sync and right-click file sending, install [KDE Connect for desktop](https://github.com/KDE/kdeconnect-kde) and the phone-side **[KDE Connect (Shizuku Edition)](https://github.com/fantasy467/kdeconnect-android-shizuku)** (recommended; supports background clipboard sync on Android 10+), then pair them (and make sure Windows Notification Center allows [KDE Connect](https://github.com/KDE/kdeconnect-kde) notifications).
+- Windows 10 / 11 (uses built-in **PowerShell 5.1 + WPF**, no extra runtime needed)
+- *Optional*:
+  - **KDE Connect** for phone notifications, cross-device clipboard, and right-click file sharing
+  - **USB / Wireless Debugging** authorized on Android for `scrcpy` mirroring
 
 ## Installation
 
 ### Option 1: Installer (Recommended)
+Download the latest `MD3Notify-Setup-vX.Y.exe` from [Releases](https://github.com/fantasy467/md3-notify-windows/releases):
+- Installs to `%LOCALAPPDATA%\MD3Notify` (**no admin rights required**).
+- Automatically bundles `MaterialSymbolsRounded.ttf` and the latest `scrcpy`.
+- Upgrading stops the previous instance first and preserves `md3_config.json`, `notify_history.json`, and `editor_state.json`.
+- Configures autostart and the **Send to Phone** context menu entry; uninstall anytime from Windows **Settings → Apps**.
 
-Download the latest `MD3Notify-Setup-vX.Y.exe` from [Releases](https://github.com/fantasy467/md3-notify-windows/releases) and double-click to install:
-- Installs to `%LOCALAPPDATA%\MD3Notify` by default (**no administrator rights required**).
-- In-place upgrades stop the old process first and preserve your `md3_config.json`, `notify_history.json` and `editor_state.json`.
-- Adds the startup entry and right-click "Send to phone" automatically, then starts silently in the background after installation.
-- Can be uninstalled directly from Windows **Settings → Apps**.
-
-### Option 2: Portable ZIP (Script Edition)
-
-1. Extract the project to any permanent directory (e.g. `D:\MD3Notify`).
-2. **Double-click `一键安装.bat`** (One-click install): it creates the configuration file, detects a paired [KDE Connect](https://github.com/fantasy467/kdeconnect-android-shizuku) phone, adds startup and the right-click "Send to phone" entry, and starts silently right away.
-
-> It's fine if your phone is offline or [KDE Connect](https://github.com/fantasy467/kdeconnect-android-shizuku) isn't installed yet during setup — the first time you use "Send to → 发送到手机 (Send to phone)", the script will **automatically detect online devices** and remember them. If multiple phones are online (and no default device is fixed, or the previous device is offline), an **MD3 phone picker card** appears, with an option to "设为默认设备" (Set as default device).
+### Option 2: Portable Script
+1. Extract to a fixed folder (e.g., `D:\MD3Notify`).
+2. Double-click **`一键安装.bat`** (later, double-click `run_hidden.vbs` or use **Restart Script** from the tray).
 
 ## Configuration (`md3_config.json`)
 
-The installer generates `md3_config.json` from `md3_config.example.json`. Every field includes a Chinese `_说明_` (description) comment, so you can edit it directly in Notepad. After editing, right-click the tray icon and choose **"重启脚本"** (Restart script) to apply changes (`send_to_phone.ps1` reads the config on every send).
-
-| Parameter | Description | Default |
+| Key | Description | Default |
 | --- | --- | --- |
-| `CardPosition` | Notification position: `BottomRight` / `TopRight` / `TopCenter` | `"BottomRight"` |
-| `TopOffsetPx` | Distance from the top edge of the screen in top positions (px) | `42` |
-| `EdgeOffsetPx` | Offset from the right/bottom screen edge (px, reserved for shadow) | `6` |
-| `ClipDisplayMs` | Clipboard card display duration (ms) | `1500` |
-| `NotifDisplayMs` | Phone notification card display duration (ms) | `3000` |
-| `SendSuccessMs` | Green success card duration after right-click file send (ms) | `2600` |
-| `CornerRadius` | Card corner radius (px) | `20` |
-| `NotifSoundEnabled` | Play a sound for phone notifications | `true` |
-| `ClipSoundEnabled` | Play a sound for clipboard updates (off by default to avoid noise) | `false` |
-| `NotifSoundFile` | Custom `.wav` filename (relative to project folder) or full path; leave empty for the system default | `"pixel_warm_soft.wav"` |
-| `DeviceId` | [KDE Connect](https://github.com/fantasy467/kdeconnect-android-shizuku) device ID (optional) | `""` |
-| `DeviceLabel` | Phone name shown in the send popup | `"My Phone"` |
-
-## Uninstall
-
-Run in the project directory:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
-```
-
-Then right-click the system tray icon and exit.
-
-## FAQ
-
-- **KDE Connect doesn't receive Google / Gemini notifications?**
-  [KDE Connect for Android](https://github.com/fantasy467/kdeconnect-android-shizuku) blacklists `com.google.android.googlequicksearchbox` by default, so it won't pass through even with "All" selected. In the phone's **[KDE Connect](https://github.com/fantasy467/kdeconnect-android-shizuku) → Notification sync settings**, search for `Google`, then uncheck and recheck it once to write it into the local whitelist.
-- **Why is there no real byte-percentage when sending files via right-click?**
-  `kdeconnect-cli --share` hands the task off to the background daemon and returns immediately without printing real-time transfer percentages. For byte-level progress of large files, check the notification shade on your phone.
+| `CardPosition` | `BottomRight` / `TopRight` / `TopCenter` | `"BottomRight"` |
+| `TopOffsetPx` | Top margin in pixels for top positions | `42` |
+| `EdgeOffsetPx` | Edge offset in pixels | `6` |
+| `ClipDisplayMs` | Clipboard toast duration (ms) | `1500` |
+| `NotifDisplayMs` | Notification toast duration (ms) | `3000` |
+| `SendSuccessMs` | File-send success card duration (ms) | `2600` |
+| `CornerRadius` | Card corner radius | `20` |
+| `NotifSoundEnabled` | Enable sound for phone notifications | `true` |
+| `ClipSoundEnabled` | Enable sound for clipboard updates | `false` |
+| `NotifSoundFile` | Relative filename or full `.wav` path | `"pixel_warm_soft.wav"` |
+| `DeviceId` | Default KDE Connect device ID (optional) | `""` |
+| `DeviceLabel` | Display label shown during file send | `"My Phone"` |
+| `WatchedApps` | Toast display names captured and auto-grouped | `["KDE Connect", "AyuGram", "Telegram", "SyncTrayzor"]` |
+| `TelegramExePath` | Optional custom path for Telegram / AyuGram | `""` |
+| `SyncTrayzorFolder` | Folder opened when clicking SyncTrayzor toasts | `"E:\\截图"` |
+| `PhoneScrcpyEnabled` | Enable `scrcpy` integration | `true` |
+| `AutoOpenScrcpy` | Automatically launch mirroring on ADB connect | `true` |
+| `ScrcpyExePath` | Optional custom `scrcpy.exe` path | `""` |
+| `ScrcpySerial` | Primary phone serial or `IP:port` | `""` |
+| `ScrcpyArgs` | Default `scrcpy` CLI arguments | `"--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080"` |
 
 ## License
 
