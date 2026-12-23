@@ -36,6 +36,7 @@ Source: "fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs c
 Source: "scrcpy\*"; DestDir: "{app}\scrcpy"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "send_to_phone.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "app_icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "app_icon_hidden.ico"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "pixel_warm_soft.wav"; DestDir: "{app}"; Flags: ignoreversion
 Source: "md3_config.example.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "install.ps1"; DestDir: "{app}"; Flags: ignoreversion

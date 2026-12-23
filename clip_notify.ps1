@@ -11,11 +11,15 @@ $NotifSoundFile = ""
 $WatchedApps       = @("KDE Connect", "AyuGram", "Telegram", "SyncTrayzor")
 $TelegramExePath   = ""
 $SyncTrayzorFolder = "E:\截图"
+$SendSuccessMs     = 2600
+$DeviceId          = ""
+$DeviceLabel       = "My Phone"
 $PhoneScrcpyEnabled = $true
 $ScrcpyExePath      = ""
 $ScrcpyArgs         = "--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080"
 $ScrcpySerial       = ""
 $AutoOpenScrcpy     = $true
+$ToggleHotkey       = "Alt+."
 $MaxStackedToasts = 5
 $ToastGapPx = 10
 $ShadowMarginPx = 18
@@ -41,6 +45,12 @@ if (Test-Path -LiteralPath $cfgFile) {
         if ($null -ne $cfg.ScrcpyArgs)         { $ScrcpyArgs         = [string]$cfg.ScrcpyArgs }
         if ($null -ne $cfg.ScrcpySerial)       { $ScrcpySerial       = [string]$cfg.ScrcpySerial }
         if ($null -ne $cfg.AutoOpenScrcpy)     { $AutoOpenScrcpy     = [bool]$cfg.AutoOpenScrcpy }
+        if ($null -ne $cfg.ToggleHotkey)       { $ToggleHotkey       = [string]$cfg.ToggleHotkey }
+        if ($null -ne $cfg.SendSuccessMs)      { $SendSuccessMs      = [int]$cfg.SendSuccessMs }
+        if ($null -ne $cfg.DeviceId)           { $DeviceId           = [string]$cfg.DeviceId }
+        if ($null -ne $cfg.DeviceLabel)        { $DeviceLabel        = [string]$cfg.DeviceLabel }
+        if ($null -ne $cfg.MaxStackedToasts)   { $MaxStackedToasts   = [int]$cfg.MaxStackedToasts }
+        if ($null -ne $cfg.ToastGapPx)         { $ToastGapPx         = [int]$cfg.ToastGapPx }
     } catch {}
 }
 
@@ -63,6 +73,21 @@ public static class NativeMethods {
 
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 }
 "@
 Add-Type -AssemblyName PresentationFramework
@@ -142,6 +167,7 @@ $app.Add_DispatcherUnhandledException({
 
 # 加载自定义 MD3 图标（同目录 app_icon.ico）
 $AppIconPath = Join-Path $PSScriptRoot "app_icon.ico"
+$AppIconHiddenPath = Join-Path $PSScriptRoot "app_icon_hidden.ico"
 $script:trayIconObj = $null
 $script:wpfIcon = $null
 if (Test-Path -LiteralPath $AppIconPath -PathType Leaf) {
@@ -862,23 +888,205 @@ $md3ResXml
     $pw.Activate() | Out-Null
 }
 
-function Focus-ScrcpyForSerial {
-    param([string]$Serial)
-    if (-not $Serial) { return $false }
+$script:hiddenScrcpyByKey = @{}
+
+function Get-ScrcpyTargetProcess {
+    param([string]$Serial = "")
     try {
         $wmis = @(Get-CimInstance Win32_Process -Filter "Name='scrcpy.exe'" -ErrorAction SilentlyContinue)
         foreach ($w in $wmis) {
-            if ($w.CommandLine -and $w.CommandLine.Contains($Serial)) {
+            if (-not $Serial -or ($w.CommandLine -and $w.CommandLine.Contains($Serial))) {
                 $pr = Get-Process -Id $w.ProcessId -ErrorAction SilentlyContinue
-                if ($pr -and $pr.MainWindowHandle -ne [IntPtr]::Zero) {
-                    [void][NativeMethods]::ShowWindow($pr.MainWindowHandle, 9)
-                    [void][NativeMethods]::SetForegroundWindow($pr.MainWindowHandle)
-                    return $true
-                }
+                if ($pr) { return $pr }
             }
         }
     } catch {}
+    return $null
+}
+
+$script:trayBadgeIconObj = $null
+$script:trayBadgeHandle  = [IntPtr]::Zero
+
+function Update-TrayScrcpyBadge {
+    if (-not $script:notifyRef) { return }
+    $hasHidden = $false
+    foreach ($k in @($script:hiddenScrcpyByKey.Keys)) {
+        $h = [IntPtr]$script:hiddenScrcpyByKey[$k]
+        if ($h -ne [IntPtr]::Zero -and [NativeMethods]::IsWindow($h)) {
+            $hasHidden = $true
+        } else {
+            $script:hiddenScrcpyByKey.Remove($k)
+        }
+    }
+    if ($hasHidden) {
+        if (-not $script:trayBadgeIconObj) {
+            # Prefer pre-rendered multi-size app_icon_hidden.ico (simple green dot on original icon)
+            if (Test-Path -LiteralPath $AppIconHiddenPath -PathType Leaf) {
+                try {
+                    $script:trayBadgeIconObj = New-Object System.Drawing.Icon($AppIconHiddenPath)
+                } catch {}
+            }
+            # Fallback: draw simple green dot with white ring dynamically
+            if (-not $script:trayBadgeIconObj) {
+                try {
+                    $sz = 64
+                    $bmp = New-Object System.Drawing.Bitmap($sz, $sz, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                    $g = [System.Drawing.Graphics]::FromImage($bmp)
+                    $g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+                    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                    $g.PixelOffsetMode   = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                    $g.Clear([System.Drawing.Color]::Transparent)
+                    $baseIcon = if ($script:trayIconObj) { $script:trayIconObj } else { [System.Drawing.SystemIcons]::Information }
+                    $g.DrawIcon($baseIcon, (New-Object System.Drawing.Rectangle(0, 0, $sz, $sz)))
+                    $whiteBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+                    $greenBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 34, 197, 94))
+                    $g.FillEllipse($whiteBrush, 37, 37, 26, 26)
+                    $g.FillEllipse($greenBrush, 41, 41, 18, 18)
+                    $whiteBrush.Dispose()
+                    $greenBrush.Dispose()
+                    $g.Dispose()
+                    $hIcon = $bmp.GetHicon()
+                    $script:trayBadgeHandle = $hIcon
+                    $script:trayBadgeIconObj = [System.Drawing.Icon]::FromHandle($hIcon)
+                    $bmp.Dispose()
+                } catch {}
+            }
+        }
+        if ($script:trayBadgeIconObj) {
+            $script:notifyRef.Icon = $script:trayBadgeIconObj
+        }
+        $hkHint = if ($script:ToggleHotkey) { "$($script:ToggleHotkey) 恢复" } else { "左键恢复" }
+        $tipTxt = "MD3 通知卡片（投屏已隐藏，$hkHint）"
+        if ($tipTxt.Length -gt 63) { $tipTxt = $tipTxt.Substring(0, 63) }
+        $script:notifyRef.Text = $tipTxt
+    } else {
+        if ($script:trayIconObj) {
+            $script:notifyRef.Icon = $script:trayIconObj
+        }
+        $script:notifyRef.Text = "MD3 通知卡片"
+    }
+}
+
+function Restore-HiddenScrcpyForKey {
+    param([string]$Key)
+    if (-not $script:hiddenScrcpyByKey.ContainsKey($Key)) { return $false }
+    $h = [IntPtr]$script:hiddenScrcpyByKey[$Key]
+    if ($h -eq [IntPtr]::Zero -or -not [NativeMethods]::IsWindow($h)) {
+        $script:hiddenScrcpyByKey.Remove($Key)
+        return $false
+    }
+    [void][NativeMethods]::ShowWindow($h, 5) # SW_SHOW
+    [void][NativeMethods]::ShowWindow($h, 9) # SW_RESTORE
+    [void][NativeMethods]::SetForegroundWindow($h)
+    $script:hiddenScrcpyByKey.Remove($Key)
+    Update-TrayScrcpyBadge
+    return $true
+}
+
+function Parse-HotkeySpec {
+    param([string]$Spec)
+    if ([string]::IsNullOrWhiteSpace($Spec)) { return $null }
+    $mods = [uint32]0x4000 # MOD_NOREPEAT
+    $vk = [uint32]0
+    $parts = @($Spec -split '\+' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    foreach ($pt in $parts) {
+        $u = $pt.ToUpperInvariant()
+        switch ($u) {
+            "ALT"   { $mods = $mods -bor 0x0001 }
+            "CTRL"  { $mods = $mods -bor 0x0002 }
+            "CONTROL" { $mods = $mods -bor 0x0002 }
+            "SHIFT" { $mods = $mods -bor 0x0004 }
+            "WIN"   { $mods = $mods -bor 0x0008 }
+            "."     { $vk = 0xBE }
+            "。"    { $vk = 0xBE }
+            ","     { $vk = 0xBC }
+            "，"    { $vk = 0xBC }
+            ";"     { $vk = 0xBA }
+            "/"     { $vk = 0xBF }
+            "-"     { $vk = 0xBD }
+            "="     { $vk = 0xBB }
+            "["     { $vk = 0xDB }
+            "]"     { $vk = 0xDD }
+            "\"    { $vk = 0xDC }
+            '`'     { $vk = 0xC0 }
+            "SPACE" { $vk = 0x20 }
+            "ESC"   { $vk = 0x1B }
+            default {
+                if ($u -match '^F([1-9]|1[0-2])$') {
+                    $vk = [uint32](0x6F + [int]$matches[1])
+                } elseif ($u.Length -eq 1 -and (($u[0] -ge 'A' -and $u[0] -le 'Z') -or ($u[0] -ge '0' -and $u[0] -le '9'))) {
+                    $vk = [uint32][byte][char]$u[0]
+                } else {
+                    return $null
+                }
+            }
+        }
+    }
+    if ($vk -eq 0 -or ($mods -band 0x000F) -eq 0) { return $null }
+    return [pscustomobject]@{ Mods = $mods; Vk = $vk }
+}
+
+function Register-ToggleHotkey {
+    param([string]$Spec, [switch]$NotifyOnFail)
+    if (-not $script:hotkeySource) { return $false }
+    try { [void][NativeMethods]::UnregisterHotKey($script:hotkeySource.Handle, $script:hotkeyId) } catch {}
+    if ([string]::IsNullOrWhiteSpace($Spec)) { return $true }
+    $parsed = Parse-HotkeySpec -Spec $Spec
+    if (-not $parsed) {
+        Write-ScrcpyLog "HOTKEY_INVALID: $Spec"
+        if ($NotifyOnFail) {
+            Show-Md3Toast -Title "快捷键格式无效" -Body "示例：Alt+. 或 Ctrl+Shift+M" -Kind "notif" -DurationMs 3500 -Silent
+        }
+        return $false
+    }
+    $ok = [NativeMethods]::RegisterHotKey($script:hotkeySource.Handle, $script:hotkeyId, $parsed.Mods, $parsed.Vk)
+    if (-not $ok) {
+        Write-ScrcpyLog "HOTKEY_WARN: $Spec register failed (possibly occupied)"
+        if ($NotifyOnFail) {
+            Show-Md3Toast -Title "快捷键被占用" -Body "$Spec 注册失败，请换一个组合" -Kind "notif" -DurationMs 3500 -Silent
+        }
+        return $false
+    }
+    return $true
+}
+
+function Restore-AllHiddenScrcpy {
+    $keys = @($script:hiddenScrcpyByKey.Keys)
+    foreach ($k in $keys) {
+        [void](Restore-HiddenScrcpyForKey -Key $k)
+    }
+}
+
+function Focus-ScrcpyForSerial {
+    param([string]$Serial)
+    if (-not $Serial) { return $false }
+    if (Restore-HiddenScrcpyForKey -Key $Serial) { return $true }
+    try {
+        $pr = Get-ScrcpyTargetProcess -Serial $Serial
+        if ($pr -and $pr.MainWindowHandle -ne [IntPtr]::Zero) {
+            [void][NativeMethods]::ShowWindow($pr.MainWindowHandle, 9)
+            [void][NativeMethods]::SetForegroundWindow($pr.MainWindowHandle)
+            return $true
+        }
+    } catch {}
     return $false
+}
+
+function Toggle-PhoneScrcpy {
+    if (-not $PhoneScrcpyEnabled) { return }
+    $key = if ($script:ScrcpySerial) { $script:ScrcpySerial } else { "__default__" }
+    # If hidden in tray, restore immediately (zero reconnect delay!)
+    if (Restore-HiddenScrcpyForKey -Key $key) { return }
+    # If running & visible, hide to tray (keeps connection alive & removes taskbar button)
+    $pr = Get-ScrcpyTargetProcess -Serial $script:ScrcpySerial
+    if ($pr -and $pr.MainWindowHandle -ne [IntPtr]::Zero -and [NativeMethods]::IsWindowVisible($pr.MainWindowHandle)) {
+        $script:hiddenScrcpyByKey[$key] = $pr.MainWindowHandle
+        [void][NativeMethods]::ShowWindow($pr.MainWindowHandle, 0) # SW_HIDE
+        Update-TrayScrcpyBadge
+        return
+    }
+    # Not running yet -> launch normally
+    Open-PhoneScrcpy
 }
 
 function Open-ScrcpyForSerial {
@@ -997,6 +1205,34 @@ function Invoke-AutoOpenScrcpy {
     }
 }
 
+function Save-Md3ConfigDict {
+    param([hashtable]$Updates)
+    try {
+        $obj = $null
+        if (Test-Path -LiteralPath $cfgFile -PathType Leaf) {
+            $raw = [System.IO.File]::ReadAllText($cfgFile, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+            if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                $obj = $raw | ConvertFrom-Json
+            }
+        }
+        if ($null -eq $obj) {
+            $obj = [pscustomobject]@{}
+        }
+        foreach ($k in $Updates.Keys) {
+            $v = $Updates[$k]
+            if ($obj.PSObject.Properties[$k]) {
+                $obj.$k = $v
+            } else {
+                $obj | Add-Member -NotePropertyName $k -NotePropertyValue $v
+            }
+        }
+        $json = $obj | ConvertTo-Json -Depth 6
+        [System.IO.File]::WriteAllText($cfgFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {
+        Show-Md3Toast -Title "保存配置失败" -Body $_.Exception.Message -Kind "notif" -DurationMs 3500 -Silent
+    }
+}
+
 function Save-ScrcpyConfigToFile {
     param(
         [bool]$AutoOpen,
@@ -1009,32 +1245,10 @@ function Save-ScrcpyConfigToFile {
     if ($script:autoScrcpyItem) {
         $script:autoScrcpyItem.Checked = $AutoOpen
     }
-    try {
-        $obj = $null
-        if (Test-Path -LiteralPath $cfgFile -PathType Leaf) {
-            $raw = [System.IO.File]::ReadAllText($cfgFile, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
-            if (-not [string]::IsNullOrWhiteSpace($raw)) {
-                $obj = $raw | ConvertFrom-Json
-            }
-        }
-        if ($null -eq $obj) {
-            $obj = [pscustomobject]@{}
-        }
-        foreach ($kv in @(
-            @{ K = "AutoOpenScrcpy"; V = $AutoOpen },
-            @{ K = "ScrcpyArgs";     V = $ArgsString },
-            @{ K = "ScrcpySerial";   V = $Serial }
-        )) {
-            if ($obj.PSObject.Properties[$kv.K]) {
-                $obj.($kv.K) = $kv.V
-            } else {
-                $obj | Add-Member -NotePropertyName $kv.K -NotePropertyValue $kv.V
-            }
-        }
-        $json = $obj | ConvertTo-Json -Depth 6
-        [System.IO.File]::WriteAllText($cfgFile, $json, (New-Object System.Text.UTF8Encoding($false)))
-    } catch {
-        Show-Md3Toast -Title "保存配置失败" -Body $_.Exception.Message -Kind "notif" -DurationMs 3500 -Silent
+    Save-Md3ConfigDict -Updates @{
+        "AutoOpenScrcpy" = $AutoOpen
+        "ScrcpyArgs"     = $ArgsString
+        "ScrcpySerial"   = $Serial
     }
 }
 
@@ -1125,9 +1339,9 @@ function Set-ComboByTag {
     $Combo.SelectedIndex = 0
 }
 
-function Show-ScrcpySettingsWindow {
-    if ($script:scrcpySettingsWin -and $script:scrcpySettingsWin.IsVisible) {
-        $script:scrcpySettingsWin.Activate() | Out-Null
+function Show-SettingsWindow {
+    if ($script:settingsWin -and $script:settingsWin.IsVisible) {
+        $script:settingsWin.Activate() | Out-Null
         return
     }
     Sync-Md3Brushes
@@ -1137,13 +1351,14 @@ function Show-ScrcpySettingsWindow {
 
     $b = { param($v) if ($v) { "True" } else { "False" } }
     $esc = { param($v) [System.Security.SecurityElement]::Escape([string]$v) }
+    $watchedText = ($WatchedApps -join "`n")
 
     [xml]$sx = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="投屏设置 (scrcpy)"
-        Width="440" Height="540"
-        MinWidth="400" MinHeight="480"
+        Title="MD3 Notify 设置"
+        Width="490" Height="590"
+        MinWidth="440" MinHeight="500"
         ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterScreen"
         Background="$($t.surfaceContainer)"
@@ -1156,7 +1371,7 @@ $md3ResXml
         <Style x:Key="Md3Chk" TargetType="CheckBox">
             <Setter Property="Foreground" Value="$($t.onSurface)"/>
             <Setter Property="FontSize" Value="$($script:Md3Type.BodyMedium)"/>
-            <Setter Property="Margin" Value="0,0,0,9"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
@@ -1178,8 +1393,8 @@ $md3ResXml
             <Setter Property="BorderBrush" Value="$($t.outlineVariant)"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="$($script:Md3Shape.Card)"/>
-            <Setter Property="Padding" Value="16,14,16,10"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="Padding" Value="16,13,16,10"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
         </Style>
     </Window.Resources>
 
@@ -1190,57 +1405,63 @@ $md3ResXml
         </Grid.RowDefinitions>
 
         <TabControl Grid.Row="0" Background="Transparent" BorderThickness="0" Padding="0,10,0,0">
-            <TabItem Header="常用与窗口">
+            <TabItem Header="投屏">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" FocusVisualStyle="{x:Null}" Focusable="False" Padding="0,0,2,0">
                     <StackPanel>
                         <Border Style="{StaticResource Md3Card}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource Md3Lbl}" Text="主力机（默认投屏与通知跳转只打开该设备）"/>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="主力机（默认投屏与手机通知跳转只打开该设备）"/>
                                 <ComboBox Name="CmbPrimary" FontSize="$($script:Md3Type.BodyMedium)" Padding="8,5" Margin="0,0,0,10"/>
-                                <CheckBox Name="ChkAutoOpen"    Style="{StaticResource Md3Chk}" IsChecked="$(& $b $script:AutoOpenScrcpy)" Content="连接时自动投屏（设了主力机则只开主力机）"/>
-                                <CheckBox Name="ChkTurnOff"     Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.TurnScreenOff)" Content="启动后熄灭手机屏幕 (--turn-screen-off)"/>
-                                <CheckBox Name="ChkAwake"       Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.StayAwake)" Content="投屏期间保持不锁屏 (--stay-awake)"/>
-                                <CheckBox Name="ChkPowOff"      Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.PowerOffOnClose)" Content="关闭窗口时锁屏手机 (--power-off-on-close)"/>
-                                <CheckBox Name="ChkTop"         Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.AlwaysOnTop)" Content="投屏窗口置顶 (--always-on-top)"/>
-                                <CheckBox Name="ChkBorder"      Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.Borderless)" Content="无边框窗口 (--window-borderless，按 Alt+F4 关闭)"/>
-                                <CheckBox Name="ChkFull"        Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.Fullscreen)" Content="全屏启动 (--fullscreen)"/>
-                                <CheckBox Name="ChkNoSaver"     Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.DisableScreensaver)" Content="禁用电脑屏保 (--disable-screensaver)"/>
-                                <CheckBox Name="ChkTouches"     Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.ShowTouches)" Content="显示触摸圆点 (--show-touches)"/>
+                                <CheckBox Name="ChkScrcpyEn" Style="{StaticResource Md3Chk}" IsChecked="$(& $b $script:PhoneScrcpyEnabled)" Content="启用 scrcpy 投屏集成"/>
+                                <CheckBox Name="ChkAutoOpen" Style="{StaticResource Md3Chk}" IsChecked="$(& $b $script:AutoOpenScrcpy)" Content="连接时自动投屏（设了主力机则只开主力机）"/>
+                                <CheckBox Name="ChkTurnOff"  Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.TurnScreenOff)" Content="启动后熄灭手机屏幕 (--turn-screen-off)"/>
+                                <CheckBox Name="ChkAwake"    Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.StayAwake)" Content="投屏期间保持不锁屏 (--stay-awake)"/>
+                                <CheckBox Name="ChkPowOff"   Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.PowerOffOnClose)" Content="关闭窗口时锁屏手机 (--power-off-on-close)"/>
+                                <CheckBox Name="ChkTop"      Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.AlwaysOnTop)" Content="投屏窗口置顶 (--always-on-top)"/>
+                                <CheckBox Name="ChkBorder"   Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.Borderless)" Content="无边框窗口 (--window-borderless，按 Alt+F4 关闭)"/>
+                                <CheckBox Name="ChkFull"     Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.Fullscreen)" Content="全屏启动 (--fullscreen)"/>
+                                <CheckBox Name="ChkNoSaver"  Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.DisableScreensaver)" Content="禁用电脑屏保 (--disable-screensaver)"/>
+                                <CheckBox Name="ChkTouches"  Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.ShowTouches)" Content="显示触摸圆点 (--show-touches)"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Md3Card}" Padding="16,12,16,14">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="12"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Style="{StaticResource Md3Lbl}" Text="窗口高度 (px，如 1080)"/>
-                                    <TextBox Name="TxtHeight" Style="{StaticResource Md3Input}" Text="$(& $esc $st.WindowHeight)" Typography.NumeralAlignment="Tabular"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Style="{StaticResource Md3Lbl}" Text="自定义窗口标题 (留空默认)"/>
-                                    <TextBox Name="TxtTitle" Style="{StaticResource Md3Input}" Text="$(& $esc $st.WindowTitle)"/>
-                                </StackPanel>
-                            </Grid>
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="窗口高度 (px，如 1080)"/>
+                                        <TextBox Name="TxtHeight" Style="{StaticResource Md3Input}" Text="$(& $esc $st.WindowHeight)" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="自定义窗口标题 (留空默认)"/>
+                                        <TextBox Name="TxtTitle" Style="{StaticResource Md3Input}" Text="$(& $esc $st.WindowTitle)"/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="自定义 scrcpy.exe 路径 (留空优先使用内置 scrcpy\)"/>
+                                <TextBox Name="TxtScrcpyExe" Style="{StaticResource Md3Input}" Text="$(& $esc $script:ScrcpyExePath)" Margin="0,0,0,10"/>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="显隐投屏全局快捷键 (如 Alt+. / Ctrl+Shift+M，留空禁用)"/>
+                                <TextBox Name="TxtHotkey" Style="{StaticResource Md3Input}" Text="$(& $esc $script:ToggleHotkey)"/>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
-            <TabItem Header="画质与音频">
+            <TabItem Header="画质与控制">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" FocusVisualStyle="{x:Null}" Focusable="False" Padding="0,0,2,0">
                     <StackPanel>
                         <Border Style="{StaticResource Md3Card}">
                             <StackPanel>
-                                <CheckBox Name="ChkNoAudio"  Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoAudio)" Content="不转发手机音频 (--no-audio)"/>
-                                <CheckBox Name="ChkAudioDup" Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.AudioDup)" Content="音频复制：手机与电脑同时出声 (--audio-dup)"/>
-                                <TextBlock Style="{StaticResource Md3Lbl}" Text="音频来源 (--audio-source)" Margin="0,4,0,4"/>
-                                <ComboBox Name="CmbAudioSource" FontSize="$($script:Md3Type.BodyMedium)" Padding="8,5" Margin="0,0,0,4">
-                                    <ComboBoxItem Tag="" Content="默认（设备播放输出）"/>
-                                    <ComboBoxItem Tag="mic" Content="麦克风 (mic)"/>
-                                </ComboBox>
+                                <CheckBox Name="ChkNoAudio"   Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoAudio)" Content="不转发手机音频 (--no-audio)"/>
+                                <CheckBox Name="ChkAudioDup"  Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.AudioDup)" Content="音频复制：手机与电脑同时出声 (--audio-dup)"/>
+                                <CheckBox Name="ChkNoClip"    Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoClipboardAutosync)" Content="关闭自带剪贴板同步 (--no-clipboard-autosync)"/>
+                                <CheckBox Name="ChkNoControl" Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoControl)" Content="只读观看模式 (--no-control)"/>
+                                <CheckBox Name="ChkNoHover"   Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoMouseHover)" Content="禁用鼠标悬停事件 (--no-mouse-hover)"/>
+                                <CheckBox Name="ChkNoPowerOn" Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoPowerOn)" Content="启动时不唤醒手机 (--no-power-on)"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Md3Card}" Padding="16,12,16,14">
@@ -1280,33 +1501,30 @@ $md3ResXml
                                         </ComboBox>
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock Style="{StaticResource Md3Lbl}" Text="画面旋转 (--display-orientation)"/>
-                                <ComboBox Name="CmbOrient" FontSize="$($script:Md3Type.BodyMedium)" Padding="8,5">
-                                    <ComboBoxItem Tag="" Content="默认（自动）"/>
-                                    <ComboBoxItem Tag="0" Content="0°（竖屏）"/>
-                                    <ComboBoxItem Tag="90" Content="90°"/>
-                                    <ComboBoxItem Tag="180" Content="180°"/>
-                                    <ComboBoxItem Tag="270" Content="270°"/>
-                                </ComboBox>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <TabItem Header="控制与高级">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" FocusVisualStyle="{x:Null}" Focusable="False" Padding="0,0,2,0">
-                    <StackPanel>
-                        <Border Style="{StaticResource Md3Card}">
-                            <StackPanel>
-                                <CheckBox Name="ChkNoClip"    Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoClipboardAutosync)" Content="关闭自带剪贴板同步 (--no-clipboard-autosync)"/>
-                                <CheckBox Name="ChkNoControl" Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoControl)" Content="只读观看模式 (--no-control)"/>
-                                <CheckBox Name="ChkNoHover"   Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoMouseHover)" Content="禁用鼠标悬停事件 (--no-mouse-hover)"/>
-                                <CheckBox Name="ChkNoPowerOn" Style="{StaticResource Md3Chk}" IsChecked="$(& $b $st.NoPowerOn)" Content="启动时不唤醒手机 (--no-power-on)"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Md3Card}" Padding="16,12,16,14">
-                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="音频来源 (--audio-source)"/>
+                                        <ComboBox Name="CmbAudioSource" FontSize="$($script:Md3Type.BodyMedium)" Padding="8,5">
+                                            <ComboBoxItem Tag="" Content="默认（设备输出）"/>
+                                            <ComboBoxItem Tag="mic" Content="麦克风 (mic)"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="画面旋转 (--display-orientation)"/>
+                                        <ComboBox Name="CmbOrient" FontSize="$($script:Md3Type.BodyMedium)" Padding="8,5">
+                                            <ComboBoxItem Tag="" Content="自动"/>
+                                            <ComboBoxItem Tag="0" Content="0°"/>
+                                            <ComboBoxItem Tag="90" Content="90°"/>
+                                            <ComboBoxItem Tag="180" Content="180°"/>
+                                            <ComboBoxItem Tag="270" Content="270°"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -1317,8 +1535,8 @@ $md3ResXml
                                         <TextBlock Style="{StaticResource Md3Lbl}" Text="键盘模式 (--keyboard)"/>
                                         <ComboBox Name="CmbKbd" FontSize="$($script:Md3Type.BodyMedium)" Padding="8,5">
                                             <ComboBoxItem Tag="" Content="默认 (sdk)"/>
-                                            <ComboBoxItem Tag="uhid" Content="UHID（推荐中文/快捷键）"/>
-                                            <ComboBoxItem Tag="aoa" Content="AOA（仅 USB）"/>
+                                            <ComboBoxItem Tag="uhid" Content="UHID"/>
+                                            <ComboBoxItem Tag="aoa" Content="AOA (仅USB)"/>
                                             <ComboBoxItem Tag="disabled" Content="禁用"/>
                                         </ComboBox>
                                     </StackPanel>
@@ -1326,8 +1544,8 @@ $md3ResXml
                                         <TextBlock Style="{StaticResource Md3Lbl}" Text="鼠标模式 (--mouse)"/>
                                         <ComboBox Name="CmbMouse" FontSize="$($script:Md3Type.BodyMedium)" Padding="8,5">
                                             <ComboBoxItem Tag="" Content="默认 (sdk)"/>
-                                            <ComboBoxItem Tag="uhid" Content="UHID（物理鼠标）"/>
-                                            <ComboBoxItem Tag="aoa" Content="AOA（仅 USB）"/>
+                                            <ComboBoxItem Tag="uhid" Content="UHID"/>
+                                            <ComboBoxItem Tag="aoa" Content="AOA (仅USB)"/>
                                             <ComboBoxItem Tag="disabled" Content="禁用"/>
                                         </ComboBox>
                                     </StackPanel>
@@ -1339,14 +1557,122 @@ $md3ResXml
                                     <ComboBoxItem Tag="lctrl" Content="左 Ctrl"/>
                                     <ComboBoxItem Tag="lsuper" Content="左 Win"/>
                                 </ComboBox>
-                                <TextBlock Style="{StaticResource Md3Lbl}" Text="主力机序列号（与「常用与窗口」主力机下拉同步）"/>
-                                <TextBox Name="TxtSerial" Style="{StaticResource Md3Input}" Text="$(& $esc $script:ScrcpySerial)" Margin="0,0,0,10"/>
-                                <TextBlock Style="{StaticResource Md3Lbl}" Text="附加参数（自由扩展，如 --new-display=1920x1080）"/>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="附加参数（自由扩展）"/>
                                 <TextBox Name="TxtExtra" Style="{StaticResource Md3Input}" Text="$(& $esc $st.ExtraArgs)"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="通知卡片">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" FocusVisualStyle="{x:Null}" Focusable="False" Padding="0,0,2,0">
+                    <StackPanel>
+                        <Border Style="{StaticResource Md3Card}" Padding="16,12,16,14">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="弹窗位置 (CardPosition)"/>
+                                <ComboBox Name="CmbCardPos" FontSize="$($script:Md3Type.BodyMedium)" Padding="8,5" Margin="0,0,0,10">
+                                    <ComboBoxItem Tag="BottomRight" Content="右下角 (BottomRight)"/>
+                                    <ComboBoxItem Tag="TopRight" Content="右上角 (TopRight)"/>
+                                    <ComboBoxItem Tag="TopCenter" Content="上方居中 (TopCenter)"/>
+                                </ComboBox>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="圆角 (px)"/>
+                                        <TextBox Name="TxtCorner" Style="{StaticResource Md3Input}" Text="$CornerRadius" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="顶部偏移"/>
+                                        <TextBox Name="TxtTopOff" Style="{StaticResource Md3Input}" Text="$TopOffsetPx" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="边缘偏移"/>
+                                        <TextBox Name="TxtEdgeOff" Style="{StaticResource Md3Input}" Text="$EdgeOffsetPx" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="剪贴板停留 (ms)"/>
+                                        <TextBox Name="TxtClipMs" Style="{StaticResource Md3Input}" Text="$ClipDisplayMs" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="手机通知停留 (ms)"/>
+                                        <TextBox Name="TxtNotifMs" Style="{StaticResource Md3Input}" Text="$NotifDisplayMs" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="最大堆叠数"/>
+                                        <TextBox Name="TxtMaxStack" Style="{StaticResource Md3Input}" Text="$MaxStackedToasts" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Style="{StaticResource Md3Lbl}" Text="卡片间距 (px)"/>
+                                        <TextBox Name="TxtToastGap" Style="{StaticResource Md3Input}" Text="$ToastGapPx" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Md3Card}" Padding="16,12,16,14">
+                            <StackPanel>
+                                <CheckBox Name="ChkNotifSound" Style="{StaticResource Md3Chk}" IsChecked="$(& $b $NotifSoundEnabled)" Content="手机通知播放提示音"/>
+                                <CheckBox Name="ChkClipSound"  Style="{StaticResource Md3Chk}" IsChecked="$(& $b $ClipSoundEnabled)" Content="剪贴板更新播放提示音"/>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="提示音文件 (NotifSoundFile，相对目录或完整路径，留空系统默认)"/>
+                                <TextBox Name="TxtSoundFile" Style="{StaticResource Md3Input}" Text="$(& $esc $NotifSoundFile)"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="应用与跳转">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" FocusVisualStyle="{x:Null}" Focusable="False" Padding="0,0,2,0">
+                    <StackPanel>
+                        <Border Style="{StaticResource Md3Card}" Padding="16,12,16,14">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="监听并自动分组的应用（每行一个 Windows 通知显示名）"/>
+                                <TextBox Name="TxtWatched" Style="{StaticResource Md3Input}" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Height="112" Text="$(& $esc $watchedText)"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Md3Card}" Padding="16,12,16,14">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="SyncTrayzor 点击打开目录 (SyncTrayzorFolder，留空打开软件)"/>
+                                <TextBox Name="TxtSyncDir" Style="{StaticResource Md3Input}" Text="$(& $esc $SyncTrayzorFolder)" Margin="0,0,0,10"/>
+                                <TextBlock Style="{StaticResource Md3Lbl}" Text="Telegram / AyuGram 路径 (TelegramExePath，留空自动查找)"/>
+                                <TextBox Name="TxtTgExe" Style="{StaticResource Md3Input}" Text="$(& $esc $TelegramExePath)"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="KDE Connect">
+                <Border Style="{StaticResource Md3Card}" Padding="16,12,16,14" VerticalAlignment="Top">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Md3Lbl}" Text="默认设备 ID (DeviceId，用于右键发送到手机)"/>
+                        <TextBox Name="TxtDevId" Style="{StaticResource Md3Input}" Text="$(& $esc $DeviceId)" Margin="0,0,0,10"/>
+                        <TextBlock Style="{StaticResource Md3Lbl}" Text="显示设备名 (DeviceLabel)"/>
+                        <TextBox Name="TxtDevLabel" Style="{StaticResource Md3Input}" Text="$(& $esc $DeviceLabel)" Margin="0,0,0,10"/>
+                        <TextBlock Style="{StaticResource Md3Lbl}" Text="发送成功卡片停留时长 (SendSuccessMs，毫秒)"/>
+                        <TextBox Name="TxtSendMs" Style="{StaticResource Md3Input}" Text="$SendSuccessMs" Typography.NumeralAlignment="Tabular"/>
+                    </StackPanel>
+                </Border>
             </TabItem>
         </TabControl>
 
@@ -1362,7 +1688,7 @@ $md3ResXml
 "@
     $sr = New-Object System.Xml.XmlNodeReader $sx
     $sw = [Windows.Markup.XamlReader]::Load($sr)
-    $script:scrcpySettingsWin = $sw
+    $script:settingsWin = $sw
     if ($script:wpfIcon) { $sw.Icon = $script:wpfIcon }
 
     $cmbPrimary = $sw.FindName("CmbPrimary")
@@ -1386,14 +1712,21 @@ $md3ResXml
         $ci.Content = "$($script:ScrcpySerial)（当前离线）"
         [void]$cmbPrimary.Items.Add($ci)
     }
-    Set-ComboByTag -Combo $cmbPrimary -TagValue $script:ScrcpySerial
-
+    Set-ComboByTag -Combo $cmbPrimary            -TagValue $script:ScrcpySerial
+    Set-ComboByTag -Combo $sw.FindName("CmbCardPos")     -TagValue $CardPosition
     Set-ComboByTag -Combo $sw.FindName("CmbAudioSource") -TagValue $st.AudioSource
     Set-ComboByTag -Combo $sw.FindName("CmbCodec")       -TagValue $st.VideoCodec
     Set-ComboByTag -Combo $sw.FindName("CmbOrient")      -TagValue $st.Orientation
     Set-ComboByTag -Combo $sw.FindName("CmbKbd")         -TagValue $st.KeyboardMode
     Set-ComboByTag -Combo $sw.FindName("CmbMouse")       -TagValue $st.MouseMode
     Set-ComboByTag -Combo $sw.FindName("CmbMod")         -TagValue $st.ShortcutMod
+
+    $parseInt = {
+        param([string]$Txt, [int]$Fallback, [int]$MinVal = 0)
+        $n = 0
+        if ([int]::TryParse($Txt.Trim(), [ref]$n) -and $n -ge $MinVal) { return $n }
+        return $Fallback
+    }
 
     $buildAndSave = {
         $parts = New-Object 'System.Collections.Generic.List[string]'
@@ -1438,24 +1771,97 @@ $md3ResXml
         $eText = $sw.FindName("TxtExtra").Text.Trim()
         if ($eText) { [void]$parts.Add($eText) }
 
-        $autoVal = [bool]$sw.FindName("ChkAutoOpen").IsChecked
-        $selPri  = $sw.FindName("CmbPrimary").SelectedItem
-        $serVal  = if ($selPri -and $null -ne $selPri.Tag) { [string]$selPri.Tag } else { $sw.FindName("TxtSerial").Text.Trim() }
-        $argStr  = ($parts -join " ").Trim()
-        Save-ScrcpyConfigToFile -AutoOpen $autoVal -ArgsString $argStr -Serial $serVal
+        $selPri    = $sw.FindName("CmbPrimary").SelectedItem
+        $serVal    = if ($selPri -and $null -ne $selPri.Tag) { [string]$selPri.Tag } else { "" }
+        $scEnVal   = [bool]$sw.FindName("ChkScrcpyEn").IsChecked
+        $autoVal   = [bool]$sw.FindName("ChkAutoOpen").IsChecked
+        $scExeVal  = $sw.FindName("TxtScrcpyExe").Text.Trim()
+        $hkVal     = $sw.FindName("TxtHotkey").Text.Trim()
+        $argStr    = ($parts -join " ").Trim()
+
+        $selPos    = $sw.FindName("CmbCardPos").SelectedItem
+        $posVal    = if ($selPos -and $selPos.Tag) { [string]$selPos.Tag } else { $CardPosition }
+        $cornerVal = & $parseInt $sw.FindName("TxtCorner").Text $CornerRadius 0
+        $topVal    = & $parseInt $sw.FindName("TxtTopOff").Text $TopOffsetPx 0
+        $edgeVal   = & $parseInt $sw.FindName("TxtEdgeOff").Text $EdgeOffsetPx 0
+        $clipMsVal = & $parseInt $sw.FindName("TxtClipMs").Text $ClipDisplayMs 300
+        $notMsVal  = & $parseInt $sw.FindName("TxtNotifMs").Text $NotifDisplayMs 300
+        $stackVal  = & $parseInt $sw.FindName("TxtMaxStack").Text $MaxStackedToasts 1
+        $gapVal    = & $parseInt $sw.FindName("TxtToastGap").Text $ToastGapPx 0
+        $nSoundVal = [bool]$sw.FindName("ChkNotifSound").IsChecked
+        $cSoundVal = [bool]$sw.FindName("ChkClipSound").IsChecked
+        $soundFile = $sw.FindName("TxtSoundFile").Text.Trim()
+
+        $watchArr  = @($sw.FindName("TxtWatched").Text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($watchArr.Count -eq 0) { $watchArr = @("KDE Connect") }
+        $syncDir   = $sw.FindName("TxtSyncDir").Text.Trim()
+        $tgExe     = $sw.FindName("TxtTgExe").Text.Trim()
+
+        $devIdVal  = $sw.FindName("TxtDevId").Text.Trim()
+        $devLblVal = $sw.FindName("TxtDevLabel").Text.Trim()
+        $sendMsVal = & $parseInt $sw.FindName("TxtSendMs").Text $SendSuccessMs 300
+
+        # Apply immediately in memory
+        $script:PhoneScrcpyEnabled = $scEnVal
+        $script:AutoOpenScrcpy     = $autoVal
+        $script:ScrcpyExePath      = $scExeVal
+        $script:ToggleHotkey       = $hkVal
+        $script:ScrcpySerial       = $serVal
+        $script:ScrcpyArgs         = $argStr
+        $script:CardPosition       = $posVal
+        $script:CornerRadius       = $cornerVal
+        $script:TopOffsetPx        = $topVal
+        $script:EdgeOffsetPx       = $edgeVal
+        $script:ClipDisplayMs      = $clipMsVal
+        $script:NotifDisplayMs     = $notMsVal
+        $script:MaxStackedToasts   = $stackVal
+        $script:ToastGapPx         = $gapVal
+        $script:NotifSoundEnabled  = $nSoundVal
+        $script:ClipSoundEnabled   = $cSoundVal
+        $script:NotifSoundFile     = $soundFile
+        $script:WatchedApps        = $watchArr
+        $script:SyncTrayzorFolder  = $syncDir
+        $script:TelegramExePath    = $tgExe
+        $script:DeviceId           = $devIdVal
+        $script:DeviceLabel        = $devLblVal
+        $script:SendSuccessMs      = $sendMsVal
+
+        if ($script:autoScrcpyItem) { $script:autoScrcpyItem.Checked = $autoVal }
+        [void](Register-ToggleHotkey -Spec $hkVal -NotifyOnFail)
+        Update-TrayScrcpyBadge
+
+        Save-Md3ConfigDict -Updates @{
+            "PhoneScrcpyEnabled" = $scEnVal
+            "AutoOpenScrcpy"     = $autoVal
+            "ScrcpyExePath"      = $scExeVal
+            "ToggleHotkey"       = $hkVal
+            "ScrcpySerial"       = $serVal
+            "ScrcpyArgs"         = $argStr
+            "CardPosition"       = $posVal
+            "CornerRadius"       = $cornerVal
+            "TopOffsetPx"        = $topVal
+            "EdgeOffsetPx"       = $edgeVal
+            "ClipDisplayMs"      = $clipMsVal
+            "NotifDisplayMs"     = $notMsVal
+            "MaxStackedToasts"   = $stackVal
+            "ToastGapPx"         = $gapVal
+            "NotifSoundEnabled"  = $nSoundVal
+            "ClipSoundEnabled"   = $cSoundVal
+            "NotifSoundFile"     = $soundFile
+            "WatchedApps"        = $watchArr
+            "SyncTrayzorFolder"  = $syncDir
+            "TelegramExePath"    = $tgExe
+            "DeviceId"           = $devIdVal
+            "DeviceLabel"        = $devLblVal
+            "SendSuccessMs"      = $sendMsVal
+        }
     }.GetNewClosure()
 
-    $sw.FindName("CmbPrimary").Add_SelectionChanged({
-        $sel = $sw.FindName("CmbPrimary").SelectedItem
-        if ($sel -and $null -ne $sel.Tag) {
-            $sw.FindName("TxtSerial").Text = [string]$sel.Tag
-        }
-    }.GetNewClosure())
     $sw.FindName("BtnCancel").Add_Click({ $sw.Close() }.GetNewClosure())
     $sw.FindName("BtnSave").Add_Click({
         & $buildAndSave
         $sw.Close()
-        Show-Md3Toast -Title "投屏设置已保存" -Body "新参数将在下次打开投屏时生效" -Kind "clip" -DurationMs 2200 -Silent
+        Show-Md3Toast -Title "设置已保存" -Body "大部分设置已立即生效" -Kind "clip" -DurationMs 2200 -Silent
     }.GetNewClosure())
     $sw.FindName("BtnSaveRestart").Add_Click({
         & $buildAndSave
@@ -1471,10 +1877,14 @@ $md3ResXml
         param($s, $e)
         if ($e.Key -eq [System.Windows.Input.Key]::Escape) { $s.Close() }
     })
-    $sw.Add_Closed({ $script:scrcpySettingsWin = $null })
+    $sw.Add_Closed({ $script:settingsWin = $null })
 
     $sw.Show()
     $sw.Activate() | Out-Null
+}
+
+function Show-ScrcpySettingsWindow {
+    Show-SettingsWindow
 }
 
 function Open-DesktopApp {
@@ -2378,7 +2788,14 @@ function Close-AllToasts {
 $notify = New-Object System.Windows.Forms.NotifyIcon
 $notify.Icon = if ($script:trayIconObj) { $script:trayIconObj } else { [System.Drawing.SystemIcons]::Information }
 $notify.Text = "MD3 剪贴板与手机通知"
+$script:notifyRef = $notify
 $notify.Visible = $true
+$notify.Add_MouseClick({
+    param($sender, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        Toggle-PhoneScrcpy
+    }
+})
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $sysMenuFont = Get-Md3MenuFont
@@ -2387,17 +2804,10 @@ if ($sysMenuFont) { $menu.Font = $sysMenuFont }
 $scrcpyItem = New-Object System.Windows.Forms.ToolStripMenuItem("打开手机投屏")
 $scrcpyItem.Font = New-Object System.Drawing.Font($scrcpyItem.Font, [System.Drawing.FontStyle]::Bold)
 $scrcpyItem.Add_Click({ Open-PhoneScrcpy })
-$autoScrcpyItem = New-Object System.Windows.Forms.ToolStripMenuItem("连接时自动投屏")
-$autoScrcpyItem.CheckOnClick = $true
-$autoScrcpyItem.Checked = $AutoOpenScrcpy
-$script:autoScrcpyItem = $autoScrcpyItem
-$autoScrcpyItem.Add_Click({
-    Save-ScrcpyConfigToFile -AutoOpen $autoScrcpyItem.Checked -ArgsString $script:ScrcpyArgs
-    if ($script:AutoOpenScrcpy) {
-        $script:autoOpenedSerials.Clear()
-        Invoke-AutoOpenScrcpy
-    }
-})
+
+$historyItem = New-Object System.Windows.Forms.ToolStripMenuItem("查看通知记录")
+$historyItem.Add_Click({ Show-HistoryWindow })
+
 $scrcpyDevMenu = New-Object System.Windows.Forms.ToolStripMenuItem("投屏指定设备")
 $scrcpyDevMenu.Add_DropDownOpening({
     $scrcpyDevMenu.DropDownItems.Clear()
@@ -2426,39 +2836,43 @@ $scrcpyDevMenu.Add_DropDownOpening({
         [void]$scrcpyDevMenu.DropDownItems.Add($mi)
     }
 })
-$scrcpySetItem = New-Object System.Windows.Forms.ToolStripMenuItem("投屏设置 (scrcpy)")
-$scrcpySetItem.Add_Click({ Show-ScrcpySettingsWindow })
-$notify.Add_MouseClick({
-    param($sender, $e)
-    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-        Show-HistoryWindow
+
+$notifToggleMenu = New-Object System.Windows.Forms.ToolStripMenuItem("通知开关")
+$autoScrcpyItem = New-Object System.Windows.Forms.ToolStripMenuItem("连接时自动投屏")
+$autoScrcpyItem.CheckOnClick = $true
+$autoScrcpyItem.Checked = $AutoOpenScrcpy
+$script:autoScrcpyItem = $autoScrcpyItem
+$autoScrcpyItem.Add_Click({
+    Save-ScrcpyConfigToFile -AutoOpen $autoScrcpyItem.Checked -ArgsString $script:ScrcpyArgs -Serial $script:ScrcpySerial
+    if ($script:AutoOpenScrcpy) {
+        $script:autoOpenedSerials.Clear()
+        Invoke-AutoOpenScrcpy
     }
 })
 
 $pauseClipItem = New-Object System.Windows.Forms.ToolStripMenuItem("暂停剪贴板通知")
-$pauseClipItem.Add_Click({
-    $script:clipPaused = -not $script:clipPaused
-    $pauseClipItem.Text = if ($script:clipPaused) { "恢复剪贴板通知" } else { "暂停剪贴板通知" }
-})
+$pauseClipItem.CheckOnClick = $true
+$pauseClipItem.Add_Click({ $script:clipPaused = $pauseClipItem.Checked })
 
 $pauseNotifItem = New-Object System.Windows.Forms.ToolStripMenuItem("暂停手机通知")
-$pauseNotifItem.Add_Click({
-    $script:notifPaused = -not $script:notifPaused
-    $pauseNotifItem.Text = if ($script:notifPaused) { "恢复手机通知" } else { "暂停手机通知" }
-})
+$pauseNotifItem.CheckOnClick = $true
+$pauseNotifItem.Add_Click({ $script:notifPaused = $pauseNotifItem.Checked })
 
 $muteSoundItem = New-Object System.Windows.Forms.ToolStripMenuItem("静音提示音")
-$muteSoundItem.Add_Click({
-    $script:soundMuted = -not $script:soundMuted
-    $muteSoundItem.Text = if ($script:soundMuted) { "开启提示音" } else { "静音提示音" }
-})
+$muteSoundItem.CheckOnClick = $true
+$muteSoundItem.Add_Click({ $script:soundMuted = $muteSoundItem.Checked })
 
-$testSeq = 0
+[void]$notifToggleMenu.DropDownItems.Add($pauseClipItem)
+[void]$notifToggleMenu.DropDownItems.Add($pauseNotifItem)
+[void]$notifToggleMenu.DropDownItems.Add($muteSoundItem)
+
 $testNotifItem = New-Object System.Windows.Forms.ToolStripMenuItem("测试手机通知卡片")
 $testNotifItem.Add_Click({
-    $script:testSeq++
-    Show-Md3Toast -Title "手机通知 · 测试 #$($script:testSeq)" -Body "连点可查看 MD3 堆叠上推与平滑滑入动画" -Kind "notif" -DurationMs $NotifDisplayMs
+    Show-Md3Toast -Title "手机通知测试" -Body "如果你看到这张卡片，说明 MD3 通知渲染正常工作。" -Kind "notif" -DurationMs $NotifDisplayMs -SourceApp "KDE Connect"
 })
+
+$settingsItem = New-Object System.Windows.Forms.ToolStripMenuItem("设置…")
+$settingsItem.Add_Click({ Show-SettingsWindow })
 
 $restartItem = New-Object System.Windows.Forms.ToolStripMenuItem("重启脚本")
 $restartItem.Add_Click({
@@ -2467,8 +2881,16 @@ $restartItem.Add_Click({
     $pollTimer.Stop()
     $notifTimer.Stop()
     if ($script:scrcpyWatchTimer) { $script:scrcpyWatchTimer.Stop() }
+    if ($script:hotkeySource) {
+        try { [void][NativeMethods]::UnregisterHotKey($script:hotkeySource.Handle, $script:hotkeyId) } catch {}
+        try { $script:hotkeySource.Dispose() } catch {}
+        $script:hotkeySource = $null
+    }
+    Restore-AllHiddenScrcpy
     $notify.Visible = $false
     $notify.Dispose()
+    if ($script:trayBadgeIconObj) { try { $script:trayBadgeIconObj.Dispose() } catch {}; $script:trayBadgeIconObj = $null }
+    if ($script:trayBadgeHandle -ne [IntPtr]::Zero) { try { [void][NativeMethods]::DestroyIcon($script:trayBadgeHandle) } catch {}; $script:trayBadgeHandle = [IntPtr]::Zero }
     $script:isExiting = $true
     if ($script:historyWindow) { try { $script:historyWindow.Close() } catch {} }
     Close-AllToasts
@@ -2488,24 +2910,34 @@ $exitItem.Add_Click({
     $pollTimer.Stop()
     $notifTimer.Stop()
     if ($script:scrcpyWatchTimer) { $script:scrcpyWatchTimer.Stop() }
+    if ($script:hotkeySource) {
+        try { [void][NativeMethods]::UnregisterHotKey($script:hotkeySource.Handle, $script:hotkeyId) } catch {}
+        try { $script:hotkeySource.Dispose() } catch {}
+        $script:hotkeySource = $null
+    }
+    Restore-AllHiddenScrcpy
     $notify.Visible = $false
     $notify.Dispose()
+    if ($script:trayBadgeIconObj) { try { $script:trayBadgeIconObj.Dispose() } catch {}; $script:trayBadgeIconObj = $null }
+    if ($script:trayBadgeHandle -ne [IntPtr]::Zero) { try { [void][NativeMethods]::DestroyIcon($script:trayBadgeHandle) } catch {}; $script:trayBadgeHandle = [IntPtr]::Zero }
     $script:isExiting = $true
     if ($script:historyWindow) { try { $script:historyWindow.Close() } catch {} }
     Close-AllToasts
     $app.Shutdown()
 })
 
+# 投屏组
 [void]$menu.Items.Add($scrcpyItem)
 [void]$menu.Items.Add($scrcpyDevMenu)
-[void]$menu.Items.Add($scrcpySetItem)
 [void]$menu.Items.Add($autoScrcpyItem)
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-[void]$menu.Items.Add($pauseClipItem)
-[void]$menu.Items.Add($pauseNotifItem)
-[void]$menu.Items.Add($muteSoundItem)
+# 通知组
+[void]$menu.Items.Add($historyItem)
+[void]$menu.Items.Add($notifToggleMenu)
 [void]$menu.Items.Add($testNotifItem)
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+# 系统组
+[void]$menu.Items.Add($settingsItem)
 [void]$menu.Items.Add($restartItem)
 [void]$menu.Items.Add($exitItem)
 $notify.ContextMenuStrip = $menu
@@ -2600,5 +3032,28 @@ $script:scrcpyWatchTimer.Add_Tick({
     } catch {}
 })
 $script:scrcpyWatchTimer.Start()
+
+# 注册全局快捷键 Alt + .（。）：一键显示/隐藏主力机投屏窗口
+$script:hotkeySource = $null
+$script:hotkeyId = 9001
+try {
+    $hkParams = New-Object System.Windows.Interop.HwndSourceParameters("MD3NotifyHotkeyHost")
+    $hkParams.ParentWindow = [IntPtr](-3) # HWND_MESSAGE
+    $hkParams.Width = 0
+    $hkParams.Height = 0
+    $script:hotkeySource = New-Object System.Windows.Interop.HwndSource($hkParams)
+    $hkHook = [System.Windows.Interop.HwndSourceHook]{
+        param([IntPtr]$hwnd, [int]$msg, [IntPtr]$wParam, [IntPtr]$lParam, [ref]$handled)
+        if ($msg -eq 0x0312 -and $wParam.ToInt32() -eq $script:hotkeyId) {
+            try { Toggle-PhoneScrcpy } catch {}
+            $handled.Value = $true
+        }
+        return [IntPtr]::Zero
+    }
+    $script:hotkeySource.AddHook($hkHook)
+    [void](Register-ToggleHotkey -Spec $script:ToggleHotkey)
+} catch {
+    Write-ScrcpyLog "HOTKEY_ERR: $($_.Exception.Message)"
+}
 
 [void]$app.Run()
