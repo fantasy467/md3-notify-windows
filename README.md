@@ -20,6 +20,12 @@
 | :---: | :---: | :---: | :---: |
 | <img src="screenshots/notification-card.png" alt="手机通知卡片" width="250"> | <img src="screenshots/clipboard-editor.png" alt="剪贴板编辑窗口" width="200"> | <img src="screenshots/notification-history.png" alt="MD3 通知记录窗口" width="170"> | <img src="screenshots/tray-menu.png" alt="托盘右键菜单" width="120"> |
 
+### 设置窗口（5标签页）
+
+| 投屏 | 画质与控制 | 通知卡片 | 应用与跳转 |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/settings-mirroring.png" alt="设置 · 投屏" width="190"> | <img src="screenshots/settings-video-control.png" alt="设置 · 画质与控制" width="190"> | <img src="screenshots/settings-notification-cards.png" alt="设置 · 通知卡片" width="190"> | <img src="screenshots/settings-apps-actions.png" alt="设置 · 应用与跳转" width="190"> |
+
 ## 核心功能
 
 ### 1. MD3 通知卡片与多卡片平滑堆叠

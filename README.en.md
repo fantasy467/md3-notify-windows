@@ -10,6 +10,12 @@ A lightweight **Material Design 3** notification, clipboard, and phone-mirroring
 | :---: | :---: | :---: | :---: |
 | <img src="screenshots/notification-card.png" alt="Phone notification card" width="250"> | <img src="screenshots/clipboard-editor.png" alt="Clipboard editor" width="200"> | <img src="screenshots/notification-history.png" alt="MD3 notification history" width="170"> | <img src="screenshots/tray-menu.png" alt="Tray context menu" width="120"> |
 
+### Settings Window (5 Tabs)
+
+| Mirroring | Video & Control | Notification Cards | Apps & Actions |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/settings-mirroring.png" alt="Settings · Mirroring" width="190"> | <img src="screenshots/settings-video-control.png" alt="Settings · Video & Control" width="190"> | <img src="screenshots/settings-notification-cards.png" alt="Settings · Notification Cards" width="190"> | <img src="screenshots/settings-apps-actions.png" alt="Settings · Apps & Actions" width="190"> |
+
 ## Highlights
 
 ### 1. Material Design 3 Toast Cards
