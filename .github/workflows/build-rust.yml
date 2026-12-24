@@ -1,0 +1,45 @@
+name: Build Rust (Windows)
+
+on:
+  push:
+    branches: [main, feat/rust-rewrite]
+    paths:
+      - "Cargo.toml"
+      - "build.rs"
+      - "src/**"
+      - "ui/**"
+      - "assets/**"
+      - ".github/workflows/build-rust.yml"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked || cargo build --release
+
+      - name: Stage output
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\md3-notify.exe dist\md3-notify.exe
+          Copy-Item assets\app_icon.ico dist\app_icon.ico
+          Copy-Item assets\app_icon_hidden.ico dist\app_icon_hidden.ico
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: md3-notify-rust-windows-x64
+          path: dist/

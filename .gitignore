@@ -4,3 +4,5 @@ notify_history.json
 editor_state.json
 run_hidden.vbs
 *.log
+/target
+/dist

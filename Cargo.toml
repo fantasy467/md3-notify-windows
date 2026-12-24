@@ -1,0 +1,36 @@
+[package]
+name = "md3-notify"
+version = "0.1.0"
+edition = "2024"
+description = "Lightweight native Windows Material Design 3 notification & companion tool (Rust + Slint + windows-rs, no WebView)"
+
+[dependencies]
+slint = "1.19.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notify = "9.0.1"
+tray-icon = "0.28.0"
+image = { version = "0.25", default-features = false, features = ["ico"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "UI_Notifications",
+    "UI_Notifications_Management",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
