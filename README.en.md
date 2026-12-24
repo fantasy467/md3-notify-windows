@@ -4,6 +4,12 @@ English | [简体中文](README.md)
 
 A lightweight **Material Design 3** notification, clipboard, and phone-mirroring suite for Windows built with **PowerShell 5.1 + WPF**. It brings smooth stacked toast cards, a virtualized notification & clipboard history, multi-app notification takeover (KDE Connect / Telegram / SyncTrayzor), a minimal clipboard editor, right-click file sending to Android, and built-in **`scrcpy` mirroring with a tabbed settings UI**.
 
+## Preview
+
+| Phone notification card | Clipboard editor | MD3 notification history | Tray context menu |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/notification-card.png" alt="Phone notification card" width="250"> | <img src="screenshots/clipboard-editor.png" alt="Clipboard editor" width="200"> | <img src="screenshots/notification-history.png" alt="MD3 notification history" width="170"> | <img src="screenshots/tray-menu.png" alt="Tray context menu" width="120"> |
+
 ## Highlights
 
 ### 1. Material Design 3 Toast Cards

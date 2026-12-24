@@ -16,9 +16,9 @@
 
 ## 界面预览
 
-| 剪贴板通知卡片 | 剪贴板编辑窗口 | MD3 通知记录 |
-| :---: | :---: | :---: |
-| <img src="screenshots/notification-card.png" alt="剪贴板通知卡片" width="300"> | <img src="screenshots/clipboard-editor.png" alt="剪贴板编辑窗口" width="230"> | <img src="screenshots/notification-history.png" alt="MD3 通知记录窗口" width="230"> |
+| 手机通知卡片 | 剪贴板编辑窗口 | MD3 通知记录 | 托盘右键菜单 |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/notification-card.png" alt="手机通知卡片" width="250"> | <img src="screenshots/clipboard-editor.png" alt="剪贴板编辑窗口" width="200"> | <img src="screenshots/notification-history.png" alt="MD3 通知记录窗口" width="170"> | <img src="screenshots/tray-menu.png" alt="托盘右键菜单" width="120"> |
 
 ## 核心功能
 
