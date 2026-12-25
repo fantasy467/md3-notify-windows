@@ -105,6 +105,7 @@ struct StackState {
     win_shown: bool,
     win_x: f32,
     win_y: f32,
+    win_w: f32,
     win_h: f32,
     win_scale: f32,
     pending_targets: bool,
@@ -137,6 +138,7 @@ impl ToastManager {
             win_shown: false,
             win_x: 0.0,
             win_y: 0.0,
+            win_w: 0.0,
             win_h: 0.0,
             win_scale: 1.0,
             pending_targets: false,
@@ -855,6 +857,7 @@ fn relayout(st: &mut StackState, settings: &ToastSettings, now: Instant) {
         st.win_shown = true;
         st.win_x = plan.win_x;
         st.win_y = plan.win_y;
+        st.win_w = plan.win_w;
         st.win_h = plan.win_h;
         st.win_scale = plan.scale;
         st.pending_shrink_due = None;
@@ -864,6 +867,7 @@ fn relayout(st: &mut StackState, settings: &ToastSettings, now: Instant) {
     let plan_map: HashMap<u64, f32> = plan.targets.iter().copied().collect();
     let shrink = plan.win_h < st.win_h - 0.5;
     let geometry_changed = (plan.win_h - st.win_h).abs() > 0.5
+        || (plan.win_w - st.win_w).abs() > 0.5
         || (plan.win_y - st.win_y).abs() > 0.5
         || (plan.win_x - st.win_x).abs() > 0.5
         || (scale - st.win_scale).abs() > 0.01;
@@ -912,6 +916,7 @@ fn relayout(st: &mut StackState, settings: &ToastSettings, now: Instant) {
         }
         st.win_x = plan.win_x;
         st.win_y = plan.win_y;
+        st.win_w = plan.win_w;
         st.win_h = plan.win_h;
         st.win_scale = scale;
         st.pending_targets = true;
@@ -956,6 +961,7 @@ fn finalize_shrink(st: &mut StackState, settings: &ToastSettings, now: Instant) 
     }
     st.win_x = plan.win_x;
     st.win_y = plan.win_y;
+    st.win_w = plan.win_w;
     st.win_h = plan.win_h;
     st.win_scale = scale;
     st.pending_shrink_due = None;
@@ -1056,6 +1062,7 @@ fn tick(
         st.pending_shrink_due = None;
         st.last_tick = None;
         st.win_h = 0.0;
+        st.win_w = 0.0;
         st.win_x = 0.0;
         st.win_y = 0.0;
         drop(st);
