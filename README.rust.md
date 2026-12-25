@@ -4,6 +4,11 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
+## v0.5.4（2026-12-26）：监控目录多行框自适应 + 系统字体诊断日志
+
+- **监控目录多行输入框自动增高**（`ui/components/text_area.slint` + `ui/settings.slint`）：`MdTextArea` 高度改为 `Math.max(area-height, input.preferred-height + 20px)` 并开启 `clip`，设置行随内容撑高；3 行及以上路径完整显示，继续增加时由设置页 `ScrollView` 滚动，「浏览添加...」可持续追加目录。
+- **系统字体解析与诊断日志增强**（`src/system_font.rs` + `src/main.rs`）：DirectWrite 命中后同时提取 typographic Family Name 的 `en-US` 英文名与本地化名并优先返回 `en-US`；`system_font.log` 改为覆盖写入 `md3_config.json` 同级目录并带时间戳，字段补齐 `config_follow_system_font`、`config_json_value`、`matched_en_us`、`matched_localized`、`font_source`。
+
 ## 系统界面字体开关 + 设置页 640×560 紧凑重排（2026-12-26 / v0.5.3）
 
 ### 清理旧字体补丁 + 单一隔离解析模块

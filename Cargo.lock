@@ -2895,7 +2895,7 @@ dependencies = [
 
 [[package]]
 name = "md3-notify"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "chrono",
  "embed-resource",
