@@ -1951,9 +1951,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
-            // 0. 系统深浅主题 / MessageFont 变化热更新（每2秒检查一次注册表）
+            // 0. 系统深浅主题 / UI 字体变化热更新（每秒检查一次，跟随 noMeiryoUI 等系统字体工具）
             theme_ticks = theme_ticks.wrapping_add(1);
-            if theme_ticks % 8 == 0 {
+            if theme_ticks % 4 == 0 {
                 let snap = theme::snapshot();
                 if snap != last_theme {
                     last_theme = snap.clone();
@@ -1963,6 +1963,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     if let Some(win) = poll_settings_window.borrow().as_ref() {
                         theme::apply_to_settings(win, &snap);
+                    }
+                    if let Some(win) = poll_editor_window.borrow().as_ref() {
+                        theme::apply_to_editor(win, &snap);
                     }
                     poll_shutdown.borrow().apply_theme(&snap);
                 }

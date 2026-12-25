@@ -13,7 +13,7 @@ export component MdText inherits Text {
     font-family: Theme.font-family;
     font-size: root.type-size;
     line-height-factor: root.type-line-height-factor;
-    font-weight: root.emphasized ? root.type-emph-weight : root.type-weight;
+    font-weight: Math.max(100, Math.min(900, (root.emphasized ? root.type-emph-weight : root.type-weight) + Theme.font-weight-offset));
     letter-spacing: root.emphasized ? root.type-emph-letter-spacing : root.type-letter-spacing;
     color: Theme.on-surface;
 }

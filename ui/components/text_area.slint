@@ -60,7 +60,7 @@ export component MdTextArea inherits VerticalLayout {
                 color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);
                 font-family: Theme.font-family;
                 font-size: Theme.field-font-size;
-                font-weight: Theme.type-body-medium-weight;
+                font-weight: Math.max(100, Math.min(900, Theme.type-body-medium-weight + Theme.font-weight-offset));
                 letter-spacing: Theme.type-body-medium-letter-spacing;
                 line-height-factor: Theme.type-body-medium-line-height-factor;
                 selection-foreground-color: Theme.on-primary;

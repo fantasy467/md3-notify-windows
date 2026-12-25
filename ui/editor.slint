@@ -90,7 +90,7 @@ export component EditorWindow inherits Window {
                         color: Theme.on-surface;
                         font-family: Theme.font-family;
                         font-size: Theme.type-body-medium-size;
-                        font-weight: Theme.type-body-medium-weight;
+                        font-weight: Math.max(100, Math.min(900, Theme.type-body-medium-weight + Theme.font-weight-offset));
                         letter-spacing: Theme.type-body-medium-letter-spacing;
                         line-height-factor: Theme.type-body-medium-line-height-factor;
                         selection-foreground-color: Theme.on-primary;

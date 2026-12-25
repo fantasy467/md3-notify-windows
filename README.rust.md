@@ -4,6 +4,13 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
+## 系统字体 / noMeiryoUI 适配（2026-12-26 / v0.5.2）
+
+- **实时读取 + 字重偏移（`src/theme.rs`、`ui/theme/tokens.slint`、`ui/components/typography.slint`）**：通过 `SystemParametersInfoW(SPI_GETNONCLIENTMETRICS).lfMessageFont` 实时读取系统 UI 字体面名与 `lfWeight`（失败回退 `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont` LOGFONTW）；`Theme.font-weight-offset = lfWeight - 400` 叠加到 `MdText`、`TextField`、`TextArea`、编辑窗/历史窗 `TextInput` 的 MD3 字阶上，覆盖任意字重（100..900）。
+- **GDI 面名 → Slint/Fontique 族名解析**：先精确匹配字体族，再匹配最长前缀族名（如 `Microsoft YaHei UI Semibold` → `Microsoft YaHei UI`），再去掉 `Semibold/Medium/Bold/Regular/...` 样式后缀回退；若 Slint 的 DirectWrite/Fontique 集合未收录该字体（本地用户/HKCU 字体或 `.ttc` 独立样式族），枚举 `HKCU` / `HKLM` 的 `...\Fonts` 注册表定位字体文件，通过 Slint `unstable-fontique-012` 的 `register_fonts` 动态注册后再匹配。
+- **运行中热更新**：主循环每秒检查一次系统字体与深浅主题，变化后同步刷新 ToastStackWindow、设置窗、历史窗、关机胶囊，以及预创建隐藏的剪贴板编辑窗（无需重启）；解析结果变化会追加记录到 `%TEMP%\md3-notify-rust-font.log` 便于排查。
+- 注：所有 Slint 文字均通过 `Theme.font-family` + `Theme.font-weight-offset` 渲染；原生托盘右键菜单由 Windows 绘制，本身跟随系统菜单字体。
+
 ## 菜单宽度收口（2026-12-26 / v0.5.1）
 
 - 托盘 `外部工具 ▸ Sunshine ▸` 去掉超长项文案：状态改为 `状态：运行中/已停止/…`，控制台改为 `打开 Web 控制台`（点击仍打开 `https://localhost:47990`），服务操作精简为 `启动服务 / 停止服务 / 重启服务`，避免 Windows 按最长子菜单项把根菜单撑宽。
