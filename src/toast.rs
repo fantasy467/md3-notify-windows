@@ -24,12 +24,13 @@ const HOUSE_MS: u64 = 80;
 const SWAP_MS: u64 = 110;
 const SLOT_COUNT: usize = 8;
 const MAX_CARD_HEIGHT_LOGICAL: f32 = 100.0;
-const ENTER_OFFSET: f32 = 32.0;
-/// 底部对齐时在最终卡片下方预留的入场滑行跑道（逻辑像素）：与 ENTER_OFFSET 等宽，
-/// 保证第一张/每张新卡从 target_y + 32 起步时整张卡片（含圆角）仍在窗口内，不被窗口下沿裁切。
-const BOTTOM_ENTER_RUNWAY: f32 = ENTER_OFFSET;
-/// 卡片间有效间距上限（逻辑像素）；旧配置里的 8/10px 自动收紧到 6px，无需改配置。
-const MAX_CARD_GAP: f32 = 6.0;
+/// 新卡入场上滑距离 = 底部阴影安全边距 16px：卡片最终位置保持尽可能低（距工作区底边 16px），
+/// 起步位置正好落在窗口底边，完整卡片不被裁切，同时保留清晰的自下而上滑入 + 淡入动画。
+const ENTER_OFFSET: f32 = MARGIN;
+/// 底部对齐时在最终卡片下方预留的入场滑行跑道（与阴影安全边距等宽，不额外抬高卡片最终位置）。
+const BOTTOM_ENTER_RUNWAY: f32 = MARGIN;
+/// 卡片间有效间距上限（逻辑像素）；旧配置里的 8/10px 自动收紧到 4px，无需改配置。
+const MAX_CARD_GAP: f32 = 4.0;
 const EXIT_LIFT: f32 = 14.0;
 const Y_STIFFNESS: f32 = 12.0;
 const OPACITY_STIFFNESS: f32 = 16.0;
@@ -436,7 +437,7 @@ impl ToastManager {
         // 随后在窗口已显示状态下立即启动 16ms 显式动画 Timer
         relayout(&mut st, &settings);
         if let Some(rt) = st.runtime.as_ref() {
-            // 先让窗口提交初始态（current_y = target_y + 32、opacity = 0）一帧，再启动 16ms 显式缓动
+            // 先让窗口提交初始态（current_y = target_y + 16、opacity = 0）一帧，再启动 16ms 显式缓动
             rt.win.window().request_redraw();
         }
         ensure_house_timer(self, &mut st);
