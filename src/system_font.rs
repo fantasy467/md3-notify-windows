@@ -1,13 +1,15 @@
 //! 隔离的 Windows 系统界面字体解析模块。
 //!
 //! 仅在 `FollowSystemFont == true` 且运行于 Windows 时，于应用启动阶段执行一次并缓存：
-//! 1) `SystemParametersInfoW(SPI_GETNONCLIENTMETRICS).lfMessageFont.lfFaceName`（仅 API 失败才回退
-//!    `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont` REG_BINARY LOGFONTW 偏移 28 起的 UTF-16LE）；
-//! 2) 用 DirectWrite `IDWriteFactory::GetSystemFontCollection` 遍历系统字体，同时比对**所有本地化名称表**
-//!    （含 zh-CN / zh-TW / en-US / 当前系统 locale，并兼容 noMeiryoUI 写入的 GDI 面名样式后缀）；
-//! 3) 命中后同时提取 typographic Family Name 的 en-US 英文名与本地化名，**优先注入 en-US 英文名**给 Slint；
-//! 4) 在 `md3_config.json` 同级目录写入带时间戳的完整诊断日志 `system_font.log`（同时 stdout 一行）；
-//! 5) 解析失败/为空/未匹配时静默回退应用默认字体（空字符串），不阻塞启动。
+//! 1) 首选 `SystemParametersInfoW(SPI_GETNONCLIENTMETRICS)` 拿到完整 `ncm.lfMessageFont`（LOGFONTW，
+//!    含 faceName / lfWeight / lfCharSet 等）；仅 API 失败才回退 `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont`；
+//! 2) 先用 DirectWrite 官方 `IDWriteGdiInterop::CreateFontFromLOGFONT(&lfMessageFont)` 解析 GDI 全名/含字重后缀名
+//!    （如 noMeiryoUI 写入的 `"鸿蒙黑体 SemiBold"`），从返回的 `IDWriteFont` 读取族名与 `GetWeight()`；
+//! 3) 仅当 `CreateFontFromLOGFONT` 失败时才遍历系统字体集合：先比对 `DWRITE_INFORMATIONAL_STRING_FULL_NAME`
+//!    与 `WIN32_FAMILY_NAMES + WIN32_SUBFAMILY_NAMES`（info_string），再退回去样式后缀家族名扫描（family_scan）；
+//! 4) 命中后同时提取 typographic Family Name 的 en-US 英文名与本地化名，优先注入 en-US 英文名给 Slint；
+//! 5) 在 `md3_config.json` 同级目录覆盖写入带时间戳的完整诊断日志 `system_font.log`（同时 stdout 一行）；
+//! 6) 解析失败/为空/未匹配时静默回退应用默认字体与默认字重，不阻塞启动。
 //!
 //! 本模块的结果只在启动时计算一次，渲染帧/组件不会重复查询或读取注册表。
 
@@ -18,9 +20,12 @@ use std::sync::OnceLock;
 pub struct SystemFontResolution {
     pub enabled: bool,
     pub raw_logfont_face: String,
+    pub raw_lf_weight: u32,
     pub matched_en_us: String,
     pub matched_localized: String,
     pub resolved_family: String,
+    pub resolved_weight: u32,
+    pub resolve_method: &'static str,
     pub fallback_used: bool,
     pub reason: &'static str,
     pub font_source: &'static str,
@@ -33,9 +38,12 @@ impl Default for SystemFontResolution {
         Self {
             enabled: false,
             raw_logfont_face: String::new(),
+            raw_lf_weight: 0,
             matched_en_us: String::new(),
             matched_localized: String::new(),
             resolved_family: String::new(),
+            resolved_weight: 0,
+            resolve_method: "none",
             fallback_used: false,
             reason: "disabled",
             font_source: "none",
@@ -66,6 +74,21 @@ pub fn font_family() -> String {
         .unwrap_or_default()
 }
 
+/// 供 `Theme.font-weight-floor` 注入的字重下限：仅当系统字体成功解析且字重大于 400 时抬升到该值，
+/// 否则返回 400（保持项目原有字重 token 不变）。
+pub fn font_weight_floor() -> i32 {
+    RESOLUTION
+        .get()
+        .map(|r| {
+            if r.enabled && !r.fallback_used && r.reason == "ok" && r.resolved_weight > 400 {
+                r.resolved_weight.min(900) as i32
+            } else {
+                400
+            }
+        })
+        .unwrap_or(400)
+}
+
 fn read_config_file_follow_system_font(base_dir: &Path) -> String {
     let path = base_dir.join("md3_config.json");
     let raw = match std::fs::read_to_string(&path) {
@@ -89,9 +112,11 @@ fn read_config_file_follow_system_font(base_dir: &Path) -> String {
     "FollowSystemFont=absent".to_string()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fallback(
     enabled: bool,
     raw: &str,
+    raw_lf_weight: u32,
     matched_en_us: &str,
     matched_localized: &str,
     fallback_used: bool,
@@ -102,9 +127,12 @@ fn fallback(
     SystemFontResolution {
         enabled,
         raw_logfont_face: raw.to_string(),
+        raw_lf_weight,
         matched_en_us: matched_en_us.to_string(),
         matched_localized: matched_localized.to_string(),
         resolved_family: String::new(),
+        resolved_weight: 0,
+        resolve_method: "none",
         fallback_used,
         reason,
         font_source,
@@ -118,6 +146,7 @@ fn resolve(enabled: bool, config_file_value: String) -> SystemFontResolution {
         return fallback(
             false,
             "",
+            0,
             "",
             "",
             false,
@@ -131,6 +160,7 @@ fn resolve(enabled: bool, config_file_value: String) -> SystemFontResolution {
         fallback(
             true,
             "",
+            0,
             "",
             "",
             true,
@@ -147,46 +177,63 @@ fn resolve(enabled: bool, config_file_value: String) -> SystemFontResolution {
 
 #[cfg(windows)]
 fn resolve_windows(enabled: bool, config_file_value: String) -> SystemFontResolution {
-    let mut font_source = "spi";
-    let raw = match read_spi_message_face() {
-        Ok(face) => {
-            let trimmed = face.trim().trim_matches('\0').trim();
-            if trimmed.is_empty() {
+    use windows::Win32::Graphics::Gdi::LOGFONTW;
+
+    let (lf, raw, font_source): (LOGFONTW, String, &'static str) = match read_spi_logfont() {
+        Ok(lf) => {
+            let face = decode_utf16_until_nul(&lf.lfFaceName);
+            if face.trim().is_empty() {
                 // API 调用成功但面名为空：不读注册表，直接静默回退默认字体
                 return fallback(
                     enabled,
                     "",
+                    lf.lfWeight.max(0) as u32,
                     "",
                     "",
                     true,
                     "api_failed",
-                    font_source,
+                    "spi",
                     config_file_value,
                 );
             }
-            trimmed.to_string()
+            (lf, face, "spi")
         }
-        Err(()) => {
-            font_source = "registry";
-            match read_registry_message_face() {
-                Some(face) if !face.trim().is_empty() => face.trim().to_string(),
-                _ => {
+        Err(()) => match read_registry_logfont() {
+            Some(lf) => {
+                let face = decode_utf16_until_nul(&lf.lfFaceName);
+                if face.trim().is_empty() {
                     return fallback(
                         enabled,
                         "",
+                        lf.lfWeight.max(0) as u32,
                         "",
                         "",
                         true,
                         "api_failed",
-                        font_source,
+                        "registry",
                         config_file_value,
                     );
                 }
+                (lf, face, "registry")
             }
-        }
+            None => {
+                return fallback(
+                    enabled,
+                    "",
+                    0,
+                    "",
+                    "",
+                    true,
+                    "api_failed",
+                    "registry",
+                    config_file_value,
+                );
+            }
+        },
     };
+    let raw_lf_weight = lf.lfWeight.max(0) as u32;
 
-    match resolve_with_directwrite(&raw) {
+    match resolve_with_directwrite(&lf, &raw) {
         Ok(Some(m)) => {
             // 关键：优先返回 typographic Family Name 的 en-US 英文名（Slint/Fontique 最稳定可命中）；
             // 仅当字体没有 en-US 条目时才退回本地化名。
@@ -199,6 +246,7 @@ fn resolve_windows(enabled: bool, config_file_value: String) -> SystemFontResolu
                 return fallback(
                     enabled,
                     &raw,
+                    raw_lf_weight,
                     &m.en_us,
                     &m.localized,
                     true,
@@ -210,9 +258,12 @@ fn resolve_windows(enabled: bool, config_file_value: String) -> SystemFontResolu
             SystemFontResolution {
                 enabled: true,
                 raw_logfont_face: raw,
+                raw_lf_weight,
                 matched_en_us: m.en_us,
                 matched_localized: m.localized,
                 resolved_family: resolved,
+                resolved_weight: m.weight,
+                resolve_method: m.method,
                 fallback_used: false,
                 reason: "ok",
                 font_source,
@@ -223,6 +274,7 @@ fn resolve_windows(enabled: bool, config_file_value: String) -> SystemFontResolu
         Ok(None) => fallback(
             enabled,
             &raw,
+            raw_lf_weight,
             "",
             "",
             true,
@@ -233,6 +285,7 @@ fn resolve_windows(enabled: bool, config_file_value: String) -> SystemFontResolu
         Err(_) => fallback(
             enabled,
             &raw,
+            raw_lf_weight,
             "",
             "",
             true,
@@ -253,9 +306,9 @@ fn decode_utf16_until_nul(buf: &[u16]) -> String {
         .to_string()
 }
 
-/// 首选 API：SystemParametersInfoW(SPI_GETNONCLIENTMETRICS)，正确初始化 NONCLIENTMETRICSW.cbSize。
+/// 首选 API：SystemParametersInfoW(SPI_GETNONCLIENTMETRICS)，保留完整 `lfMessageFont`（LOGFONTW）。
 #[cfg(windows)]
-fn read_spi_message_face() -> Result<String, ()> {
+fn read_spi_logfont() -> Result<windows::Win32::Graphics::Gdi::LOGFONTW, ()> {
     use windows::Win32::UI::WindowsAndMessaging::{
         NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
         SystemParametersInfoW,
@@ -272,19 +325,18 @@ fn read_spi_message_face() -> Result<String, ()> {
         if ok.is_err() {
             return Err(());
         }
-        Ok(decode_utf16_until_nul(&ncm.lfMessageFont.lfFaceName))
+        Ok(ncm.lfMessageFont)
     }
 }
 
-/// 仅在 SPI 失败时退化读取注册表 `MessageFont`（LOGFONTW 字节偏移 28 起为 lfFaceName UTF-16LE）。
+/// 仅在 SPI 失败时退化读取注册表 `MessageFont`（REG_BINARY 的完整 LOGFONTW）。
 #[cfg(windows)]
-fn read_registry_message_face() -> Option<String> {
+fn read_registry_logfont() -> Option<windows::Win32::Graphics::Gdi::LOGFONTW> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::Graphics::Gdi::LOGFONTW;
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
     use windows::core::w;
 
-    const FACE_OFFSET: usize = 28;
-    const FACE_BYTES: usize = 64;
     let mut buf = [0u8; 128];
     let mut size = buf.len() as u32;
     let res = unsafe {
@@ -298,43 +350,38 @@ fn read_registry_message_face() -> Option<String> {
             Some(&mut size),
         )
     };
-    if res != ERROR_SUCCESS || size < 30 {
+    if res != ERROR_SUCCESS || size < 28 {
         return None;
     }
-    let len = (size as usize).min(buf.len());
-    let slice = &buf[..len];
-    let end = (FACE_OFFSET + FACE_BYTES).min(slice.len());
-    if slice.len() < FACE_OFFSET + 2 {
-        return None;
+    let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };
+    let copy_len = (size as usize)
+        .min(std::mem::size_of::<LOGFONTW>())
+        .min(buf.len());
+    unsafe {
+        std::ptr::copy_nonoverlapping(buf.as_ptr(), &mut lf as *mut LOGFONTW as *mut u8, copy_len);
     }
-    let mut units = Vec::with_capacity((end - FACE_OFFSET) / 2);
-    for pair in slice[FACE_OFFSET..end].chunks_exact(2) {
-        let unit = u16::from_le_bytes([pair[0], pair[1]]);
-        if unit == 0 {
-            break;
-        }
-        units.push(unit);
-    }
-    let face = String::from_utf16_lossy(&units)
-        .trim()
-        .trim_matches('\0')
-        .trim()
-        .to_string();
-    if face.is_empty() { None } else { Some(face) }
+    Some(lf)
 }
 
 #[cfg(windows)]
 mod directwrite_resolve {
     use windows::Win32::Globalization::GetUserDefaultLocaleName;
     use windows::Win32::Graphics::DirectWrite::{
-        DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
-        IDWriteLocalizedStrings,
+        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+        DWRITE_INFORMATIONAL_STRING_FULL_NAME, DWRITE_INFORMATIONAL_STRING_ID,
+        DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES,
+        DWRITE_INFORMATIONAL_STRING_WIN32_SUBFAMILY_NAMES, IDWriteFactory, IDWriteFont,
+        IDWriteFontCollection, IDWriteFontFamily, IDWriteLocalizedStrings,
     };
+    use windows::Win32::Graphics::Gdi::LOGFONTW;
+    use windows::core::BOOL;
 
     #[derive(Debug, Clone, Default)]
     pub struct DirectWriteMatch {
         pub en_us: String,
         pub localized: String,
+        pub weight: u32,
+        pub method: &'static str,
     }
 
     fn current_system_locale() -> String {
@@ -373,6 +420,17 @@ mod directwrite_resolve {
         String::from_utf16_lossy(&buf[..len]).trim().to_string()
     }
 
+    fn read_localized_entries(list: &IDWriteLocalizedStrings) -> Vec<(String, String)> {
+        let count = unsafe { list.GetCount() };
+        let mut entries = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            if let Some(name) = localized_string(list, i) {
+                entries.push((localized_locale(list, i), name));
+            }
+        }
+        entries
+    }
+
     fn strip_gdi_style_suffix(face: &str) -> String {
         const STYLE_SUFFIXES: &[&str] = &[
             "ExtraBold",
@@ -397,6 +455,12 @@ mod directwrite_resolve {
             "Thin",
             "Italic",
             "Oblique",
+            "半粗",
+            "特粗",
+            "粗体",
+            "中等",
+            "常规",
+            "细体",
         ];
         let mut current = face.trim().trim_start_matches('@').trim().to_string();
         loop {
@@ -406,6 +470,17 @@ mod directwrite_resolve {
                 let tail = format!(" {}", suffix.to_lowercase());
                 if lower.ends_with(&tail) && current.len() > suffix.len() + 1 {
                     let cut = current.len() - (suffix.len() + 1);
+                    current = current[..cut].trim().to_string();
+                    changed = true;
+                    break;
+                }
+                // 中文样式后缀常见无空格连写（如「鸿蒙黑体半粗」）
+                let s_lower = suffix.to_lowercase();
+                if suffix.chars().any(|c| !c.is_ascii())
+                    && lower.ends_with(&s_lower)
+                    && current.len() > suffix.len()
+                {
+                    let cut = current.len() - suffix.len();
                     current = current[..cut].trim().to_string();
                     changed = true;
                     break;
@@ -461,6 +536,21 @@ mod directwrite_resolve {
         best
     }
 
+    fn compare_info_name(raw: &str, candidate: &str) -> u32 {
+        let raw_trim = raw.trim().trim_start_matches('@').trim();
+        let cand_trim = candidate.trim().trim_start_matches('@').trim();
+        if raw_trim.is_empty() || cand_trim.is_empty() {
+            return 0;
+        }
+        if raw_trim.to_lowercase() == cand_trim.to_lowercase() {
+            100
+        } else if normalize_loose(raw_trim) == normalize_loose(cand_trim) {
+            90
+        } else {
+            0
+        }
+    }
+
     fn find_locale_exact(entries: &[(String, String)], want: &str) -> Option<String> {
         entries
             .iter()
@@ -479,7 +569,7 @@ mod directwrite_resolve {
             .map(|(_, name)| name.clone())
     }
 
-    fn extract_names(entries: &[(String, String)], system_locale: &str) -> DirectWriteMatch {
+    fn extract_names(entries: &[(String, String)], system_locale: &str) -> (String, String) {
         // en-US 英文 Family Name（无精确条目时退回 en 语言条目，再返回空）
         let en_us = find_locale_exact(entries, "en-US")
             .or_else(|| find_locale_language(entries, "en"))
@@ -504,22 +594,186 @@ mod directwrite_resolve {
         })
         .or_else(|| entries.first().map(|(_, name)| name.clone()))
         .unwrap_or_default();
-        DirectWriteMatch { en_us, localized }
+        (en_us, localized)
     }
 
-    /// DirectWrite 校验并解析出 typographic Family Name 的 en-US 与本地化名称。
-    pub fn resolve(raw: &str) -> windows::core::Result<Option<DirectWriteMatch>> {
-        let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        let mut collection_opt: Option<IDWriteFontCollection> = None;
-        unsafe {
-            factory.GetSystemFontCollection(&mut collection_opt, false)?;
+    fn extract_family_entries(font: &IDWriteFont) -> Option<Vec<(String, String)>> {
+        let family = unsafe { font.GetFontFamily().ok()? };
+        let names = unsafe { family.GetFamilyNames().ok()? };
+        let entries = read_localized_entries(&names);
+        if entries.is_empty() {
+            None
+        } else {
+            Some(entries)
         }
-        let Some(collection) = collection_opt else {
-            return Ok(None);
+    }
+
+    fn build_match(
+        font: &IDWriteFont,
+        system_locale: &str,
+        method: &'static str,
+    ) -> Option<DirectWriteMatch> {
+        let entries = extract_family_entries(font)?;
+        let (en_us, localized) = extract_names(&entries, system_locale);
+        if en_us.trim().is_empty() && localized.trim().is_empty() {
+            return None;
+        }
+        let weight = unsafe { font.GetWeight().0 }.max(0) as u32;
+        Some(DirectWriteMatch {
+            en_us,
+            localized,
+            weight,
+            method,
+        })
+    }
+
+    fn get_info_strings(font: &IDWriteFont, id: DWRITE_INFORMATIONAL_STRING_ID) -> Vec<String> {
+        let mut strings: Option<IDWriteLocalizedStrings> = None;
+        let mut exists = BOOL(0);
+        let ok = unsafe { font.GetInformationalStrings(id, &mut strings, &mut exists) }.is_ok();
+        if !ok || !exists.as_bool() {
+            return Vec::new();
+        }
+        let Some(list) = strings else {
+            return Vec::new();
         };
+        read_localized_entries(&list)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect()
+    }
+
+    /// 兜底 1：遍历系统字体集合，比对 FULL_NAME 与 WIN32_FAMILY_NAMES + WIN32_SUBFAMILY_NAMES。
+    fn scan_info_strings(
+        collection: &IDWriteFontCollection,
+        raw: &str,
+        system_locale: &str,
+    ) -> Option<DirectWriteMatch> {
+        let family_count = unsafe { collection.GetFontFamilyCount() };
+        let mut best: Option<(u32, IDWriteFont)> = None;
+        'outer: for idx in 0..family_count {
+            let Ok(family) = (unsafe { collection.GetFontFamily(idx) }) else {
+                continue;
+            };
+            let font_count = unsafe { family.GetFontCount() };
+            for fi in 0..font_count {
+                let Ok(font) = (unsafe { family.GetFont(fi) }) else {
+                    continue;
+                };
+                let full_names = get_info_strings(&font, DWRITE_INFORMATIONAL_STRING_FULL_NAME);
+                let win_families =
+                    get_info_strings(&font, DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES);
+                let win_subfamilies =
+                    get_info_strings(&font, DWRITE_INFORMATIONAL_STRING_WIN32_SUBFAMILY_NAMES);
+                let mut score = 0u32;
+                for name in &full_names {
+                    score = score.max(compare_info_name(raw, name));
+                }
+                for fam in &win_families {
+                    for sub in &win_subfamilies {
+                        let combined = format!("{fam} {sub}");
+                        score = score.max(compare_info_name(raw, &combined));
+                    }
+                }
+                if score == 0 {
+                    continue;
+                }
+                let improve = best.as_ref().map(|(s, _)| score > *s).unwrap_or(true);
+                if improve {
+                    best = Some((score, font));
+                }
+                if score >= 100 {
+                    break 'outer;
+                }
+            }
+        }
+        let (_, font) = best?;
+        build_match(&font, system_locale, "info_string")
+    }
+
+    fn parse_weight_from_face(raw: &str) -> u32 {
+        let lower = raw.to_lowercase();
+        if lower.contains("extrabold")
+            || lower.contains("extra bold")
+            || lower.contains("ultrabold")
+            || lower.contains("ultra bold")
+            || lower.contains("特粗")
+        {
+            800
+        } else if lower.contains("semibold")
+            || lower.contains("semi bold")
+            || lower.contains("demibold")
+            || lower.contains("demi bold")
+            || lower.contains("半粗")
+        {
+            600
+        } else if lower.contains("bold") || lower.contains("粗体") {
+            700
+        } else if lower.contains("medium") || lower.contains("中等") {
+            500
+        } else if lower.contains("extralight")
+            || lower.contains("extra light")
+            || lower.contains("ultralight")
+            || lower.contains("ultra light")
+        {
+            200
+        } else if lower.contains("light") || lower.contains("细体") {
+            300
+        } else if lower.contains("thin") {
+            100
+        } else if lower.contains("black") || lower.contains("heavy") {
+            900
+        } else {
+            400
+        }
+    }
+
+    fn pick_font_for_weight(
+        family: &IDWriteFontFamily,
+        desired_weight: u32,
+    ) -> Option<IDWriteFont> {
+        let desired = desired_weight.clamp(100, 900);
+        let count = unsafe { family.GetFontCount() };
+        let mut best: Option<(u32, IDWriteFont)> = None;
+        for i in 0..count {
+            let Ok(font) = (unsafe { family.GetFont(i) }) else {
+                continue;
+            };
+            let weight = unsafe { font.GetWeight().0 }.max(0) as u32;
+            let dist = weight.abs_diff(desired);
+            let improve = best.as_ref().map(|(d, _)| dist < *d).unwrap_or(true);
+            if improve {
+                best = Some((dist, font));
+            }
+        }
+        if let Some((_, font)) = best {
+            return Some(font);
+        }
+        unsafe {
+            family
+                .GetFirstMatchingFont(
+                    DWRITE_FONT_WEIGHT(desired as i32),
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                )
+                .ok()
+        }
+    }
+
+    /// 兜底 2：去掉末尾样式后缀后按 Family Name 扫描（同时记录匹配 IDWriteFont 的实际字重）。
+    fn scan_family_names(
+        collection: &IDWriteFontCollection,
+        raw: &str,
+        raw_lf_weight: i32,
+        system_locale: &str,
+    ) -> Option<DirectWriteMatch> {
         let count = unsafe { collection.GetFontFamilyCount() };
-        let system_locale = current_system_locale();
-        let mut best: Option<(u32, DirectWriteMatch)> = None;
+        let desired_weight = if raw_lf_weight > 0 {
+            raw_lf_weight.clamp(100, 900) as u32
+        } else {
+            parse_weight_from_face(raw)
+        };
+        let mut best: Option<(u32, IDWriteFont)> = None;
         for idx in 0..count {
             let Ok(family) = (unsafe { collection.GetFontFamily(idx) }) else {
                 continue;
@@ -527,13 +781,7 @@ mod directwrite_resolve {
             let Ok(names) = (unsafe { family.GetFamilyNames() }) else {
                 continue;
             };
-            let name_count = unsafe { names.GetCount() };
-            let mut entries: Vec<(String, String)> = Vec::with_capacity(name_count as usize);
-            for i in 0..name_count {
-                if let Some(name) = localized_string(&names, i) {
-                    entries.push((localized_locale(&names, i), name));
-                }
-            }
+            let entries = read_localized_entries(&names);
             if entries.is_empty() {
                 continue;
             }
@@ -543,24 +791,93 @@ mod directwrite_resolve {
             }
             let improve = best.as_ref().map(|(s, _)| score > *s).unwrap_or(true);
             if improve {
-                let m = extract_names(&entries, &system_locale);
-                if !m.en_us.is_empty() || !m.localized.is_empty() {
-                    best = Some((score, m));
+                if let Some(font) = pick_font_for_weight(&family, desired_weight) {
+                    best = Some((score, font));
                 }
             }
             if score >= 100 {
                 break;
             }
         }
-        Ok(best.map(|(_, m)| m))
+        let (_, font) = best?;
+        build_match(&font, system_locale, "family_scan")
+    }
+
+    /// DirectWrite 解析：GDI Interop 官方 LOGFONTW 匹配优先，失败后 info_string → family_scan 兜底。
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn strips_gdi_weight_suffix_for_chinese_full_name() {
+            assert_eq!(strip_gdi_style_suffix("鸿蒙黑体 SemiBold"), "鸿蒙黑体");
+            assert_eq!(strip_gdi_style_suffix("鸿蒙黑体 Semi Bold"), "鸿蒙黑体");
+            assert_eq!(strip_gdi_style_suffix("鸿蒙黑体半粗"), "鸿蒙黑体");
+            assert_eq!(parse_weight_from_face("鸿蒙黑体 SemiBold"), 600);
+            assert_eq!(parse_weight_from_face("鸿蒙黑体 Bold"), 700);
+        }
+
+        #[test]
+        fn info_name_compare_tolerates_spacing_and_case() {
+            assert_eq!(
+                compare_info_name("鸿蒙黑体 SemiBold", "鸿蒙黑体SemiBold"),
+                90
+            );
+            assert_eq!(
+                compare_info_name("鸿蒙黑体 SemiBold", "鸿蒙黑体 SemiBold"),
+                100
+            );
+            assert_eq!(
+                compare_info_name("鸿蒙黑体 SemiBold", "HarmonyOS Sans SC"),
+                0
+            );
+        }
+    }
+
+    pub fn resolve(
+        factory: &IDWriteFactory,
+        logfont: &LOGFONTW,
+        raw: &str,
+    ) -> windows::core::Result<Option<DirectWriteMatch>> {
+        let system_locale = current_system_locale();
+
+        // 1) 官方 API：完整 LOGFONTW → IDWriteFont（正确解析 GDI 全名/含字重后缀名如 "鸿蒙黑体 SemiBold"）
+        if let Ok(interop) = unsafe { factory.GetGdiInterop() } {
+            if let Ok(font) = unsafe { interop.CreateFontFromLOGFONT(logfont as *const LOGFONTW) } {
+                if let Some(m) = build_match(&font, &system_locale, "gdi_interop") {
+                    return Ok(Some(m));
+                }
+            }
+        }
+
+        // 2) 兜底：遍历系统字体集合
+        let mut collection_opt: Option<IDWriteFontCollection> = None;
+        unsafe {
+            factory.GetSystemFontCollection(&mut collection_opt, false)?;
+        }
+        let Some(collection) = collection_opt else {
+            return Ok(None);
+        };
+        if let Some(m) = scan_info_strings(&collection, raw, &system_locale) {
+            return Ok(Some(m));
+        }
+        if let Some(m) = scan_family_names(&collection, raw, logfont.lfWeight, &system_locale) {
+            return Ok(Some(m));
+        }
+        Ok(None)
     }
 }
 
 #[cfg(windows)]
 fn resolve_with_directwrite(
+    logfont: &windows::Win32::Graphics::Gdi::LOGFONTW,
     raw: &str,
 ) -> windows::core::Result<Option<directwrite_resolve::DirectWriteMatch>> {
-    directwrite_resolve::resolve(raw)
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory,
+    };
+    let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+    directwrite_resolve::resolve(&factory, logfont, raw)
 }
 
 fn escape_log_field(value: &str) -> String {
@@ -570,15 +887,18 @@ fn escape_log_field(value: &str) -> String {
 fn format_diagnostic_log(r: &SystemFontResolution) -> String {
     let timestamp = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z");
     format!(
-        "[SystemFont] time=\"{}\" enabled={} config_follow_system_font={} config_json_value=\"{}\" raw_logfont_face=\"{}\" matched_en_us=\"{}\" matched_localized=\"{}\" resolved_family=\"{}\" fallback_used={} reason=\"{}\" font_source=\"{}\"",
+        "[SystemFont] time=\"{}\" enabled={} config_follow_system_font={} config_json_value=\"{}\" raw_logfont_face=\"{}\" raw_lf_weight={} matched_en_us=\"{}\" matched_localized=\"{}\" resolved_family=\"{}\" resolved_weight={} resolve_method=\"{}\" fallback_used={} reason=\"{}\" font_source=\"{}\"",
         timestamp,
         r.enabled,
         r.config_follow_system_font,
         escape_log_field(&r.config_file_value),
         escape_log_field(&r.raw_logfont_face),
+        r.raw_lf_weight,
         escape_log_field(&r.matched_en_us),
         escape_log_field(&r.matched_localized),
         escape_log_field(&r.resolved_family),
+        r.resolved_weight,
+        r.resolve_method,
         r.fallback_used,
         r.reason,
         r.font_source
@@ -611,9 +931,12 @@ mod tests {
         assert!(line.contains("config_follow_system_font=false"));
         assert!(line.contains("config_json_value=\"FollowSystemFont=false\""));
         assert!(line.contains("raw_logfont_face=\"\""));
+        assert!(line.contains("raw_lf_weight=0"));
         assert!(line.contains("matched_en_us=\"\""));
         assert!(line.contains("matched_localized=\"\""));
         assert!(line.contains("resolved_family=\"\""));
+        assert!(line.contains("resolved_weight=0"));
+        assert!(line.contains("resolve_method=\"none\""));
         assert!(line.contains("fallback_used=false"));
         assert!(line.contains("reason=\"disabled\""));
         assert!(line.contains("font_source=\"none\""));
@@ -624,25 +947,38 @@ mod tests {
         let r = SystemFontResolution {
             enabled: true,
             raw_logfont_face: "Foo \"Bar\"".to_string(),
+            raw_lf_weight: 600,
             matched_en_us: "Foo".to_string(),
             matched_localized: "福".to_string(),
             resolved_family: "Foo".to_string(),
+            resolved_weight: 600,
+            resolve_method: "gdi_interop",
             fallback_used: false,
             reason: "ok",
             font_source: "spi",
             config_follow_system_font: true,
             config_file_value: "FollowSystemFont=true".to_string(),
         };
-        assert!(format_diagnostic_log(&r).contains("raw_logfont_face=\"Foo \\\"Bar\\\"\""));
+        let line = format_diagnostic_log(&r);
+        assert!(line.contains("raw_logfont_face=\"Foo \\\"Bar\\\"\""));
+        assert!(line.contains("raw_lf_weight=600"));
+        assert!(line.contains("resolved_weight=600"));
+        assert!(line.contains("resolve_method=\"gdi_interop\""));
     }
 
     #[cfg(windows)]
     #[test]
-    fn directwrite_resolves_en_us_for_common_system_font() {
-        let m = resolve_with_directwrite("Microsoft YaHei UI Semibold")
+    fn directwrite_gdi_interop_resolves_common_system_font_weight() {
+        let mut lf: windows::Win32::Graphics::Gdi::LOGFONTW = unsafe { std::mem::zeroed() };
+        let face: Vec<u16> = "Microsoft YaHei UI Semibold".encode_utf16().collect();
+        lf.lfFaceName[..face.len()].copy_from_slice(&face);
+        lf.lfWeight = 600;
+        let m = resolve_with_directwrite(&lf, "Microsoft YaHei UI Semibold")
             .expect("DirectWrite query should succeed");
         if let Some(m) = m {
             assert!(!m.en_us.is_empty(), "en-US family name must be extracted");
+            assert_eq!(m.weight, 600);
+            assert_eq!(m.method, "gdi_interop");
         }
     }
 }

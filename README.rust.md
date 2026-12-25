@@ -4,6 +4,12 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
+## v0.5.5（2026-12-26）：GDI Interop 解析 noMeiryoUI 全名 + 系统字重抬升
+
+- **修复 `"鸿蒙黑体 SemiBold"` 等 GDI 全名/含字重后缀字体匹配失败**（`src/system_font.rs`）：首选 `IDWriteGdiInterop::CreateFontFromLOGFONT(&ncm.lfMessageFont)` 解析完整 `LOGFONTW`（同时保留注册表回退），从返回 `IDWriteFont` 读取 `GetFontFamily().GetFamilyNames()` 与 `GetWeight()`；仅当 `CreateFontFromLOGFONT` 失败时才遍历系统字体集合，先比对 `DWRITE_INFORMATIONAL_STRING_FULL_NAME` / `WIN32_FAMILY_NAMES + WIN32_SUBFAMILY_NAMES`（`resolve_method="info_string"`），再退回去掉样式后缀的家族名扫描（`resolve_method="family_scan"`）。
+- **字重注入**：`Theme.font-weight-floor`（默认 `400`）由 `system_font::font_weight_floor()` 注入；仅系统字体解析成功且 `resolved_weight > 400` 时设为该字重，`ui/theme/tokens.slint` 全部普通文本字重 token 统一 `max(原 MD3E 字重, font-weight-floor)`，图标 Path 与等宽文本不受影响；开关关闭或解析失败时保持原字体与字重。
+- **诊断日志扩展**：在原有字段基础上新增 `raw_lf_weight=<u32>`、`resolved_weight=<u32>`、`resolve_method="<gdi_interop|info_string|family_scan|none>"`，仍覆盖写入 `md3_config.json` 同级 `system_font.log`。
+
 ## v0.5.4（2026-12-26）：监控目录多行框自适应 + 系统字体诊断日志
 
 - **监控目录多行输入框自动增高**（`ui/components/text_area.slint` + `ui/settings.slint`）：`MdTextArea` 高度改为 `Math.max(area-height, input.preferred-height + 20px)` 并开启 `clip`，设置行随内容撑高；3 行及以上路径完整显示，继续增加时由设置页 `ScrollView` 滚动，「浏览添加...」可持续追加目录。

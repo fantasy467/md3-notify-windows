@@ -1,7 +1,8 @@
 // MD3E 确定性设计 Token（TonalSpot Spec2025，seed #6750A4，contrast 0.0）。
 // 所有颜色、ShapeScale、TypeScale、Spacing、StateLayer、Elevation、FocusRing 与 Motion
 // 都集中在此；业务页面与组件禁止写死数值或字体名。
-// 字体族由 Rust 启动时按「跟随系统界面字体」开关解析一次并注入 Theme.font-family，各 Window 通过 default-font-family 继承；
+// 字体族/字重下限由 Rust 启动时按「跟随系统界面字体」开关解析一次并注入 Theme.font-family 与 Theme.font-weight-floor，
+// 各 Window 通过 default-font-family 继承；字重 token 统一 max(原 MD3E 字重, font-weight-floor)，开关关闭/普通字重时为 400 不改变原值；
 // keyboard-focus-mode 仅在非修饰键 KeyPress 时置 true，鼠标/触控点击置 false。
 export global Theme {
     // 系统主题与输入模式（Rust 注入）
@@ -9,6 +10,8 @@ export global Theme {
     in-out property <bool> keyboard-focus-mode: false;
     in-out property <bool> enable-shadows: true;
     in-out property <string> font-family: "";
+    // 普通 UI 文本字重下限：默认 400 不改变任何 MD3E 字重 token；系统消息字体字重 > 400 时抬升到该值
+    in-out property <int> font-weight-floor: 400;
 
     // ── Color tokens（Light / Dark）───────────────────────────────────────
     out property <color> primary: dark ? #D0BCFF : #65558F;
@@ -74,120 +77,120 @@ export global Theme {
     out property <length> type-display-large-size: 57px;
     out property <length> type-display-large-line-height: 64px;
     out property <float> type-display-large-line-height-factor: 1.122807;
-    out property <int> type-display-large-weight: 400;
-    out property <int> type-display-large-emph-weight: 500;
+    out property <int> type-display-large-weight: max(400, font-weight-floor);
+    out property <int> type-display-large-emph-weight: max(500, font-weight-floor);
     out property <length> type-display-large-letter-spacing: -0.2px;
     out property <length> type-display-large-emph-letter-spacing: 0px;
     // display-medium: 45 / 52 / 400 / 0.0 (Emphasized 500 / 0.0)
     out property <length> type-display-medium-size: 45px;
     out property <length> type-display-medium-line-height: 52px;
     out property <float> type-display-medium-line-height-factor: 1.155556;
-    out property <int> type-display-medium-weight: 400;
-    out property <int> type-display-medium-emph-weight: 500;
+    out property <int> type-display-medium-weight: max(400, font-weight-floor);
+    out property <int> type-display-medium-emph-weight: max(500, font-weight-floor);
     out property <length> type-display-medium-letter-spacing: 0px;
     out property <length> type-display-medium-emph-letter-spacing: 0px;
     // display-small: 36 / 44 / 400 / 0.0 (Emphasized 500 / 0.0)
     out property <length> type-display-small-size: 36px;
     out property <length> type-display-small-line-height: 44px;
     out property <float> type-display-small-line-height-factor: 1.222222;
-    out property <int> type-display-small-weight: 400;
-    out property <int> type-display-small-emph-weight: 500;
+    out property <int> type-display-small-weight: max(400, font-weight-floor);
+    out property <int> type-display-small-emph-weight: max(500, font-weight-floor);
     out property <length> type-display-small-letter-spacing: 0px;
     out property <length> type-display-small-emph-letter-spacing: 0px;
     // headline-large: 32 / 40 / 400 / 0.0 (Emphasized 500 / 0.0)
     out property <length> type-headline-large-size: 32px;
     out property <length> type-headline-large-line-height: 40px;
     out property <float> type-headline-large-line-height-factor: 1.25;
-    out property <int> type-headline-large-weight: 400;
-    out property <int> type-headline-large-emph-weight: 500;
+    out property <int> type-headline-large-weight: max(400, font-weight-floor);
+    out property <int> type-headline-large-emph-weight: max(500, font-weight-floor);
     out property <length> type-headline-large-letter-spacing: 0px;
     out property <length> type-headline-large-emph-letter-spacing: 0px;
     // headline-medium: 28 / 36 / 400 / 0.0 (Emphasized 500 / 0.0)
     out property <length> type-headline-medium-size: 28px;
     out property <length> type-headline-medium-line-height: 36px;
     out property <float> type-headline-medium-line-height-factor: 1.285714;
-    out property <int> type-headline-medium-weight: 400;
-    out property <int> type-headline-medium-emph-weight: 500;
+    out property <int> type-headline-medium-weight: max(400, font-weight-floor);
+    out property <int> type-headline-medium-emph-weight: max(500, font-weight-floor);
     out property <length> type-headline-medium-letter-spacing: 0px;
     out property <length> type-headline-medium-emph-letter-spacing: 0px;
     // headline-small: 24 / 32 / 400 / 0.0 (Emphasized 500 / 0.0)
     out property <length> type-headline-small-size: 24px;
     out property <length> type-headline-small-line-height: 32px;
     out property <float> type-headline-small-line-height-factor: 1.333333;
-    out property <int> type-headline-small-weight: 400;
-    out property <int> type-headline-small-emph-weight: 500;
+    out property <int> type-headline-small-weight: max(400, font-weight-floor);
+    out property <int> type-headline-small-emph-weight: max(500, font-weight-floor);
     out property <length> type-headline-small-letter-spacing: 0px;
     out property <length> type-headline-small-emph-letter-spacing: 0px;
     // title-large: 22 / 28 / 400 / 0.0 (Emphasized 500 / 0.0)
     out property <length> type-title-large-size: 22px;
     out property <length> type-title-large-line-height: 28px;
     out property <float> type-title-large-line-height-factor: 1.272727;
-    out property <int> type-title-large-weight: 400;
-    out property <int> type-title-large-emph-weight: 500;
+    out property <int> type-title-large-weight: max(400, font-weight-floor);
+    out property <int> type-title-large-emph-weight: max(500, font-weight-floor);
     out property <length> type-title-large-letter-spacing: 0px;
     out property <length> type-title-large-emph-letter-spacing: 0px;
     // title-medium: 16 / 24 / 500 / 0.2 (Emphasized 700 / 0.15)
     out property <length> type-title-medium-size: 16px;
     out property <length> type-title-medium-line-height: 24px;
     out property <float> type-title-medium-line-height-factor: 1.5;
-    out property <int> type-title-medium-weight: 500;
-    out property <int> type-title-medium-emph-weight: 700;
+    out property <int> type-title-medium-weight: max(500, font-weight-floor);
+    out property <int> type-title-medium-emph-weight: max(700, font-weight-floor);
     out property <length> type-title-medium-letter-spacing: 0.2px;
     out property <length> type-title-medium-emph-letter-spacing: 0.15px;
     // title-small: 14 / 20 / 500 / 0.1 (Emphasized 700 / 0.10)
     out property <length> type-title-small-size: 14px;
     out property <length> type-title-small-line-height: 20px;
     out property <float> type-title-small-line-height-factor: 1.428571;
-    out property <int> type-title-small-weight: 500;
-    out property <int> type-title-small-emph-weight: 700;
+    out property <int> type-title-small-weight: max(500, font-weight-floor);
+    out property <int> type-title-small-emph-weight: max(700, font-weight-floor);
     out property <length> type-title-small-letter-spacing: 0.1px;
     out property <length> type-title-small-emph-letter-spacing: 0.10px;
     // body-large: 16 / 24 / 400 / 0.5 (Emphasized 500 / 0.15)
     out property <length> type-body-large-size: 16px;
     out property <length> type-body-large-line-height: 24px;
     out property <float> type-body-large-line-height-factor: 1.5;
-    out property <int> type-body-large-weight: 400;
-    out property <int> type-body-large-emph-weight: 500;
+    out property <int> type-body-large-weight: max(400, font-weight-floor);
+    out property <int> type-body-large-emph-weight: max(500, font-weight-floor);
     out property <length> type-body-large-letter-spacing: 0.5px;
     out property <length> type-body-large-emph-letter-spacing: 0.15px;
     // body-medium: 14 / 20 / 400 / 0.2 (Emphasized 500 / 0.25)
     out property <length> type-body-medium-size: 14px;
     out property <length> type-body-medium-line-height: 20px;
     out property <float> type-body-medium-line-height-factor: 1.428571;
-    out property <int> type-body-medium-weight: 400;
-    out property <int> type-body-medium-emph-weight: 500;
+    out property <int> type-body-medium-weight: max(400, font-weight-floor);
+    out property <int> type-body-medium-emph-weight: max(500, font-weight-floor);
     out property <length> type-body-medium-letter-spacing: 0.2px;
     out property <length> type-body-medium-emph-letter-spacing: 0.25px;
     // body-small: 12 / 16 / 400 / 0.4 (Emphasized 500 / 0.40)
     out property <length> type-body-small-size: 12px;
     out property <length> type-body-small-line-height: 16px;
     out property <float> type-body-small-line-height-factor: 1.333333;
-    out property <int> type-body-small-weight: 400;
-    out property <int> type-body-small-emph-weight: 500;
+    out property <int> type-body-small-weight: max(400, font-weight-floor);
+    out property <int> type-body-small-emph-weight: max(500, font-weight-floor);
     out property <length> type-body-small-letter-spacing: 0.4px;
     out property <length> type-body-small-emph-letter-spacing: 0.40px;
     // label-large: 14 / 20 / 500 / 0.1 (Emphasized 700 / 0.10)
     out property <length> type-label-large-size: 14px;
     out property <length> type-label-large-line-height: 20px;
     out property <float> type-label-large-line-height-factor: 1.428571;
-    out property <int> type-label-large-weight: 500;
-    out property <int> type-label-large-emph-weight: 700;
+    out property <int> type-label-large-weight: max(500, font-weight-floor);
+    out property <int> type-label-large-emph-weight: max(700, font-weight-floor);
     out property <length> type-label-large-letter-spacing: 0.1px;
     out property <length> type-label-large-emph-letter-spacing: 0.10px;
     // label-medium: 12 / 16 / 500 / 0.5 (Emphasized 700 / 0.50)
     out property <length> type-label-medium-size: 12px;
     out property <length> type-label-medium-line-height: 16px;
     out property <float> type-label-medium-line-height-factor: 1.333333;
-    out property <int> type-label-medium-weight: 500;
-    out property <int> type-label-medium-emph-weight: 700;
+    out property <int> type-label-medium-weight: max(500, font-weight-floor);
+    out property <int> type-label-medium-emph-weight: max(700, font-weight-floor);
     out property <length> type-label-medium-letter-spacing: 0.5px;
     out property <length> type-label-medium-emph-letter-spacing: 0.50px;
     // label-small: 11 / 16 / 500 / 0.5 (Emphasized 700 / 0.50)
     out property <length> type-label-small-size: 11px;
     out property <length> type-label-small-line-height: 16px;
     out property <float> type-label-small-line-height-factor: 1.454545;
-    out property <int> type-label-small-weight: 500;
-    out property <int> type-label-small-emph-weight: 700;
+    out property <int> type-label-small-weight: max(500, font-weight-floor);
+    out property <int> type-label-small-emph-weight: max(700, font-weight-floor);
     out property <length> type-label-small-letter-spacing: 0.5px;
     out property <length> type-label-small-emph-letter-spacing: 0.50px;
 

@@ -13,6 +13,8 @@ use slint::ComponentHandle;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeSnapshot {
     pub font_family: String,
+    /// 系统字体解析成功且字重大于 400 时的普通文本字重下限；默认 400（保持原 token 不变）
+    pub font_weight_floor: i32,
     pub dark: bool,
     pub enable_shadows: bool,
 }
@@ -21,6 +23,7 @@ impl Default for ThemeSnapshot {
     fn default() -> Self {
         Self {
             font_family: String::new(),
+            font_weight_floor: 400,
             dark: false,
             enable_shadows: true,
         }
@@ -97,12 +100,14 @@ pub fn is_software_rendering() -> bool {
 pub fn snapshot() -> ThemeSnapshot {
     // 启动时解析一次并缓存的系统字体结果；未开启或解析失败时为空字符串（保持 Slint 默认字体）
     let font_family = crate::system_font::font_family();
+    let font_weight_floor = crate::system_font::font_weight_floor();
     let dark = read_apps_use_light_theme()
         .map(apps_light_value_to_dark)
         .unwrap_or(false);
     let enable_shadows = !is_software_rendering();
     ThemeSnapshot {
         font_family,
+        font_weight_floor,
         dark,
         enable_shadows,
     }
@@ -112,6 +117,7 @@ macro_rules! inject_theme {
     ($global:expr, $snap:expr) => {{
         let g = $global;
         g.set_font_family($snap.font_family.as_str().into());
+        g.set_font_weight_floor($snap.font_weight_floor);
         g.set_dark($snap.dark);
         g.set_enable_shadows($snap.enable_shadows);
         g.set_keyboard_focus_mode(false);
