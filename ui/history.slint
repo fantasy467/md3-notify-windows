@@ -1,0 +1,154 @@
+import { ListView } from "std-widgets.slint";
+
+export struct HistoryEntry {
+    kind: string,
+    meta: string,
+    title: string,
+    summary: string,
+    action-hint: string,
+}
+
+export component HistoryWindow inherits Window {
+    title: "通知历史";
+    width: 460px;
+    height: 620px;
+    background: #F7F2FA;
+
+    in property <[HistoryEntry]> items;
+    callback item-clicked(int);
+    callback closed();
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 12px;
+
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: "通知历史";
+                    color: #1D1B20;
+                    font-size: 20px;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: root.items.length == 0 ? "暂无历史记录" : "共\{root.items.length}条 · 点击条目复制正文或定位文件";
+                    color: #49454F;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: close-touch.has-hover ? #E7E0EC : transparent;
+
+                Text {
+                    text: "×";
+                    color: #49454F;
+                    font-size: 18px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                close-touch := TouchArea {
+                    clicked => { root.closed(); }
+                }
+            }
+        }
+
+        if root.items.length == 0 : Rectangle {
+            vertical-stretch: 1;
+            border-radius: 20px;
+            background: #FFFFFF;
+            border-width: 1px;
+            border-color: #E7E0EC;
+
+            Text {
+                text: "还没有通知、剪贴板或文件记录";
+                color: #79747E;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.items.length > 0 : ListView {
+            vertical-stretch: 1;
+
+            for item[idx] in root.items : Rectangle {
+                height: 96px;
+                border-radius: 18px;
+                background: item-touch.has-hover ? #EEE8F3 : #FFFFFF;
+                border-width: 1px;
+                border-color: #E7E0EC;
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        horizontal-stretch: 1;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Text {
+                                text: item.kind;
+                                color: #6750A4;
+                                font-size: 11px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: item.meta;
+                                color: #79747E;
+                                font-size: 11px;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+
+                        Text {
+                            text: item.title;
+                            color: #1D1B20;
+                            font-size: 14px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: item.summary;
+                            color: #49454F;
+                            font-size: 12px;
+                            overflow: elide;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Text {
+                        text: item.action-hint;
+                        color: #6750A4;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                item-touch := TouchArea {
+                    clicked => { root.item-clicked(idx); }
+                }
+            }
+        }
+    }
+}

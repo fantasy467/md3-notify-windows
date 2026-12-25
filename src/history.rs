@@ -61,14 +61,30 @@ impl HistoryStore {
         parsed
     }
 
+    /// 写入一条历史记录（完整正文与展示正文相同、无来源）
+    #[allow(dead_code)]
     pub fn push(&mut self, kind: &str, title: &str, body: &str, target_path: Option<String>) {
+        self.push_with(kind, "", title, body, body, target_path);
+    }
+
+    /// 写入一条历史记录：`full` 用于点击复制时的完整正文，`source` 为来源应用 / 类别
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_with(
+        &mut self,
+        kind: &str,
+        source: &str,
+        title: &str,
+        body: &str,
+        full: &str,
+        target_path: Option<String>,
+    ) {
         let entry = HistoryItem {
             time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             kind: kind.to_string(),
-            source: String::new(),
+            source: source.to_string(),
             title: title.to_string(),
             body: body.to_string(),
-            full: body.to_string(),
+            full: if full.is_empty() { body.to_string() } else { full.to_string() },
             target_path,
         };
         self.items.insert(0, entry);

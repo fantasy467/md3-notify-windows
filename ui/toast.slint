@@ -4,19 +4,24 @@ export component ToastWindow inherits Window {
     in property <string> badge-text: "通知";
     in property <color> accent: #6750A4;
     in property <length> card-radius: 20px;
+    /// 堆叠层级：0 = 最前（1.0），越靠后的卡片越小（sonner 式层叠缩进）
+    in property <float> stack-scale: 1.0;
 
     callback clicked();
     callback dismissed();
 
-    width: 360px;
-    height: 92px;
+    // 384x116 逻辑像素：360x92 卡片 + 四周 12px 阴影留白
+    width: 384px;
+    height: 116px;
     no-frame: true;
     always-on-top: true;
     background: transparent;
 
     Rectangle {
-        width: 100%;
-        height: 100%;
+        x: 12px;
+        y: 12px;
+        width: root.width - 24px;
+        height: root.height - 24px;
         border-radius: root.card-radius;
         background: #F3EDF7;
         border-width: 1px;
@@ -24,6 +29,8 @@ export component ToastWindow inherits Window {
         drop-shadow-blur: 14px;
         drop-shadow-offset-y: 4px;
         drop-shadow-color: #00000024;
+        transform-scale: root.stack-scale;
+        animate transform-scale { duration: 180ms; easing: ease-out; }
 
         HorizontalLayout {
             padding-left: 14px;

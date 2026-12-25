@@ -38,9 +38,51 @@ impl ServiceAction {
     }
 }
 
+/// Sunshine 服务当前状态（仅用于托盘菜单文字显示与禁用状态探测）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceState {
+    Running,
+    Stopped,
+    Paused,
+    Pending,
+    NotFound,
+    Unknown,
+}
+
+impl ServiceState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Running => "运行中",
+            Self::Stopped => "已停止",
+            Self::Paused => "已暂停",
+            Self::Pending => "切换中",
+            Self::NotFound => "未安装",
+            Self::Unknown => "未知",
+        }
+    }
+}
+
+/// 只读探测 `SunshineService` 状态：仅需 `SC_MANAGER_CONNECT` + `SERVICE_QUERY_STATUS`，
+/// 普通用户权限即可，不触发 UAC。
+pub fn query_service_state() -> ServiceState {
+    #[cfg(windows)]
+    {
+        windows_impl::query_service_state()
+    }
+    #[cfg(not(windows))]
+    {
+        ServiceState::Unknown
+    }
+}
+
 /// 用系统默认浏览器打开 Sunshine 本地 Web 控制台（`https://localhost:47990`）。
 pub fn open_console() -> Result<(), String> {
-    shell_execute("open", SUNSHINE_CONSOLE_URL, "", false)
+    open_url(SUNSHINE_CONSOLE_URL)
+}
+
+/// 用系统默认浏览器打开任意 URL（Syncthing 控制台等也复用这里）。
+pub fn open_url(url: &str) -> Result<(), String> {
+    shell_execute("open", url, "", false)
 }
 
 /// 按需提权执行 `SunshineService` 的启动 / 停止 / 重启。
@@ -74,4 +116,69 @@ fn shell_execute(verb: &str, file: &str, params: &str, hidden: bool) -> Result<(
 #[cfg(not(windows))]
 fn shell_execute(_verb: &str, _file: &str, _params: &str, _hidden: bool) -> Result<(), String> {
     Err("Sunshine 控制仅在 Windows 上可用".to_string())
+}
+
+#[cfg(windows)]
+mod windows_impl {
+    use super::{ServiceState, SUNSHINE_SERVICE_NAME};
+    use windows::core::{PCWSTR, HSTRING};
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+        SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_CONTINUE_PENDING, SERVICE_PAUSED,
+        SERVICE_PAUSE_PENDING, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING,
+        SERVICE_STATUS_PROCESS, SERVICE_STOPPED, SERVICE_STOP_PENDING,
+    };
+
+    pub fn query_service_state() -> ServiceState {
+        unsafe {
+            let Ok(scm) =
+                OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT)
+            else {
+                return ServiceState::Unknown;
+            };
+            let service = OpenServiceW(
+                scm,
+                &HSTRING::from(SUNSHINE_SERVICE_NAME),
+                SERVICE_QUERY_STATUS,
+            );
+            let _ = CloseServiceHandle(scm);
+            let service = match service {
+                Ok(handle) => handle,
+                Err(err) => {
+                    // 0x80070424 = HRESULT_FROM_WIN32(ERROR_SERVICE_DOES_NOT_EXIST)
+                    return if err.code().0 as u32 == 0x8007_0424 {
+                        ServiceState::NotFound
+                    } else {
+                        ServiceState::Unknown
+                    };
+                }
+            };
+
+            let mut status: SERVICE_STATUS_PROCESS = std::mem::zeroed();
+            let mut needed = 0u32;
+            let buffer = std::slice::from_raw_parts_mut(
+                &mut status as *mut SERVICE_STATUS_PROCESS as *mut u8,
+                std::mem::size_of::<SERVICE_STATUS_PROCESS>(),
+            );
+            let result = QueryServiceStatusEx(
+                service,
+                SC_STATUS_PROCESS_INFO,
+                Some(buffer),
+                &mut needed,
+            );
+            let _ = CloseServiceHandle(service);
+            if result.is_err() {
+                return ServiceState::Unknown;
+            }
+
+            match status.dwCurrentState {
+                SERVICE_RUNNING => ServiceState::Running,
+                SERVICE_STOPPED => ServiceState::Stopped,
+                SERVICE_PAUSED => ServiceState::Paused,
+                SERVICE_START_PENDING | SERVICE_STOP_PENDING | SERVICE_CONTINUE_PENDING
+                | SERVICE_PAUSE_PENDING => ServiceState::Pending,
+                _ => ServiceState::Unknown,
+            }
+        }
+    }
 }

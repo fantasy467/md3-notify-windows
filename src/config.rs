@@ -39,6 +39,12 @@ pub struct AppConfig {
     pub toggle_hotkey: String,
     /// 历史记录默认上限：50 条（不再预热窗口，打开更快、常驻更省内存）
     pub history_max_items: usize,
+    /// 本地现有 `syncthing.exe` 路径；留空时按程序目录 → PATH → 常见安装位置自动查找
+    pub syncthing_exe_path: String,
+    /// Syncthing 本地 Web 控制台地址（托盘「打开 Syncthing 控制台」使用）
+    pub syncthing_web_url: String,
+    /// 启动时是否自动静默拉起本地 `syncthing.exe`（默认关闭，按需手动开启）
+    pub auto_start_syncthing: bool,
     /// 保留原有 `_说明_*` 注释键及未来扩展字段，保存时不丢失
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -80,6 +86,9 @@ impl Default for AppConfig {
             scrcpy_args: "--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080".to_string(),
             toggle_hotkey: "Alt+.".to_string(),
             history_max_items: DEFAULT_HISTORY_MAX_ITEMS,
+            syncthing_exe_path: String::new(),
+            syncthing_web_url: "http://127.0.0.1:8384".to_string(),
+            auto_start_syncthing: false,
             extra: BTreeMap::new(),
         }
     }
@@ -99,6 +108,9 @@ impl AppConfig {
         let mut cfg: Self = serde_json::from_str(cleaned).unwrap_or_default();
         if cfg.history_max_items == 0 {
             cfg.history_max_items = DEFAULT_HISTORY_MAX_ITEMS;
+        }
+        if cfg.syncthing_web_url.trim().is_empty() {
+            cfg.syncthing_web_url = "http://127.0.0.1:8384".to_string();
         }
         cfg
     }
