@@ -124,12 +124,11 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
 
     // 轻量 Sunshine 子菜单：仅提供 Web 控制台入口与按需提权的服务控制，不内置 Sunshine 本体
     let sunshine_menu = Submenu::new("Sunshine", true);
-    let sunshine_status = MenuItem::new("Sunshine 服务：检测中…", false, None);
-    let sunshine_console =
-        MenuItem::new("打开 Web 控制台 (https://localhost:47990)", true, None);
-    let sunshine_start = MenuItem::new("启动 Sunshine 服务", true, None);
-    let sunshine_stop = MenuItem::new("停止 Sunshine 服务", true, None);
-    let sunshine_restart = MenuItem::new("重启 Sunshine 服务", true, None);
+    let sunshine_status = MenuItem::new("状态：检测中…", false, None);
+    let sunshine_console = MenuItem::new("打开 Web 控制台", true, None);
+    let sunshine_start = MenuItem::new("启动服务", true, None);
+    let sunshine_stop = MenuItem::new("停止服务", true, None);
+    let sunshine_restart = MenuItem::new("重启服务", true, None);
     sunshine_menu.append(&sunshine_status)?;
     sunshine_menu.append(&PredefinedMenuItem::separator())?;
     sunshine_menu.append(&sunshine_console)?;
@@ -407,7 +406,7 @@ impl AppTray {
     /// 刷新 `Sunshine ▸` 菜单里的服务状态文字（运行中 / 已停止 …）
     pub fn set_sunshine_state(&self, state: ServiceState) {
         self.sunshine_status
-            .set_text(format!("Sunshine 服务：{}", state.label()));
+            .set_text(format!("状态：{}", state.label()));
     }
 
     /// 同步 `系统` / `定时关机` 菜单标题的实时倒计时（None 表示无进行中的倒计时）

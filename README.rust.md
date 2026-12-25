@@ -4,6 +4,10 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
+## 菜单宽度收口（2026-12-26 / v0.5.1）
+
+- 托盘 `外部工具 ▸ Sunshine ▸` 去掉超长项文案：状态改为 `状态：运行中/已停止/…`，控制台改为 `打开 Web 控制台`（点击仍打开 `https://localhost:47990`），服务操作精简为 `启动服务 / 停止服务 / 重启服务`，避免 Windows 按最长子菜单项把根菜单撑宽。
+
 ## 本轮修复（2026-12-25 批测三 / v0.5.0）
 
 - **Toast 上移动画取消闪烁（`ui/toast.slint`、`src/toast.rs`）**：5 个固定槽位改为独立具名组件 + 逐属性写入（不再更新 VecModel 行触发组件重建），上移让位使用 320ms 标准减速 `cubic-bezier(0.2,0,0,1)` 原生动画；窗口仍为固定预留高度单窗口，不逐帧 `SetWindowPos`。
