@@ -3,7 +3,8 @@ import { MdText } from "typography.slint";
 import { MdIcon } from "icon.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E Tabs：桌面紧凑高 40；13px/500；选中 primary / 未选中 on-surface-variant；icon 16 gap 6；指示条 2.5px
+// MD3E Tabs：桌面紧凑高 40；13px/500；选中 primary / 未选中 on-surface-variant；指示条 2.5px
+// 图标可选（icons 为空/缺省时纯文字等宽居中，无额外 icon 占位，适配设置页 6 个标签页）
 // 单一绝对定位指示条：切换时 x / width 平滑滑动 260ms cubic-bezier(0.27, 1.06, 0.18, 1.0)
 export component MdTabBar inherits Rectangle {
     in property <[string]> tabs: [];
@@ -60,7 +61,7 @@ export component MdTabBar inherits Rectangle {
             height: 40px;
             background: transparent;
 
-            // 图标 + 文字严格放入同一个居中的 HorizontalLayout：主/交叉轴均居中，间距6px
+            // 图标（可选）+ 文字严格放入同一个居中的 HorizontalLayout：主/交叉轴均居中；无图标时文字独占整格
             HorizontalLayout {
                 x: 0px;
                 y: 0px;

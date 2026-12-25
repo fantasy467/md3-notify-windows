@@ -1220,8 +1220,8 @@ export component SettingsWindow inherits Window {
 
                 MdTabBar {
                     show-divider: false;
+                    // 6 个标签页改为纯文字等宽居中排列（去掉图标，避免 580–640px 宽度下 KDE Connect 被截断/拥挤）
                     tabs: ["投屏", "画质与控制", "通知卡片", "应用与跳转", "KDE Connect", "Syncthing"];
-                    icons: ["cast", "tune", "bell", "folder", "phone", "link"];
                     current <=> root.current-tab;
                     selected(idx) => { root.tab-changed(idx); }
                 }
