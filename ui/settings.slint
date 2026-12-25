@@ -8,7 +8,7 @@ import { MdSwitch } from "components/switch.slint";
 import { MdTabBar } from "components/tabs.slint";
 import { MdSelect } from "components/select.slint";
 import { MdText } from "components/typography.slint";
-import { MdLinearProgress } from "components/progress.slint";
+import { MdExpressiveLoader } from "components/loading_indicator.slint";
 import { MdStateLayer } from "components/state_layer.slint";
 
 component GroupTitle inherits MdText {
@@ -942,18 +942,18 @@ export component SettingsWindow inherits Window {
                         SettingRow {
                             corner: 3;
                             title: "快捷操作";
-                            description: "预览当前设置下的通知卡片与发送中变形动画";
+                            description: "与托盘「通知 ▸」共用同一套测试通知与发送文件动画";
                             HorizontalLayout {
                                 spacing: 8px;
                                 alignment: end;
                                 cross-axis-alignment: center;
                                 SmallBtn {
-                                    label: "预览普通通知";
+                                    label: "测试其它通知";
                                     variant: 1;
                                     clicked => { root.preview-notification(); }
                                 }
                                 SmallBtn {
-                                    label: "预览发送中变形动画";
+                                    label: "测试发送文件动画";
                                     variant: 1;
                                     clicked => { root.preview-send-progress(); }
                                 }
@@ -1145,9 +1145,10 @@ export component SettingsWindow inherits Window {
                                         enabled: !root.kde-loading;
                                         clicked => { root.kde-refresh(); }
                                     }
-                                    if root.kde-loading : MdLinearProgress {
+                                    if root.kde-loading : MdExpressiveLoader {
                                         busy: true;
-                                        width: 96px;
+                                        width: 36px;
+                                        height: 36px;
                                     }
                                 }
                             }
@@ -1284,7 +1285,7 @@ export component SettingsWindow inherits Window {
                                 alignment: end;
                                 cross-axis-alignment: center;
                                 SmallBtn {
-                                    label: "测试发送状态卡片";
+                                    label: "测试发送文件动画";
                                     variant: 1;
                                     clicked => { root.preview-send-progress(); }
                                 }

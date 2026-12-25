@@ -16,13 +16,14 @@ pub struct AppTray {
     device_placeholder: Option<MenuItem>,
     device_items: Vec<MenuItem>,
     pub auto_open_scrcpy: CheckMenuItem,
-    /// 通知组（一级平铺）：查看通知记录 / 通知开关 ▸ / 测试其它通知卡片
+    /// 通知 ▸ 子菜单：统一管理查看通知记录 / 开关 / 测试卡片 / 测试发送文件动画
     pub open_history: MenuItem,
     pub _notify_menu: Submenu,
     pub pause_clipboard: CheckMenuItem,
     pub pause_other: CheckMenuItem,
     pub mute_sound: CheckMenuItem,
     pub test_notif: MenuItem,
+    pub test_send_anim: MenuItem,
     /// 下半部分：设置... / 外部工具 ▸ / 定时关机 ▸ / 系统 ▸ / 退出
     pub open_settings: MenuItem,
     pub clear_history: MenuItem,
@@ -76,9 +77,9 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
     let auto_open_scrcpy =
         CheckMenuItem::new("连接时自动投屏", true, cfg.auto_open_scrcpy, None);
 
-    // ── 通知组（一级平铺）──────────────────────────────────────────────
+    // ── 通知 ▸ 子菜单（所有通知相关项目统一收进这里）───────────────────
     let open_history = MenuItem::new("查看通知记录", true, None);
-    let notify_menu = Submenu::new("通知开关", true);
+    let notify_menu = Submenu::new("通知", true);
     let pause_clipboard = CheckMenuItem::new(
         "暂停剪贴板通知",
         true,
@@ -93,10 +94,16 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
     );
     let mute_sound =
         CheckMenuItem::new("静音提示音", true, cfg.mute_notification_sounds, None);
+    let test_notif = MenuItem::new("测试其它通知", true, None);
+    let test_send_anim = MenuItem::new("测试发送文件动画", true, None);
+    notify_menu.append(&open_history)?;
+    notify_menu.append(&PredefinedMenuItem::separator())?;
     notify_menu.append(&pause_clipboard)?;
     notify_menu.append(&pause_other)?;
     notify_menu.append(&mute_sound)?;
-    let test_notif = MenuItem::new("测试其它通知卡片", true, None);
+    notify_menu.append(&PredefinedMenuItem::separator())?;
+    notify_menu.append(&test_notif)?;
+    notify_menu.append(&test_send_anim)?;
 
     // ── 下半部分 ───────────────────────────────────────────────────────
     let open_settings = MenuItem::new("设置...", true, None);
@@ -168,14 +175,12 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
     system_menu.append(&PredefinedMenuItem::separator())?;
     system_menu.append(&clear_history)?;
 
-    // 根菜单严格顺序：投屏组 → 通知组 → 设置... → 外部工具 ▸ → 定时关机 ▸ → 系统 ▸ → 退出
+    // 根菜单顺序：投屏组 → 通知 ▸ → 设置... → 外部工具 ▸ → 定时关机 ▸ → 系统 ▸ → 退出
     menu.append(&toggle_scrcpy)?;
     menu.append(&device_menu)?;
     menu.append(&auto_open_scrcpy)?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&open_history)?;
     menu.append(&notify_menu)?;
-    menu.append(&test_notif)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&open_settings)?;
     menu.append(&external_tools_menu)?;
@@ -208,6 +213,7 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
         pause_other,
         mute_sound,
         test_notif,
+        test_send_anim,
         open_settings,
         clear_history,
         autostart,

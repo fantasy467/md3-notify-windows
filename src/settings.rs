@@ -220,6 +220,7 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.phone_scrcpy_enabled = window.get_phone_scrcpy_enabled();
     cfg.auto_open_scrcpy = window.get_auto_open_scrcpy();
     cfg.allow_multi_scrcpy = window.get_allow_multi_scrcpy();
+    cfg.autostart = window.get_autostart_enabled();
     cfg.scrcpy_exe_path = text(window.get_scrcpy_exe_path()).trim().to_string();
     cfg.adb_path = text(window.get_adb_path()).trim().to_string();
     cfg.toggle_hotkey = text(window.get_toggle_hotkey()).trim().to_string();
@@ -238,7 +239,7 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
         st.disable_screensaver = window.get_disable_screensaver();
         st.show_touches = window.get_show_touches();
         st.window_height = text(window.get_window_height_text()).trim().to_string();
-        st.window_title = text(window.get_window_title_text()).trim().to_string();
+        st.window_title = text(window.get_window_title_text());
         st.no_audio = window.get_no_audio();
         st.audio_dup = window.get_audio_dup();
         st.no_clipboard_autosync = window.get_no_clipboard_autosync();

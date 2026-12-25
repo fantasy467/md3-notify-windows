@@ -195,6 +195,7 @@ pub struct ScrcpyInstance {
     pub pid: u32,
     pub child: Arc<Mutex<Child>>,
     pub hidden: Vec<isize>,
+    last_window_pos: Option<(i32, i32)>,
 }
 
 /// 管理 scrcpy 顶层窗口的显隐状态与多设备实例表（不结束外部已有投屏）。
@@ -306,6 +307,30 @@ impl ScrcpyController {
         #[cfg(not(windows))]
         {
             false
+        }
+    }
+
+    /// 采集各托管 scrcpy 实例当前窗口位置，返回发生变化的 (serial_key, x, y)
+    pub fn capture_window_positions(&mut self) -> Vec<(String, i32, i32)> {
+        #[cfg(windows)]
+        {
+            let mut changed = Vec::new();
+            for (key, inst) in self.instances.iter_mut() {
+                if !inst.alive() {
+                    continue;
+                }
+                if let Some((x, y)) = imp::first_window_pos(inst.pid) {
+                    if inst.last_window_pos != Some((x, y)) {
+                        inst.last_window_pos = Some((x, y));
+                        changed.push((key.clone(), x, y));
+                    }
+                }
+            }
+            changed
+        }
+        #[cfg(not(windows))]
+        {
+            Vec::new()
         }
     }
 
@@ -471,6 +496,49 @@ mod imp {
         search.list
     }
 
+    fn position_on_screen(x: i32, y: i32) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        unsafe {
+            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            vw > 0
+                && vh > 0
+                && x >= vx
+                && x <= vx + vw - 120
+                && y >= vy
+                && y <= vy + vh - 80
+        }
+    }
+
+    pub(super) fn first_window_pos(pid: u32) -> Option<(i32, i32)> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+        let windows = find_windows_for_pid(pid);
+        for hwnd_raw in windows {
+            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+            unsafe {
+                if IsIconic(hwnd).as_bool() {
+                    continue;
+                }
+                let mut rect = RECT::default();
+                if GetWindowRect(hwnd, &mut rect).is_ok() {
+                    let w = rect.right - rect.left;
+                    let h = rect.bottom - rect.top;
+                    if w >= 120 && h >= 120 && rect.left > -10000 && rect.top > -10000 {
+                        return Some((rect.left, rect.top));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn show_window(hwnd_raw: isize) {
         let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
         unsafe {
@@ -622,6 +690,15 @@ mod imp {
             prefixed.extend(args);
             args = prefixed;
         }
+        // 1.5 按设备恢复上次窗口位置（用户未在 ScrcpyArgs 中手写 --window-x/--window-y 时）
+        if let Some(pos) = cfg.scrcpy_window_positions.get(&serial_key(serial)) {
+            let has_x = args.iter().any(|a| a == "--window-x" || a.starts_with("--window-x="));
+            let has_y = args.iter().any(|a| a == "--window-y" || a.starts_with("--window-y="));
+            if !has_x && !has_y && position_on_screen(pos.x, pos.y) {
+                args.push(format!("--window-x={}", pos.x));
+                args.push(format!("--window-y={}", pos.y));
+            }
+        }
 
         let mut cmd = Command::new(exe);
         cmd.args(&args);
@@ -705,6 +782,7 @@ mod imp {
             pid,
             child: child_handle,
             hidden: Vec::new(),
+            last_window_pos: None,
         })
     }
 
@@ -1200,7 +1278,8 @@ impl ScrcpyArgsState {
         }
 
         push_number(&mut parts, "--window-height", &self.window_height, 200, 5);
-        let title = self.window_title.trim().trim_matches('"').replace('"', "");
+        // 允许纯空格标题（用于隐藏标题栏文字）：仅去除外层引号，不 trim 内部空格
+        let title = self.window_title.trim_matches('"').replace('"', "");
         if !title.is_empty() {
             parts.push(format!("--window-title=\"{title}\""));
         }
@@ -1260,6 +1339,15 @@ mod tests {
         assert_eq!(reparsed.video_bit_rate, "15M");
         assert_eq!(reparsed.window_title, "My Phone");
         assert_eq!(reparsed.extra_args, "--custom-flag");
+    }
+
+    #[test]
+    fn window_title_spaces_roundtrip_preserved() {
+        let state = ScrcpyArgsState { window_title: "   ".to_string(), ..Default::default() };
+        let rebuilt = state.to_args();
+        assert_eq!(rebuilt, "--window-title=\"   \"");
+        let parsed = ScrcpyArgsState::parse(&rebuilt);
+        assert_eq!(parsed.window_title, "   ");
     }
 
     #[test]

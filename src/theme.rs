@@ -249,13 +249,13 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, SetFocus, KEYEVENTF_KEYUP, VK_MENU,
+        keybd_event, SetActiveWindow, SetFocus, KEYEVENTF_KEYUP, VK_MENU,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync,
-        SwitchToThisWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow,
+        ShowWindowAsync, SwitchToThisWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
     };
 
     // 先清除 Slint/winit 内部的最小化状态，否则后续 show() 可能仍保持 minimized
@@ -273,9 +273,9 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
                 if IsIconic(hwnd).as_bool() || !visible {
                     let _ = ShowWindowAsync(hwnd, SW_RESTORE);
                     let _ = ShowWindow(hwnd, SW_RESTORE);
-                } else {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
                 }
+                let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+                let _ = ShowWindow(hwnd, SW_SHOW);
                 let _ = SetWindowPos(
                     hwnd,
                     Some(HWND_TOPMOST),
@@ -302,21 +302,27 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
                     GetWindowThreadProcessId(foreground, None)
                 };
                 let our_thread = GetCurrentThreadId();
-                // 规范方向：把当前线程 attached 到前台线程的输入队列
-                let attached = if fg_thread != 0 && fg_thread != our_thread {
-                    AttachThreadInput(our_thread, fg_thread, true).as_bool()
-                } else {
-                    false
-                };
+                let mut attached_fwd = false;
+                let mut attached_back = false;
+                if fg_thread != 0 && fg_thread != our_thread {
+                    attached_fwd = AttachThreadInput(our_thread, fg_thread, true).as_bool();
+                    attached_back = AttachThreadInput(fg_thread, our_thread, true).as_bool();
+                }
                 // 轻敲一次 Alt（按下+抬起）解除 Windows 前台锁定（不产生字符输入）
                 keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
                 keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
                 let _ = BringWindowToTop(hwnd);
                 let _ = SetForegroundWindow(hwnd);
                 SwitchToThisWindow(hwnd, true);
-                if attached {
-                    let _ = SetFocus(Some(hwnd));
-                    let _ = AttachThreadInput(our_thread, fg_thread, false);
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+                if attached_fwd || attached_back {
+                    if attached_back {
+                        let _ = AttachThreadInput(fg_thread, our_thread, false);
+                    }
+                    if attached_fwd {
+                        let _ = AttachThreadInput(our_thread, fg_thread, false);
+                    }
                 }
             }
             true

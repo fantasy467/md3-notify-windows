@@ -479,6 +479,7 @@ enum EditorAction {
     None,
     Cancel,
     SaveAndCopy,
+    SaveTxt,
 }
 
 #[derive(Default)]
@@ -616,14 +617,20 @@ fn poll_kde_load(state: &Rc<RefCell<KdeDeviceState>>, window: Option<&SettingsWi
     }
 }
 
-fn center_editor_window(window: &EditorWindow) {
+fn apply_editor_geometry(window: &EditorWindow, cfg: &AppConfig) {
     let work = toast::screen_work_area();
     let scale = window.window().scale_factor().max(0.5);
     let max_w = (work.right - work.left).max(1);
     let max_h = (work.bottom - work.top).max(1);
-    let w = ((680.0 * scale).round() as i32).clamp(1, max_w);
-    let h = ((480.0 * scale).round() as i32).clamp(1, max_h);
-    window.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
+    let min_w = ((520.0 * scale).round() as i32).clamp(1, max_w);
+    let min_h = ((380.0 * scale).round() as i32).clamp(1, max_h);
+    let default_w = ((680.0 * scale).round() as i32).clamp(min_w.min(max_w), max_w);
+    let default_h = ((480.0 * scale).round() as i32).clamp(min_h.min(max_h), max_h);
+    let w = cfg.editor_window_w.map(|v| v.clamp(min_w, max_w)).unwrap_or(default_w);
+    let h = cfg.editor_window_h.map(|v| v.clamp(min_h, max_h)).unwrap_or(default_h);
+    window
+        .window()
+        .set_size(slint::PhysicalSize::new(w as u32, h as u32));
     let max_x = (work.right - w).max(work.left);
     let max_y = (work.bottom - h).max(work.top);
     let x = (work.left + (work.right - work.left - w) / 2).clamp(work.left, max_x);
@@ -631,56 +638,26 @@ fn center_editor_window(window: &EditorWindow) {
     window.window().set_position(PhysicalPosition::new(x, y));
 }
 
-/// 按需创建剪贴板独立编辑窗口（无启动预热、关闭即销毁；由 poll_timer 释放引用）
-fn open_editor_window(
-    slot: &Rc<RefCell<Option<EditorWindow>>>,
+fn save_editor_geometry(window: &EditorWindow, cfg: &Rc<RefCell<AppConfig>>, base_dir: &Path) {
+    let size = window.window().size();
+    if size.width >= 300 && size.height >= 200 {
+        let mut cfg_now = cfg.borrow_mut();
+        let w = size.width as i32;
+        let h = size.height as i32;
+        if cfg_now.editor_window_w != Some(w) || cfg_now.editor_window_h != Some(h) {
+            cfg_now.editor_window_w = Some(w);
+            cfg_now.editor_window_h = Some(h);
+            let _ = cfg_now.save(base_dir);
+        }
+    }
+}
+
+fn build_editor_window(
     close_flag: &Rc<Cell<bool>>,
     action: &Rc<Cell<EditorAction>>,
-    text: &str,
-    toasts: &Rc<ToastManager>,
-) {
-    let mut guard = slot.borrow_mut();
-    close_flag.set(false);
-    if let Some(window) = guard.as_ref() {
-        window.set_edit_text(SharedString::from(text));
-        if let Err(err) = window.show() {
-            toasts.show_toned(
-                "编辑窗口打开失败",
-                &format!("无法显示编辑窗口：{err}"),
-                "error",
-                3600,
-                2,
-            );
-            return;
-        }
-        theme::apply_dwm_round_corners(window);
-        theme::bring_window_to_front(window);
-        theme::apply_default_window_icon(window);
-        let weak = window.as_weak();
-        Timer::single_shot(Duration::from_millis(120), move || {
-            if let Some(win) = weak.upgrade() {
-                theme::bring_window_to_front(&win);
-                theme::apply_default_window_icon(&win);
-            }
-        });
-        return;
-    }
-    let window = match EditorWindow::new() {
-        Ok(window) => window,
-        Err(err) => {
-            drop(guard);
-            toasts.show_toned(
-                "编辑窗口创建失败",
-                &format!("无法创建编辑窗口：{err}"),
-                "error",
-                3600,
-                2,
-            );
-            return;
-        }
-    };
+) -> Result<EditorWindow, String> {
+    let window = EditorWindow::new().map_err(|e| format!("无法创建编辑窗口：{e}"))?;
     theme::apply_to_editor(&window, &theme::snapshot());
-    window.set_edit_text(SharedString::from(text));
     {
         let action = Rc::clone(action);
         window.on_cancel_clicked(move || action.set(EditorAction::Cancel));
@@ -688,6 +665,10 @@ fn open_editor_window(
     {
         let action = Rc::clone(action);
         window.on_save_clicked(move || action.set(EditorAction::SaveAndCopy));
+    }
+    {
+        let action = Rc::clone(action);
+        window.on_save_txt_clicked(move || action.set(EditorAction::SaveTxt));
     }
     {
         let close_flag = Rc::clone(close_flag);
@@ -700,7 +681,60 @@ fn open_editor_window(
             CloseRequestResponse::HideWindow
         });
     }
-    center_editor_window(&window);
+    Ok(window)
+}
+
+/// 启动后预创建隐藏编辑窗口（屏幕外 show→hide），首次打开也能秒开；关闭只隐藏不销毁。
+fn prewarm_editor_window(
+    slot: &Rc<RefCell<Option<EditorWindow>>>,
+    close_flag: &Rc<Cell<bool>>,
+    action: &Rc<Cell<EditorAction>>,
+    toasts: &Rc<ToastManager>,
+) {
+    if slot.borrow().is_some() {
+        return;
+    }
+    let Ok(window) = build_editor_window(close_flag, action) else {
+        return;
+    };
+    window.window().set_position(PhysicalPosition::new(-32000, -32000));
+    if window.show().is_ok() {
+        let _ = window.hide();
+    }
+    let mut guard = slot.borrow_mut();
+    if guard.is_none() {
+        *guard = Some(window);
+    } else {
+        let _ = toasts;
+    }
+}
+
+/// 按需打开剪贴板独立编辑窗口：首次打开前已预创建隐藏实例，之后复用并置前；
+/// 每次打开恢复上次大小并主动聚焦文本输入框，点击「保存并复制 / 保存为 TXT」均可一键完成。
+fn open_editor_window(
+    slot: &Rc<RefCell<Option<EditorWindow>>>,
+    close_flag: &Rc<Cell<bool>>,
+    action: &Rc<Cell<EditorAction>>,
+    text: &str,
+    toasts: &Rc<ToastManager>,
+    cfg: &Rc<RefCell<AppConfig>>,
+) {
+    let mut guard = slot.borrow_mut();
+    close_flag.set(false);
+    if guard.is_none() {
+        match build_editor_window(close_flag, action) {
+            Ok(window) => *guard = Some(window),
+            Err(err) => {
+                drop(guard);
+                toasts.show_toned("编辑窗口创建失败", &err, "error", 3600, 2);
+                return;
+            }
+        }
+    }
+    let Some(window) = guard.as_ref() else { return };
+    let snap = cfg.borrow().clone();
+    window.set_edit_text(SharedString::from(text));
+    apply_editor_geometry(window, &snap);
     if let Err(err) = window.show() {
         drop(guard);
         toasts.show_toned(
@@ -712,21 +746,21 @@ fn open_editor_window(
         );
         return;
     }
-    center_editor_window(&window);
-    theme::apply_dwm_round_corners(&window);
-    theme::bring_window_to_front(&window);
-    theme::apply_default_window_icon(&window);
-    {
-        let weak = window.as_weak();
-        Timer::single_shot(Duration::from_millis(120), move || {
-            if let Some(win) = weak.upgrade() {
-                theme::bring_window_to_front(&win);
-                theme::apply_default_window_icon(&win);
-            }
-        });
-    }
-    // 保存到长生命周期状态：由 poll_timer 在关闭时销毁释放
-    *guard = Some(window);
+    apply_editor_geometry(window, &snap);
+    let req = window.get_focus_request().wrapping_add(1);
+    window.set_focus_request(req);
+    theme::apply_dwm_round_corners(window);
+    theme::bring_window_to_front(window);
+    theme::apply_default_window_icon(window);
+    let weak = window.as_weak();
+    Timer::single_shot(Duration::from_millis(120), move || {
+        if let Some(win) = weak.upgrade() {
+            theme::bring_window_to_front(&win);
+            let req = win.get_focus_request().wrapping_add(1);
+            win.set_focus_request(req);
+            theme::apply_default_window_icon(&win);
+        }
+    });
 }
 
 /// 原生 Windows 文件夹选择框（IFileOpenDialog + FOS_PICKFOLDERS）
@@ -827,6 +861,56 @@ fn pick_file_dialog(_kind: &str) -> Option<String> {
     None
 }
 
+/// 原生 Windows「另存为 TXT」文件保存框（IFileSaveDialog）
+#[cfg(windows)]
+fn pick_save_txt_dialog(default_name: &str) -> Option<String> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, SIGDN_FILESYSPATH,
+    };
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr == S_OK || hr == S_FALSE || hr == RPC_E_CHANGED_MODE;
+        let result = (|| -> Option<String> {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog
+                .SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)
+                .ok()?;
+            let filters = [COMDLG_FILTERSPEC {
+                pszName: w!("文本文件 (*.txt)"),
+                pszSpec: w!("*.txt"),
+            }];
+            dialog.SetFileTypes(&filters).ok()?;
+            dialog.SetDefaultExtension(w!("txt")).ok()?;
+            let name = HSTRING::from(default_name);
+            dialog.SetFileName(PCWSTR(name.as_ptr())).ok()?;
+            dialog.Show(None).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let display = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let text = display.to_string().ok();
+            CoTaskMemFree(Some(display.0 as *const core::ffi::c_void));
+            text.filter(|s| !s.trim().is_empty())
+        })();
+        if should_uninit && hr != RPC_E_CHANGED_MODE {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+fn pick_save_txt_dialog(_default_name: &str) -> Option<String> {
+    None
+}
+
 /// 用系统默认程序打开文件（无控制台黑框）
 #[cfg(windows)]
 fn open_path_with_default(path: &str) {
@@ -900,6 +984,41 @@ fn center_settings_window(window: &SettingsWindow, cfg: &AppConfig) {
     window.window().set_position(PhysicalPosition::new(x, y));
 }
 
+/// 后台异步读取 `adb devices -l` 并更新设置页设备下拉与状态（打开设置页时自动调用一次）。
+fn trigger_adb_refresh(win: &SettingsWindow, aux: &Rc<RefCell<SettingsAuxState>>) {
+    let adb_path = win.get_adb_path().to_string();
+    let scrcpy_path = win.get_scrcpy_exe_path().to_string();
+    let serial = win.get_primary_serial().to_string();
+    let base = app_base_dir();
+    let mut st = aux.borrow_mut();
+    if st.adb_loading {
+        return;
+    }
+    st.adb_generation = st.adb_generation.wrapping_add(1);
+    let generation = st.adb_generation;
+    st.adb_loading = true;
+    st.adb_devices.clear();
+    let (tx, rx) = mpsc::channel::<(u64, Result<Vec<AdbDevice>, String>)>();
+    st.adb_rx = Some(rx);
+    drop(st);
+    win.set_adb_loading(true);
+    win.set_adb_status(SharedString::from("正在读取 adb devices -l…"));
+    win.set_adb_device_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+    win.set_adb_device_index(-1);
+    let _ = std::thread::Builder::new()
+        .name("settings-adb".to_string())
+        .spawn(move || {
+            let devices = scrcpy::list_adb_devices_with(&adb_path, &scrcpy_path, &base, &serial);
+            let result = if devices.is_empty() {
+                Err("未检测到设备，请检查 USB 调试 / 无线调试或 adb 路径".to_string())
+            } else {
+                Ok(devices)
+            };
+            let _ = tx.send((generation, result));
+        });
+    let _ = generation;
+}
+
 /// 按需创建设置窗口（仅点击托盘「设置」时调用）；关闭后由 poll_timer 释放引用。
 #[allow(clippy::too_many_arguments)]
 fn open_settings_window(
@@ -933,6 +1052,7 @@ fn open_settings_window(
         });
         let snap = cfg.borrow().clone();
         settings::apply_runtime_status(window, &snap, &notif_handle.status_text(), notif_handle.status_code());
+        trigger_adb_refresh(window, aux);
         return;
     }
     let window = match SettingsWindow::new() {
@@ -948,6 +1068,7 @@ fn open_settings_window(
     settings::populate_window(&window, &startup_cfg, tray::autostart_enabled());
     settings::apply_runtime_status(&window, &startup_cfg, &notif_handle.status_text(), notif_handle.status_code());
     reset_kde_state(kde_state);
+    trigger_adb_refresh(&window, aux);
 
     // 底部按钮：取消 / 应用 / 保存
     {
@@ -1076,33 +1197,7 @@ fn open_settings_window(
         let weak = weak.clone();
         window.on_refresh_adb(move || {
             let Some(win) = weak.upgrade() else { return };
-            let adb_path = win.get_adb_path().to_string();
-            let scrcpy_path = win.get_scrcpy_exe_path().to_string();
-            let serial = win.get_primary_serial().to_string();
-            let base = app_base_dir();
-            let mut st = aux.borrow_mut();
-            st.adb_generation = st.adb_generation.wrapping_add(1);
-            let generation = st.adb_generation;
-            st.adb_loading = true;
-            st.adb_devices.clear();
-            let (tx, rx) = mpsc::channel::<(u64, Result<Vec<AdbDevice>, String>)>();
-            st.adb_rx = Some(rx);
-            drop(st);
-            win.set_adb_loading(true);
-            win.set_adb_status(SharedString::from("正在读取 adb devices -l…"));
-            win.set_adb_device_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
-            win.set_adb_device_index(-1);
-            let _ = std::thread::Builder::new()
-                .name("settings-adb".to_string())
-                .spawn(move || {
-                    let devices = scrcpy::list_adb_devices_with(&adb_path, &scrcpy_path, &base, &serial);
-                    let result = if devices.is_empty() {
-                        Err("未检测到设备，请检查 USB 调试 / 无线调试或 adb 路径".to_string())
-                    } else {
-                        Ok(devices)
-                    };
-                    let _ = tx.send((generation, result));
-                });
+            trigger_adb_refresh(&win, &aux);
         });
     }
     {
@@ -1165,15 +1260,7 @@ fn open_settings_window(
         window.on_preview_notification(move || {
             let Some(win) = weak.upgrade() else { return };
             let snap = settings::read_config(&win, &cfg.borrow());
-            if snap.notif_sound_enabled && !snap.mute_notification_sounds {
-                play_alert_sound(&snap.notif_sound_file, &base_dir);
-            }
-            toasts.show(
-                "预览普通通知",
-                "这是一条示例通知卡片，用于验证样式、堆叠与提示音",
-                "通知",
-                snap.notif_display_ms.max(1200),
-            );
+            preview_other_notification(&toasts, &base_dir, &snap);
         });
     }
     {
@@ -1181,50 +1268,10 @@ fn open_settings_window(
         let toasts = Rc::clone(toasts);
         let base_dir = base_dir.to_path_buf();
         let weak = weak.clone();
-        let preview_counter = Rc::new(Cell::new(0u64));
         window.on_preview_send_progress(move || {
             let Some(win) = weak.upgrade() else { return };
             let snap = settings::read_config(&win, &cfg.borrow());
-            let label = if snap.device_label.trim().is_empty() {
-                "手机".to_string()
-            } else {
-                snap.device_label.trim().to_string()
-            };
-            let seq = preview_counter.get().wrapping_add(1);
-            preview_counter.set(seq);
-            let key = format!("kde_send_preview_{seq}");
-            let body = "示例文件.png (2.4 MB)";
-            if snap.send_show_progress_card {
-                toasts.show_keyed(
-                    &format!("正在发送到 {label}…"),
-                    body,
-                    "send",
-                    0,
-                    0,
-                    &key,
-                    snap.send_pin_progress_bottom,
-                    true,
-                    true,
-                );
-            }
-            let toasts2 = Rc::clone(&toasts);
-            let base2 = base_dir.clone();
-            let success = snap.send_success_ms.max(800);
-            let sound_enabled = snap.send_sound_enabled && !snap.mute_notification_sounds;
-            let sound_file = snap.notif_sound_file.clone();
-            Timer::single_shot(Duration::from_millis(1800), move || {
-                toasts2.finish_by_key(
-                    &key,
-                    &format!("已提交到 {label}"),
-                    body,
-                    "check",
-                    1,
-                    success,
-                );
-                if sound_enabled {
-                    play_alert_sound(&sound_file, &base2);
-                }
-            });
+            preview_send_animation(&toasts, &base_dir, &snap);
         });
     }
 
@@ -1277,7 +1324,7 @@ fn apply_settings_change(
     watcher: &mut Option<FolderWatchHandle>,
     notif_handle: &NotifWatchHandle,
 ) -> Result<AppConfig, String> {
-    let new_cfg = {
+    let mut new_cfg = {
         let base = cfg.borrow();
         settings::read_config(window, &base)
     };
@@ -1286,6 +1333,7 @@ fn apply_settings_change(
     if want_autostart != tray::autostart_enabled() {
         tray::set_autostart(want_autostart)?;
     }
+    new_cfg.autostart = want_autostart;
     new_cfg
         .save(base_dir)
         .map_err(|e| format!("写入 md3_config.json 失败：{e}"))?;
@@ -1304,6 +1352,29 @@ fn apply_settings_change(
     settings::apply_runtime_status(window, &new_cfg, &notif_handle.status_text(), notif_handle.status_code());
     refresh_open_history(history_window, history, history_view);
     Ok(new_cfg)
+}
+
+fn capture_scrcpy_positions(
+    scrcpy_ctrl: &mut ScrcpyController,
+    cfg: &Rc<RefCell<AppConfig>>,
+    base_dir: &Path,
+) {
+    let changed = scrcpy_ctrl.capture_window_positions();
+    if changed.is_empty() {
+        return;
+    }
+    let mut cfg_now = cfg.borrow_mut();
+    let mut dirty = false;
+    for (key, x, y) in changed {
+        let pos = config::ScrcpyWindowPosition { x, y };
+        if cfg_now.scrcpy_window_positions.get(&key) != Some(&pos) {
+            cfg_now.scrcpy_window_positions.insert(key, pos);
+            dirty = true;
+        }
+    }
+    if dirty {
+        let _ = cfg_now.save(base_dir);
+    }
 }
 
 fn apply_scrcpy_toggle(
@@ -1484,6 +1555,63 @@ fn play_alert_sound(sound_file: &str, base_dir: &std::path::Path) {
 #[cfg(not(windows))]
 fn play_alert_sound(_sound_file: &str, _base_dir: &std::path::Path) {}
 
+// ───────────────────────── 通知 / 发送动画预览（托盘与设置页统一） ─────────────────────────
+
+fn preview_other_notification(toasts: &Rc<ToastManager>, base_dir: &Path, cfg: &AppConfig) {
+    if cfg.notif_sound_enabled && !cfg.mute_notification_sounds {
+        play_alert_sound(&cfg.notif_sound_file, base_dir);
+    }
+    toasts.show(
+        "预览普通通知",
+        "这是一条示例通知卡片，用于验证样式、堆叠与提示音",
+        "通知",
+        cfg.notif_display_ms.max(1200),
+    );
+}
+
+fn preview_send_animation(toasts: &Rc<ToastManager>, base_dir: &Path, cfg: &AppConfig) {
+    static PREVIEW_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = PREVIEW_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let label = if cfg.device_label.trim().is_empty() {
+        "手机".to_string()
+    } else {
+        cfg.device_label.trim().to_string()
+    };
+    let key = format!("kde_send_preview_{seq}");
+    let body = "示例文件.png (2.4 MB)";
+    if cfg.send_show_progress_card {
+        toasts.show_keyed(
+            &format!("正在发送到 {label}…"),
+            body,
+            "send",
+            0,
+            0,
+            &key,
+            cfg.send_pin_progress_bottom,
+            true,
+            true,
+        );
+    }
+    let toasts2 = Rc::clone(toasts);
+    let base2 = base_dir.to_path_buf();
+    let success = cfg.send_success_ms.max(800);
+    let sound_enabled = cfg.send_sound_enabled && !cfg.mute_notification_sounds;
+    let sound_file = cfg.notif_sound_file.clone();
+    Timer::single_shot(Duration::from_millis(1800), move || {
+        toasts2.finish_by_key(
+            &key,
+            &format!("已提交到 {label}"),
+            body,
+            "check",
+            1,
+            success,
+        );
+        if sound_enabled {
+            play_alert_sound(&sound_file, &base2);
+        }
+    });
+}
+
 // ───────────────────────── 发送到手机 CLI 模式 ─────────────────────────
 
 fn parse_send_mode_args(args: &[String]) -> Option<Vec<String>> {
@@ -1658,6 +1786,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return run_send_cli_mode(&base_dir, initial_cfg, files);
     }
 
+    // 开机自启默认开启：启动时以配置的 AutoStart 为准同步 HKCU Run（exe 移动后自动修正旧路径）
+    if initial_cfg.autostart {
+        let _ = tray::set_autostart(true);
+    } else {
+        let _ = tray::set_autostart(false);
+    }
+
     let cfg = Rc::new(RefCell::new(initial_cfg));
     let startup = cfg.borrow().clone();
     let history = Rc::new(RefCell::new(HistoryStore::new(
@@ -1756,6 +1891,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pause_other_id = app_tray.pause_other.id().clone();
     let mute_sound_id = app_tray.mute_sound.id().clone();
     let test_notif_id = app_tray.test_notif.id().clone();
+    let test_send_anim_id = app_tray.test_send_anim.id().clone();
     let clear_history_id = app_tray.clear_history.id().clone();
     let autostart_id = app_tray.autostart.id().clone();
     let open_base_dir_id = app_tray.open_base_dir.id().clone();
@@ -1809,6 +1945,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut notif_warned = false;
     let mut notif_error_shown = false;
     let mut sendto_repaired = false;
+    let mut editor_prewarmed = false;
 
     poll_timer.start(
         TimerMode::Repeated,
@@ -1873,7 +2010,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 app_tray.sync_from_config(&new_cfg);
                                 adb_next_refresh = 0;
                                 window.set_scrcpy_args_text(SharedString::from(new_cfg.scrcpy_args.as_str()));
-                                window.set_autostart_enabled(tray::autostart_enabled());
+                                let actual_autostart = tray::autostart_enabled();
+                                app_tray.autostart.set_checked(actual_autostart);
+                                window.set_autostart_enabled(actual_autostart);
                                 if pending_action == SettingsAction::Save {
                                     poll_toasts.show(
                                         "设置已保存",
@@ -1900,7 +2039,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 SettingsAction::None => {}
             }
 
-            // 0.05 剪贴板编辑窗口动作（取消 / 保存并复制）与关闭释放
+            // 启动后空闲时预创建隐藏编辑窗口（屏幕外 show→hide），确保首次点击也秒开
+            if !editor_prewarmed && theme_ticks >= 1 {
+                editor_prewarmed = true;
+                prewarm_editor_window(
+                    &poll_editor_window,
+                    &poll_editor_close,
+                    &poll_editor_action,
+                    &poll_toasts,
+                );
+            }
+
+            // 0.05 剪贴板编辑窗口动作（取消 / 保存并复制 / 保存为 TXT）
             let editor_pending = poll_editor_action.replace(EditorAction::None);
             match editor_pending {
                 EditorAction::Cancel => {
@@ -1937,14 +2087,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         poll_editor_close.set(true);
                     }
                 }
+                EditorAction::SaveTxt => {
+                    let text = poll_editor_window
+                        .borrow()
+                        .as_ref()
+                        .map(|win| win.get_edit_text().to_string());
+                    if let Some(text) = text {
+                        let default_name = format!(
+                            "剪贴板_{}.txt",
+                            chrono::Local::now().format("%Y%m%d_%H%M%S")
+                        );
+                        if let Some(path) = pick_save_txt_dialog(&default_name) {
+                            match std::fs::write(&path, text.as_bytes()) {
+                                Ok(()) => {
+                                    let name = Path::new(&path)
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| path.clone());
+                                    poll_toasts.show_toned(
+                                        "已保存为 TXT",
+                                        &format!("{name} 已写入磁盘"),
+                                        "check",
+                                        2400,
+                                        1,
+                                    );
+                                    poll_editor_close.set(true);
+                                }
+                                Err(err) => {
+                                    poll_toasts.show_toned(
+                                        "保存 TXT 失败",
+                                        &err.to_string(),
+                                        "error",
+                                        3600,
+                                        2,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 EditorAction::None => {}
             }
             if poll_editor_close.replace(false) {
-                if let Some(win) = poll_editor_window.borrow_mut().take() {
+                if let Some(win) = poll_editor_window.borrow().as_ref() {
+                    save_editor_geometry(win, &poll_cfg, &poll_base_dir);
                     let _ = win.hide();
-                    drop(win);
                 }
-                theme::trim_working_set();
             }
             if let Some(text) = poll_editor_request.borrow_mut().take() {
                 open_editor_window(
@@ -1953,6 +2141,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &poll_editor_action,
                     &text,
                     &poll_toasts,
+                    &poll_cfg,
                 );
             }
 
@@ -2078,6 +2267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if ev.id == quit_id {
                     poll_shutdown.borrow_mut().cleanup();
                     poll_syncthing.borrow_mut().shutdown();
+                    capture_scrcpy_positions(&mut scrcpy_ctrl, &poll_cfg, &poll_base_dir);
                     scrcpy_ctrl.shutdown_all();
                     let _ = slint::quit_event_loop();
                     continue;
@@ -2168,24 +2358,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         1700,
                     );
                 } else if ev.id == test_notif_id {
-                    let (display_ms, sound_enabled, sound_file, muted) = {
-                        let cfg_now = poll_cfg.borrow();
-                        (
-                            cfg_now.notif_display_ms,
-                            cfg_now.notif_sound_enabled,
-                            cfg_now.notif_sound_file.clone(),
-                            cfg_now.mute_notification_sounds,
-                        )
-                    };
-                    if sound_enabled && !muted {
-                        play_alert_sound(&sound_file, &poll_base_dir);
-                    }
-                    poll_toasts.show(
-                        "测试其它通知",
-                        "这是一条示例通知卡片，用于验证样式与提示音",
-                        "通知",
-                        display_ms,
-                    );
+                    let cfg_now = poll_cfg.borrow().clone();
+                    preview_other_notification(&poll_toasts, &poll_base_dir, &cfg_now);
+                } else if ev.id == test_send_anim_id {
+                    let cfg_now = poll_cfg.borrow().clone();
+                    preview_send_animation(&poll_toasts, &poll_base_dir, &cfg_now);
                 } else if ev.id == clear_history_id {
                     poll_history.borrow_mut().clear();
                     refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
@@ -2193,18 +2370,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else if ev.id == autostart_id {
                     let desired = app_tray.autostart.is_checked();
                     match tray::set_autostart(desired) {
-                        Ok(()) => poll_toasts.show(
-                            if desired { "已开启开机自启" } else { "已关闭开机自启" },
-                            if desired {
-                                "已写入 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-                            } else {
-                                "已从 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run 移除"
-                            },
-                            "设置",
-                            1800,
-                        ),
+                        Ok(()) => {
+                            {
+                                let mut cfg_now = poll_cfg.borrow_mut();
+                                cfg_now.autostart = desired;
+                                let _ = cfg_now.save(&poll_base_dir);
+                            }
+                            if let Some(win) = poll_settings_window.borrow().as_ref() {
+                                win.set_autostart_enabled(desired);
+                            }
+                            poll_toasts.show(
+                                if desired { "已开启开机自启" } else { "已关闭开机自启" },
+                                if desired {
+                                    "已写入 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+                                } else {
+                                    "已从 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run 移除"
+                                },
+                                "设置",
+                                1800,
+                            )
+                        }
                         Err(err) => {
                             app_tray.autostart.set_checked(!desired);
+                            if let Some(win) = poll_settings_window.borrow().as_ref() {
+                                win.set_autostart_enabled(!desired);
+                            }
                             poll_toasts.show_toned("开机自启设置失败", &err, "error", 3400, 2);
                         }
                     }
@@ -2231,6 +2421,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Ok(_) => {
                             poll_shutdown.borrow_mut().cleanup();
                             poll_syncthing.borrow_mut().shutdown();
+                            capture_scrcpy_positions(&mut scrcpy_ctrl, &poll_cfg, &poll_base_dir);
                             scrcpy_ctrl.shutdown_all();
                             let _ = slint::quit_event_loop();
                             continue;
@@ -2428,6 +2619,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 poll_toasts.show_keyed("启动投屏失败", &body, "error", 5200, 2, "scrcpy_state", false, false, false);
             }
+
+            // 1.65 记住各设备 scrcpy 窗口位置（移动后自动写入 ScrcpyWindowPositions）
+            capture_scrcpy_positions(&mut scrcpy_ctrl, &poll_cfg, &poll_base_dir);
 
             // 1.7 后台异步刷新 `adb devices -l` → 托盘「投屏指定设备 ▸」动态列表（不阻塞 UI）
             adb_ticks = adb_ticks.wrapping_add(1);

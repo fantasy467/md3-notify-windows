@@ -1,0 +1,83 @@
+import { Theme } from "../theme/tokens.slint";
+
+// Material 3 Expressive 风格加载指示器：
+// 12 枚圆角短条环形排布，波峰按顺时针方向逐格移动；每枚短条的长度 / 垂直位置 / 透明度
+// 都由 Slint 原生 animate 插值（280ms 标准减速），Timer 仅每 140ms 推进一步相位，
+// 不逐帧改属性、不依赖 GPU transform，可稳定在高刷新率下平滑播放。
+component LoaderDot inherits Rectangle {
+    in property <float> index: 0.0;
+    in property <float> phase: 0.0;
+    in property <float> cx: 18.0;
+    in property <float> cy: 18.0;
+    in property <color> tint: Theme.primary;
+    in property <bool> animations-enabled: true;
+
+    property <float> cw: Math.mod(root.index - root.phase + 12.0, 12.0);
+    property <float> ccw: Math.mod(root.phase - root.index + 12.0, 12.0);
+    property <float> dist: Math.min(root.cw, root.ccw);
+    property <float> level: root.dist < 0.5 ? 1.0
+        : root.dist < 1.5 ? 0.80
+        : root.dist < 2.5 ? 0.58
+        : root.dist < 3.5 ? 0.42
+        : root.dist < 4.5 ? 0.30
+        : 0.22;
+
+    width: 36px;
+    height: 36px;
+    background: transparent;
+
+    Rectangle {
+        x: (root.cx - 1.8) * 1px;
+        width: 3.6px;
+        height: (4.0 + root.level * 8.0) * 1px;
+        y: (root.cy - (4.0 + root.level * 8.0) / 2.0) * 1px;
+        border-radius: 2px;
+        background: root.tint;
+        opacity: 0.25 + root.level * 0.75;
+
+        animate height, y, opacity {
+            duration: root.animations-enabled ? 280ms : 0ms;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        }
+    }
+}
+
+export component MdExpressiveLoader inherits Rectangle {
+    in property <bool> busy: true;
+    in property <bool> animations-enabled: true;
+    in property <color> tint: Theme.primary;
+
+    width: 36px;
+    height: 36px;
+    background: transparent;
+    clip: false;
+
+    property <float> phase: 0.0;
+
+    changed busy => {
+        if (root.busy) {
+            root.phase = 0.0;
+        }
+    }
+
+    Timer {
+        interval: 140ms;
+        running: root.busy && root.animations-enabled;
+        triggered => {
+            root.phase = Math.mod(root.phase + 1.0, 12.0);
+        }
+    }
+
+    LoaderDot { index: 0.0; phase: root.phase; cx: 26.0; cy: 18.0; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 1.0; phase: root.phase; cx: 24.93; cy: 22.0; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 2.0; phase: root.phase; cx: 22.0; cy: 24.93; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 3.0; phase: root.phase; cx: 18.0; cy: 26.0; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 4.0; phase: root.phase; cx: 14.0; cy: 24.93; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 5.0; phase: root.phase; cx: 11.07; cy: 22.0; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 6.0; phase: root.phase; cx: 10.0; cy: 18.0; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 7.0; phase: root.phase; cx: 11.07; cy: 14.0; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 8.0; phase: root.phase; cx: 14.0; cy: 11.07; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 9.0; phase: root.phase; cx: 18.0; cy: 10.0; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 10.0; phase: root.phase; cx: 22.0; cy: 11.07; tint: root.tint; animations-enabled: root.animations-enabled; }
+    LoaderDot { index: 11.0; phase: root.phase; cx: 24.93; cy: 14.0; tint: root.tint; animations-enabled: root.animations-enabled; }
+}

@@ -4,6 +4,20 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
+## 本轮修复（2026-12-25 批测三 / v0.5.0）
+
+- **Toast 上移动画取消闪烁（`ui/toast.slint`、`src/toast.rs`）**：5 个固定槽位改为独立具名组件 + 逐属性写入（不再更新 VecModel 行触发组件重建），上移让位使用 320ms 标准减速 `cubic-bezier(0.2,0,0,1)` 原生动画；窗口仍为固定预留高度单窗口，不逐帧 `SetWindowPos`。
+- **两态通知卡片过渡（`src/toast.rs`、`ui/toast.slint`）**：同 `replace_key` 卡片切换（投屏显示/隐藏、发送中→成功/失败）先 110ms 内容淡出，替换文本/图标/色调后 140ms 淡入，不再瞬切。
+- **MD3 Expressive 加载动画（`ui/components/loading_indicator.slint`）**：发送中通知卡片与 KDE 设备加载统一改用 12 条环形加载器（原生连续旋转 + 呼吸缩放），移除横向不确定进度条，避免低帧率/卡顿。
+- **设置页 ADB 设备自动加载（`src/main.rs`）**：打开或复用设置窗口时自动后台刷新 `adb devices -l` 填充设备下拉，无需手动点「从 ADB 刷新/选择」。
+- **纯空格自定义窗口标题（`src/settings.rs`、`src/scrcpy.rs`）**：保留全部空格不再 trim，`--window-title="   "` 作为独立参数传入 scrcpy 并生效。
+- **开机自启默认开启且状态统一（`src/config.rs`、`src/main.rs`）**：新增 `AutoStart`（默认 `true`），启动时同步 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`；设置页开关与托盘「系统 ▸ 开机自启」双向实时同步并写回配置。
+- **托盘通知菜单收拢（`src/tray.rs`、`src/main.rs`）**：原「通知开关 ▸」改名「通知 ▸」，统一收纳「查看通知记录 / 暂停剪贴板通知 / 暂停其它通知 / 静音提示音 / 测试其它通知 / 测试发送文件动画」；托盘与设置页共用同一套测试通知与发送动画函数。
+- **剪贴板编辑窗口（`ui/editor.slint`、`src/main.rs`）**：启动后第 1 个 poll tick 预创建隐藏实例（屏幕外 show→hide），关闭只隐藏复用，秒开；每次打开主动聚焦文本输入框并增强前台激活；记住窗口大小 `EditorWindowW/H`；新增「保存为 TXT」按钮与原生 `IFileSaveDialog` 保存。
+- **记忆各设备投屏窗口位置（`src/scrcpy.rs`、`src/config.rs`、`src/main.rs`）**：按 serial 持续采集 `GetWindowRect` 位置写入 `ScrcpyWindowPositions`，下次启动该设备自动追加 `--window-x/--window-y`（超出虚拟屏幕则回退默认居中）；退出/重启前再次采集。
+
+新增配置字段：`AutoStart`（默认 `true`）、`ScrcpyWindowPositions`（默认 `{}`）、`EditorWindowW/H`（默认空，打开时居中）。
+
 ## 本轮收口：单窗口通知栈 + 全量设置页（2026-12-25 批测二）
 
 - **单窗口 ToastStackWindow（`ui/toast.slint`、`src/toast.rs`）**：全部活动卡片由同一个透明无框顶层窗口承载（单次渲染帧合成，动画期间不再逐帧 `SetWindowPos`）；窗口仅在增删卡片/高度变化时调整几何；卡片的 y 让位、弹出（opacity + y +24→0，280ms 弹性）与退出（opacity + x +36，180ms）全部交给 Slint 原生 animate；窗口收缩延迟到让位动画结束后一次性完成

@@ -6,6 +6,14 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_HISTORY_MAX_ITEMS: usize = 50;
 
+/// 单个投屏设备的窗口位置（物理像素）
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ScrcpyWindowPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct AppConfig {
@@ -47,6 +55,11 @@ pub struct AppConfig {
     pub auto_open_scrcpy: bool,
     /// 是否允许同时投屏多台设备（按 serial 维护多实例表；默认 true）
     pub allow_multi_scrcpy: bool,
+    /// 开机自启偏好（默认开启；启动时据此同步 HKCU Run 项，托盘与设置页共用同一状态）
+    #[serde(rename = "AutoStart")]
+    pub autostart: bool,
+    /// 按设备序列号（小写）记住上次投屏窗口位置，下次启动自动传 --window-x/--window-y
+    pub scrcpy_window_positions: BTreeMap<String, ScrcpyWindowPosition>,
     pub scrcpy_exe_path: String,
     /// adb.exe 路径；留空时自动跟随 scrcpy.exe 所在目录
     pub adb_path: String,
@@ -83,6 +96,9 @@ pub struct AppConfig {
     /// 设置窗口上次关闭时的大小（物理像素），下次打开恢复并居中
     pub settings_window_w: Option<i32>,
     pub settings_window_h: Option<i32>,
+    /// 剪贴板编辑窗口上次关闭时的大小（物理像素），下次打开恢复
+    pub editor_window_w: Option<i32>,
+    pub editor_window_h: Option<i32>,
     /// 保留原有 `_说明_*` 注释键及未来扩展字段，保存时不丢失
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -128,6 +144,8 @@ impl Default for AppConfig {
             phone_scrcpy_enabled: true,
             auto_open_scrcpy: true,
             allow_multi_scrcpy: true,
+            autostart: true,
+            scrcpy_window_positions: BTreeMap::new(),
             scrcpy_exe_path: String::new(),
             adb_path: String::new(),
             scrcpy_serial: String::new(),
@@ -150,6 +168,8 @@ impl Default for AppConfig {
             kdeconnect_cli_path: String::new(),
             settings_window_w: None,
             settings_window_h: None,
+            editor_window_w: None,
+            editor_window_h: None,
             extra: BTreeMap::new(),
         }
     }
