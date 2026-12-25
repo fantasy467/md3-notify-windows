@@ -112,6 +112,7 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_adb_path(SharedString::from(cfg.adb_path.as_str()));
     window.set_scrcpy_args_text(SharedString::from(cfg.scrcpy_args.as_str()));
     window.set_turn_screen_off(st.turn_screen_off);
+    window.set_keep_active(st.keep_active);
     window.set_stay_awake(st.stay_awake);
     window.set_power_off_on_close(st.power_off_on_close);
     window.set_scrcpy_always_on_top(st.always_on_top);
@@ -268,6 +269,7 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     } else {
         let mut st = ScrcpyArgsState::parse(&cfg.scrcpy_args);
         st.turn_screen_off = window.get_turn_screen_off();
+        st.keep_active = window.get_keep_active();
         st.stay_awake = window.get_stay_awake();
         st.power_off_on_close = window.get_power_off_on_close();
         st.always_on_top = window.get_scrcpy_always_on_top();

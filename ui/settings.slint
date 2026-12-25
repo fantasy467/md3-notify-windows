@@ -956,6 +956,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> adb-path: "";
     in-out property <string> scrcpy-args-text: "";
     in-out property <bool> turn-screen-off: false;
+    in-out property <bool> keep-active: false;
     in-out property <bool> stay-awake: false;
     in-out property <bool> power-off-on-close: false;
     in-out property <bool> scrcpy-always-on-top: false;
@@ -1377,36 +1378,41 @@ export component SettingsWindow inherits Window {
                                 }
                                 SwitchCell {
                                     outer-tr: true;
-                                    title: "保持不锁屏";
-                                    subtitle: "--stay-awake · 插电有效";
-                                    checked <=> root.stay-awake;
+                                    title: "保持活跃";
+                                    subtitle: "--keep-active · 模拟活动防锁屏";
+                                    checked <=> root.keep-active;
                                 }
                             }
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
+                                SwitchCell {
+                                    title: "保持不锁屏";
+                                    subtitle: "--stay-awake · 插电有效";
+                                    checked <=> root.stay-awake;
+                                }
                                 SwitchCell {
                                     title: "关窗锁屏";
                                     subtitle: "--power-off-on-close";
                                     checked <=> root.power-off-on-close;
                                 }
-                                SwitchCell {
-                                    title: "投屏窗口置顶";
-                                    subtitle: "--always-on-top";
-                                    checked <=> root.scrcpy-always-on-top;
-                                }
                             }
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
                                 SwitchCell {
+                                    title: "投屏窗口置顶";
+                                    subtitle: "--always-on-top";
+                                    checked <=> root.scrcpy-always-on-top;
+                                }
+                                SwitchCell {
                                     title: "无边框窗口";
                                     subtitle: "--window-borderless";
                                     checked <=> root.window-borderless;
                                 }
-                                HeightCell {
-                                    value <=> root.window-height-text;
-                                }
+                            }
+                            HeightCell {
+                                value <=> root.window-height-text;
                             }
                             FieldRow {
                                 outer-bl: true;
@@ -1466,7 +1472,7 @@ export component SettingsWindow inherits Window {
                                 outer-br: true;
                                 title: "自定义参数";
                                 subtitle: "ScrcpyArgs（优先）";
-                                FieldInput { text <=> root.scrcpy-args-text; placeholder: "--turn-screen-off --stay-awake ..."; }
+                                FieldInput { text <=> root.scrcpy-args-text; placeholder: "--turn-screen-off --keep-active --stay-awake ..."; }
                             }
                         }
                     }

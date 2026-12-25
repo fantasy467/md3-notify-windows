@@ -21,8 +21,8 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 
 | Edition | Installer | Description |
 | --- | --- | --- |
-| Full | `MD3Notify-Rust-Full-Setup-v2.2.1.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
-| Slim | `MD3Notify-Rust-Slim-Setup-v2.2.1.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
+| Full | `MD3Notify-Rust-Full-Setup-v2.2.2.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
+| Slim | `MD3Notify-Rust-Slim-Setup-v2.2.2.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
 
 - Installs to `%LOCALAPPDATA%\MD3Notify` by default, no administrator rights required, Simplified Chinese setup wizard.
 - Both editions share the same AppId and install directory, so they upgrade and switch in place. Installing Slim over Full automatically removes the bundled `scrcpy\` folder and `syncthing.exe`.
@@ -86,7 +86,7 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 - **Instant show/hide**: left-click tray icon or global hotkey (default `Alt+.`) finds the scrcpy window via `EnumWindows` and uses `ShowWindow` / `SetForegroundWindow` without disconnecting the session; tray icon switches to the red `app_icon_hidden.ico` while hidden.
 - **Per-device window positions**: records each device's window coordinates into `ScrcpyWindowPositions` and passes `--window-x/--window-y` on next launch when still inside the virtual screen.
 - **Robust cold start**: resolves `ScrcpyExePath` → app-dir `scrcpy\scrcpy.exe` → `PATH` → common locations; passes `["-s", serial]` as separate args when `ScrcpySerial` is set, splits `ScrcpyArgs` into individual args, sets `current_dir` to scrcpy's directory, and captures `stderr` to show a clear error card within 3 seconds if scrcpy exits non-zero.
-- **Tunable video and control**: Settings offers render driver (`--render-driver`) dropdown, `--video-bit-rate` with unit hint (e.g. `15M`), codec/audio/max size/fps/keyboard/mouse/window options; defaults are `--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080`.
+- **Tunable video and control**: Settings offers render driver (`--render-driver`) dropdown, `--video-bit-rate` with unit hint (e.g. `15M`), codec/audio/max size/fps/keyboard/mouse/window options; defaults are `--turn-screen-off --keep-active --stay-awake --no-audio --no-clipboard-autosync --window-height=1080`.
 - **Bundled in Full edition**: installs the latest official win64 portable scrcpy into `{app}\scrcpy\` (`scrcpy.exe`, `scrcpy-server`, `adb.exe` and DLLs); Slim edition uses an existing local scrcpy.
 
 ### MD3E global theme standard and 13 presets
@@ -173,7 +173,7 @@ Key configuration fields (Settings and `src/config.rs` are authoritative):
 | `AutoOpenScrcpy` | `true` | Auto-open mirroring on connect |
 | `AllowMultiScrcpy` | `true` | Allow multiple devices at once |
 | `ScrcpySerial` | `""` | Primary device serial |
-| `ScrcpyArgs` | `"--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080"` | scrcpy arguments |
+| `ScrcpyArgs` | `"--turn-screen-off --keep-active --stay-awake --no-audio --no-clipboard-autosync --window-height=1080"` | scrcpy arguments |
 | `ToggleHotkey` | `"Alt+."` | Global show/hide mirroring hotkey; empty disables |
 | `ScrcpyWindowPositions` | `{}` | Per-device saved scrcpy window positions |
 | `WatchFoldersEnabled` | `true` | Enable folder monitoring |
@@ -197,7 +197,7 @@ Key configuration fields (Settings and `src/config.rs` are authoritative):
 - Cross-check: `cargo check --offline --target x86_64-pc-windows-gnu` (kept at 0 warnings).
 - Slint UI lives in `ui/`, tokens and shared components under `ui/theme/` and `ui/components/`. Slint builds with femtovg by default and also bundles the software renderer (`SLINT_BACKEND=software` switches at runtime to save GPU driver memory).
 - `.github/workflows/build-rust.yml` builds on pushes to `feat/rust-rewrite` / `main` and uploads the `md3-notify-rust-windows-x64` artifact.
-- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.2.1`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
+- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.2.2`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
 - Full module notes, changelog and build switches are kept in [README.rust.md](README.rust.md).
 
 ## Uninstall

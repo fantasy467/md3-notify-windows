@@ -162,7 +162,7 @@ impl Default for AppConfig {
             scrcpy_exe_path: String::new(),
             adb_path: String::new(),
             scrcpy_serial: String::new(),
-            scrcpy_args: "--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080".to_string(),
+            scrcpy_args: "--turn-screen-off --keep-active --stay-awake --no-audio --no-clipboard-autosync --window-height=1080".to_string(),
             toggle_hotkey: "Alt+.".to_string(),
             replace_same_key_toast: true,
             pin_sticky_toast_bottom: true,

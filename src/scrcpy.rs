@@ -1120,6 +1120,7 @@ mod imp {
 #[derive(Debug, Clone, Default)]
 pub struct ScrcpyArgsState {
     pub turn_screen_off: bool,
+    pub keep_active: bool,
     pub stay_awake: bool,
     pub power_off_on_close: bool,
     pub always_on_top: bool,
@@ -1185,6 +1186,7 @@ impl ScrcpyArgsState {
         for token in tokenize_args(input) {
             let recognized = match token.as_str() {
                 "--turn-screen-off" => { state.turn_screen_off = true; true }
+                "--keep-active" => { state.keep_active = true; true }
                 "--stay-awake" => { state.stay_awake = true; true }
                 "--power-off-on-close" => { state.power_off_on_close = true; true }
                 "--always-on-top" => { state.always_on_top = true; true }
@@ -1249,6 +1251,7 @@ impl ScrcpyArgsState {
         let mut parts: Vec<String> = Vec::new();
         let flags = [
             (self.turn_screen_off, "--turn-screen-off"),
+            (self.keep_active, "--keep-active"),
             (self.stay_awake, "--stay-awake"),
             (self.power_off_on_close, "--power-off-on-close"),
             (self.always_on_top, "--always-on-top"),
@@ -1343,6 +1346,18 @@ mod tests {
         assert_eq!(reparsed.video_bit_rate, "15M");
         assert_eq!(reparsed.window_title, "My Phone");
         assert_eq!(reparsed.extra_args, "--custom-flag");
+    }
+
+    #[test]
+    fn keep_active_flag_roundtrip() {
+        let state = ScrcpyArgsState::parse("--turn-screen-off --keep-active --stay-awake --no-audio");
+        assert!(state.turn_screen_off);
+        assert!(state.keep_active);
+        assert!(state.stay_awake);
+        let rebuilt = state.to_args();
+        assert!(rebuilt.contains("--keep-active"));
+        assert!(ScrcpyArgsState::parse(&rebuilt).keep_active);
+        assert!(!ScrcpyArgsState::default().to_args().contains("--keep-active"));
     }
 
     #[test]

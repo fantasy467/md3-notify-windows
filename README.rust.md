@@ -1,8 +1,13 @@
-# md3-notify-rust 开发与架构记录（v2.2.1）
+# md3-notify-rust 开发与架构记录（v2.2.2）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
+
+## v2.2.2（2026-12-26）：补全 scrcpy `--keep-active`「保持活跃」
+
+- **新增 `--keep-active` 参数解析/重建与设置页「保持活跃」开关**（`src/scrcpy.rs`、`src/settings.rs`、`ui/settings.slint`）：对应 scrcpy 5.2「Keep the screen on by simulating user activity」；与「熄灭手机屏幕」`--turn-screen-off` 组合时，手机屏幕熄灭但系统持续模拟用户活动保持活跃，不锁屏，电脑投屏画面保持亮屏不熄灭。
+- 默认 `ScrcpyArgs` 加入 `--keep-active`（已有配置可在设置页「常用参数」手动开启「保持活跃」后应用）；「保持不锁屏」`--stay-awake` 仍标注仅插电时有效。
 
 ## v2.2.1（2026-12-26）：通知卡片两阶段动画重构 + 文件夹通知提示音 + 熄屏超时设置
 
