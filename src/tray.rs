@@ -96,7 +96,9 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
         CheckMenuItem::new("静音提示音", true, cfg.mute_notification_sounds, None);
     let test_notif = MenuItem::new("测试其它通知", true, None);
     let test_send_anim = MenuItem::new("测试发送文件动画", true, None);
+    let clear_history = MenuItem::new("清空通知历史", true, None);
     notify_menu.append(&open_history)?;
+    notify_menu.append(&clear_history)?;
     notify_menu.append(&PredefinedMenuItem::separator())?;
     notify_menu.append(&pause_clipboard)?;
     notify_menu.append(&pause_other)?;
@@ -107,7 +109,6 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
 
     // ── 下半部分 ───────────────────────────────────────────────────────
     let open_settings = MenuItem::new("设置...", true, None);
-    let clear_history = MenuItem::new("清空通知历史", true, None);
     let autostart = CheckMenuItem::new("开机自启", true, autostart_enabled(), None);
     let open_base_dir = MenuItem::new("打开安装/配置目录", true, None);
     let open_config = MenuItem::new("打开配置文件", true, None);
@@ -164,15 +165,13 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
     shutdown_menu.append(&shutdown_now)?;
     shutdown_menu.append(&shutdown_cancel)?;
 
-    // 系统组：开机自启 / 打开目录 / 打开配置文件 / 重启程序 / 清空通知历史
+    // 系统组：开机自启 / 打开目录 / 打开配置文件 / 重启程序
     let system_menu = Submenu::new("系统", true);
     system_menu.append(&autostart)?;
     system_menu.append(&PredefinedMenuItem::separator())?;
     system_menu.append(&open_base_dir)?;
     system_menu.append(&open_config)?;
     system_menu.append(&restart_app)?;
-    system_menu.append(&PredefinedMenuItem::separator())?;
-    system_menu.append(&clear_history)?;
 
     // 根菜单顺序：投屏组 → 通知 ▸ → 设置... → 外部工具 ▸ → 定时关机 ▸ → 系统 ▸ → 退出
     menu.append(&toggle_scrcpy)?;

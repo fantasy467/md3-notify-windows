@@ -21,8 +21,8 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 
 | Edition | Installer | Description |
 | --- | --- | --- |
-| Full | `MD3Notify-Rust-Full-Setup-v2.1.0.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
-| Slim | `MD3Notify-Rust-Slim-Setup-v2.1.0.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
+| Full | `MD3Notify-Rust-Full-Setup-v2.1.1.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
+| Slim | `MD3Notify-Rust-Slim-Setup-v2.1.1.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
 
 - Installs to `%LOCALAPPDATA%\MD3Notify` by default, no administrator rights required, Simplified Chinese setup wizard.
 - Both editions share the same AppId and install directory, so they upgrade and switch in place. Installing Slim over Full automatically removes the bundled `scrcpy\` folder and `syncthing.exe`.
@@ -94,7 +94,7 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 - **Default theme: Cloud Blue** — replaces the old deep purple with a softer, one-step-lighter MD3E palette (Light primary Tone 48–52, primary-container Tone 92–94, page background Tone 95–96).
 - **13 built-in presets**: Cloud Blue, Soft Lavender, Dusty Rose, Peach Coral, Soft Amber, Sage Green, Mint Teal, Mist Cyan, Periwinkle Indigo, Soft Lilac, Soft Olive, Warm Sand and Monochrome (pure achromatic, chroma = 0). Each presets Light/Dark primary, on-primary, primary-container, on-primary-container, background and card colors.
 - **Strict surface polarity**: Light card pages use the preset's tinted Light background with pure white `#FFFFFF` cards/inputs/group rows; Dark card pages use the preset Dark background and Dark card, while floating layers (toasts / dropdown menus / shutdown pill) use `#2B2930` (`#2A2A2D` for Monochrome). No borders, no dividers, no shadows on resting cards; floating shadow alpha 0.08 in Light / 0.32 in Dark.
-- **Settings → Appearance & Theme**: top Connected ButtonGroup for Light/Dark mode (Follow system / Light / Dark); below it, 13 circular swatches (28px, 8px gap, 7+6 rows) showing the current mode's primary colors, with a 2px outer primary ring and 14px check mark when selected, plus a Chinese-name tooltip on hover.
+- **Settings → Appearance & Theme**: top Connected ButtonGroup for Light/Dark mode (Follow system / Light / Dark); below it, 13 circular swatches (28px, 8px gap, 7 equal-width columns filling the available width; the 6 swatches on row 2 align with row 1) showing the current mode's primary colors, with a 2px outer primary ring and 14px check mark when selected, plus a Chinese-name tooltip on hover.
 - **Instant global switch**: clicking a mode or swatch hot-reloads every open window, toast and shutdown pill immediately and persists `ThemeMode` / `ThemePreset` to `md3_config.json` — no restart required.
 
 ### Send to phone (KDE Connect)
@@ -129,11 +129,11 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 
 - Left-click toggles mirroring; right-click opens grouped menu:
   - **Mirroring**: Open phone mirroring, Mirror specific device, Auto-open on connect
-  - **Notifications**: View notification history, Pause clipboard notifications, Pause other notifications, Mute sounds, Test other notification, Test send-file animation
+  - **Notifications**: View notification history, Clear notification history, Pause clipboard notifications, Pause other notifications, Mute sounds, Test other notification, Test send-file animation
   - **Settings...**
   - **External tools**: Syncthing, Sunshine
   - **Shutdown timer**
-  - **System**: Start with Windows, Open install/config folder, Open config file, Restart app, Clear notification history
+  - **System**: Start with Windows, Open install/config folder, Open config file, Restart app
   - **Exit**
 - Single instance; auto-start enabled by default and synchronized on launch; install/config folder and config file are directly reachable from the tray.
 - Tray and Settings share the same test notification / test send animation implementation so previews match real cards.
@@ -193,7 +193,7 @@ Key configuration fields (Settings and `src/config.rs` are authoritative):
 - Cross-check: `cargo check --offline --target x86_64-pc-windows-gnu` (kept at 0 warnings).
 - Slint UI lives in `ui/`, tokens and shared components under `ui/theme/` and `ui/components/`. Slint builds with femtovg by default and also bundles the software renderer (`SLINT_BACKEND=software` switches at runtime to save GPU driver memory).
 - `.github/workflows/build-rust.yml` builds on pushes to `feat/rust-rewrite` / `main` and uploads the `md3-notify-rust-windows-x64` artifact.
-- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.1.0`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
+- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.1.1`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
 - Full module notes, changelog and build switches are kept in [README.rust.md](README.rust.md).
 
 ## Uninstall

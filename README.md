@@ -21,8 +21,8 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 
 | 版本 | 安装包文件名 | 说明 |
 | --- | --- | --- |
-| 完整版 | `MD3Notify-Rust-Full-Setup-v2.1.0.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
-| 精简版 | `MD3Notify-Rust-Slim-Setup-v2.1.0.exe` | 不附带第三方工具；程序自动查找本机已安装的 scrcpy / Syncthing，也可在设置中手动指定路径 |
+| 完整版 | `MD3Notify-Rust-Full-Setup-v2.1.1.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
+| 精简版 | `MD3Notify-Rust-Slim-Setup-v2.1.1.exe` | 不附带第三方工具；程序自动查找本机已安装的 scrcpy / Syncthing，也可在设置中手动指定路径 |
 
 - 默认安装到 `%LOCALAPPDATA%\MD3Notify`，无需管理员权限，简体中文安装向导。
 - 两版共用同一 AppId 与安装目录，可直接覆盖升级或相互切换；从完整版换装精简版时会自动清理内置的 `scrcpy\` 与 `syncthing.exe`。
@@ -94,7 +94,7 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 - **默认主题色「云海蓝（Cloud Blue）」**：替代旧版偏深紫，整体比标准 MD3 浅一档（Light primary Tone 48–52、primary-container Tone 92–94、页面底色 Tone 95–96），柔和通透。
 - **13 套内置主题预设**：云海蓝、雾薰紫、莓果粉、珊瑚桃、琥珀杏、鼠尾草绿、薄荷青、雾天蓝、靛青蓝、丁香粉紫、抹茶橄榄、暖沙褐、极简黑白（纯无彩色 chroma = 0）；每套均定义 Light / Dark 的 primary、on-primary、primary-container、on-primary-container、页面背景与卡片色。
 - **严格白卡极性**：Light 有卡片页使用主题浅底背景，卡片/输入框/分组行一律纯白 `#FFFFFF`；Dark 有卡片页使用主题 Dark bg 背景，卡片用主题 Dark card，悬浮层（Toast / 下拉菜单 / 关机胶囊）固定 `#2B2930`（极简黑白为 `#2A2A2D`）；零线框、零分隔线、静止卡片零阴影，悬浮层阴影 Light alpha 0.08 / Dark alpha 0.32。
-- **设置页「外观与主题」**：上方「深浅模式」Connected ButtonGroup（跟随系统 / 浅色 / 深色）；下方「主题色」13枚圆形色块（28px，gap 8px，7+6 两行），色块显示当前深浅模式对应的 primary 色值；选中态外扩2px显示2px primary 圆环 + 内部14px 对勾；悬停显示中文名称 Tooltip。
+- **设置页「外观与主题」**：上方「深浅模式」Connected ButtonGroup（跟随系统 / 浅色 / 深色）；下方「主题色」13枚圆形色块（28px，gap 8px，7列等宽铺满右侧宽度，第二行6枚与首行对齐），色块显示当前深浅模式对应的 primary 色值；选中态外扩2px显示2px primary 圆环 + 内部14px 对勾；悬停显示中文名称 Tooltip。
 - **点击立即生效并持久化**：切换深浅模式或主题色立即全局热更新所有已打开窗口、Toast 与关机胶囊，并写入 `md3_config.json` 的 `ThemeMode` / `ThemePreset`，无需重启。
 
 ### 发送到手机（KDE Connect）
@@ -129,11 +129,11 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 
 - 左键单击托盘图标直接切换投屏显隐；右键弹出分组菜单：
   - **投屏**：打开手机投屏、投屏指定设备、连接时自动投屏
-  - **通知**：查看通知记录、暂停剪贴板通知、暂停其它通知、静音提示音、测试其它通知、测试发送文件动画
+  - **通知**：查看通知记录、清空通知历史、暂停剪贴板通知、暂停其它通知、静音提示音、测试其它通知、测试发送文件动画
   - **设置...**
   - **外部工具**：Syncthing、Sunshine
   - **定时关机**
-  - **系统**：开机自启、打开安装/配置目录、打开配置文件、重启程序、清空通知历史
+  - **系统**：开机自启、打开安装/配置目录、打开配置文件、重启程序
   - **退出**
 - 单实例运行；开机自启默认开启，程序启动时同步注册表；程序目录/配置目录可直接从托盘打开。
 - 托盘与设置页共用同一套测试通知与测试发送动画逻辑，避免重复实现与样式不一致。
@@ -193,7 +193,7 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 - 交叉检查：`cargo check --offline --target x86_64-pc-windows-gnu`（保持0警告）。
 - Rust UI 位于 `ui/`，主题 Token 与通用组件位于 `ui/theme/`、`ui/components/`；Slint 渲染默认编入 femtovg，并编入 software 备用（`SLINT_BACKEND=software` 可切换软件渲染，省 GPU 驱动常驻内存）。
 - `.github/workflows/build-rust.yml`：每次推送到 `feat/rust-rewrite` / `main` 自动构建并上传 `md3-notify-rust-windows-x64` Artifact。
-- `.github/workflows/release-installer.yml`：推送 `v*` 标签（版本需与 `Cargo.toml` 一致，如 `v2.1.0`）自动抓取最新官方 scrcpy win64 与 Syncthing windows-amd64，构建完整版与精简版安装包，静默安装冒烟测试，生成 `SHA256SUMS.txt` 并发布公开 GitHub Release；`workflow_dispatch` 仅做不发布的手动验证构建。
+- `.github/workflows/release-installer.yml`：推送 `v*` 标签（版本需与 `Cargo.toml` 一致，如 `v2.1.1`）自动抓取最新官方 scrcpy win64 与 Syncthing windows-amd64，构建完整版与精简版安装包，静默安装冒烟测试，生成 `SHA256SUMS.txt` 并发布公开 GitHub Release；`workflow_dispatch` 仅做不发布的手动验证构建。
 - 更详细的模块说明、修复记录与构建参数见 [README.rust.md](README.rust.md)。
 
 ## 卸载

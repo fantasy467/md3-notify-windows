@@ -397,14 +397,16 @@ component ThemeSwatch inherits Rectangle {
     in property <bool> selected: false;
     callback picked();
 
-    width: 28px;
+    // 等宽列单元：7 列铺满右侧可用宽度，圆形色块在列内居中，行内/跨行严格对齐
+    horizontal-stretch: 1;
+    min-width: 28px;
     height: 28px;
     background: transparent;
     clip: false;
 
     // 选中态外扩2px显示2px primary圆环
     if root.selected : Rectangle {
-        x: -4px;
+        x: (root.width - 36px) / 2;
         y: -4px;
         width: 36px;
         height: 36px;
@@ -415,7 +417,7 @@ component ThemeSwatch inherits Rectangle {
         z: 1;
     }
     Rectangle {
-        x: 0px;
+        x: (root.width - 28px) / 2;
         y: 0px;
         width: 28px;
         height: 28px;
@@ -424,7 +426,7 @@ component ThemeSwatch inherits Rectangle {
         z: 2;
     }
     if root.selected : MdIcon {
-        x: 7px;
+        x: (root.width - 14px) / 2;
         y: 7px;
         width: 14px;
         height: 14px;
@@ -436,7 +438,7 @@ component ThemeSwatch inherits Rectangle {
     touch := TouchArea {
         x: 0px;
         y: 0px;
-        width: 28px;
+        width: root.width;
         height: 28px;
         mouse-cursor: pointer;
         clicked => { root.picked(); }
@@ -517,7 +519,7 @@ component ThemeColorRow inherits Rectangle {
 
             HorizontalLayout {
                 spacing: 8px;
-                alignment: start;
+                alignment: stretch;
                 for swatch-idx in root.first-row : ThemeSwatch {
                     preset-name: Theme.theme-preset-names[swatch-idx];
                     swatch-color: Theme.dark ? Theme.theme-swatch-dark[swatch-idx] : Theme.theme-swatch-light[swatch-idx];
@@ -530,7 +532,7 @@ component ThemeColorRow inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: 8px;
-                alignment: start;
+                alignment: stretch;
                 for swatch-idx in root.second-row : ThemeSwatch {
                     preset-name: Theme.theme-preset-names[swatch-idx];
                     swatch-color: Theme.dark ? Theme.theme-swatch-dark[swatch-idx] : Theme.theme-swatch-light[swatch-idx];
@@ -539,6 +541,13 @@ component ThemeColorRow inherits Rectangle {
                         root.selected = swatch-idx;
                         root.selected-changed(swatch-idx);
                     }
+                }
+                // 第 7 列占位：第二行 6 枚色块仍与第一行 7 列网格严格垂直对齐
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 28px;
+                    height: 28px;
+                    background: transparent;
                 }
             }
         }
