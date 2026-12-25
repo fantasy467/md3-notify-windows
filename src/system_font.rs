@@ -484,19 +484,26 @@ mod directwrite_resolve {
         let en_us = find_locale_exact(entries, "en-US")
             .or_else(|| find_locale_language(entries, "en"))
             .unwrap_or_default();
-        // 本地化名称：优先当前系统 locale，其次 zh-CN / zh-TW / 其它非 en-US 本地化名
-        let localized = find_locale_exact(entries, system_locale)
-            .or_else(|| find_locale_language(entries, system_locale))
-            .or_else(|| find_locale_exact(entries, "zh-CN"))
-            .or_else(|| find_locale_exact(entries, "zh-TW"))
-            .or_else(|| {
-                entries
-                    .iter()
-                    .find(|(locale, _)| !locale.to_lowercase().starts_with("en"))
-                    .map(|(_, name)| name.clone())
-            })
-            .or_else(|| entries.first().map(|(_, name)| name.clone()))
-            .unwrap_or_default();
+        // 本地化名称：优先非英文的当前系统 locale，其次 zh-CN / zh-TW / 其它非 en-US 本地化名；
+        // 若系统 locale 本身是 en-US，则 matched_localized 仍优先取该字体的中文/本地化名称，
+        // 只有字体确实没有非英文条目时才与 en-US 相同。
+        let current_is_english = system_locale.to_lowercase().starts_with("en");
+        let localized = (if !current_is_english {
+            find_locale_exact(entries, system_locale)
+                .or_else(|| find_locale_language(entries, system_locale))
+        } else {
+            None
+        })
+        .or_else(|| find_locale_exact(entries, "zh-CN"))
+        .or_else(|| find_locale_language(entries, "zh"))
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|(locale, _)| !locale.to_lowercase().starts_with("en"))
+                .map(|(_, name)| name.clone())
+        })
+        .or_else(|| entries.first().map(|(_, name)| name.clone()))
+        .unwrap_or_default();
         DirectWriteMatch { en_us, localized }
     }
 
