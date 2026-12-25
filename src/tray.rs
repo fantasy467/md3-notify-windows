@@ -129,6 +129,8 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
         .with_tooltip("MD3 Notify (Rust)")
         .with_icon(icon)
         .with_menu(Box::new(menu))
+        // 左键直接切换投屏；右键才弹出托盘菜单
+        .with_menu_on_left_click(false)
         .build()?;
 
     Ok(AppTray {

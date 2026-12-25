@@ -39,6 +39,11 @@ pub struct AppConfig {
     pub toggle_hotkey: String,
     /// 历史记录默认上限：50 条（不再预热窗口，打开更快、常驻更省内存）
     pub history_max_items: usize,
+    /// 通知历史窗口上次关闭时的位置与大小（物理像素，下次打开自动恢复并钳制在工作区内）
+    pub history_window_x: Option<i32>,
+    pub history_window_y: Option<i32>,
+    pub history_window_w: Option<i32>,
+    pub history_window_h: Option<i32>,
     /// 本地现有 `syncthing.exe` 路径；留空时按程序目录 → PATH → 常见安装位置自动查找
     pub syncthing_exe_path: String,
     /// Syncthing 本地 Web 控制台地址（托盘「打开 Syncthing 控制台」使用）
@@ -86,6 +91,10 @@ impl Default for AppConfig {
             scrcpy_args: "--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080".to_string(),
             toggle_hotkey: "Alt+.".to_string(),
             history_max_items: DEFAULT_HISTORY_MAX_ITEMS,
+            history_window_x: None,
+            history_window_y: None,
+            history_window_w: None,
+            history_window_h: None,
             syncthing_exe_path: String::new(),
             syncthing_web_url: "http://127.0.0.1:8384".to_string(),
             auto_start_syncthing: false,

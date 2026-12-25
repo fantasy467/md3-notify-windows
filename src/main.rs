@@ -39,6 +39,7 @@ use sunshine::ServiceAction;
 use syncthing::SyncthingManager;
 use toast::ToastManager;
 use tray_icon::menu::MenuEvent;
+use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 mod toast_ui {
     include!(concat!(env!("OUT_DIR"), "/toast_ui.rs"));
@@ -270,6 +271,34 @@ fn copy_history_text(
     }
 }
 
+/// 恢复上次历史窗口位置/大小，并钳制在当前显示器工作区内防越界
+fn apply_saved_history_geometry(window: &HistoryWindow, cfg: &AppConfig) {
+    let (Some(x), Some(y), Some(w), Some(h)) = (
+        cfg.history_window_x,
+        cfg.history_window_y,
+        cfg.history_window_w,
+        cfg.history_window_h,
+    ) else {
+        return;
+    };
+    let work = toast::screen_work_area();
+    let scale = window.window().scale_factor().max(0.5);
+    let max_w = (work.right - work.left).max(1);
+    let max_h = (work.bottom - work.top).max(1);
+    let min_w = ((360.0 * scale).round() as i32).clamp(1, max_w);
+    let min_h = ((320.0 * scale).round() as i32).clamp(1, max_h);
+    let w = w.clamp(min_w.min(max_w), max_w);
+    let h = h.clamp(min_h.min(max_h), max_h);
+    let max_x = (work.right - w).max(work.left);
+    let max_y = (work.bottom - h).max(work.top);
+    let x = x.clamp(work.left, max_x);
+    let y = y.clamp(work.top, max_y);
+    window
+        .window()
+        .set_size(slint::PhysicalSize::new(w as u32, h as u32));
+    window.window().set_position(PhysicalPosition::new(x, y));
+}
+
 /// 按需创建 / 复用历史窗口；关闭时只打标记，由 poll_timer 释放窗口引用（保持低内存、无启动预热）
 fn open_history_window(
     slot: &Rc<RefCell<Option<HistoryWindow>>>,
@@ -278,6 +307,7 @@ fn open_history_window(
     self_copied: &Rc<RefCell<Option<String>>>,
     close_flag: &Rc<Cell<bool>>,
     toasts: &Rc<ToastManager>,
+    cfg: &Rc<RefCell<AppConfig>>,
 ) {
     let mut guard = slot.borrow_mut();
     if let Some(window) = guard.as_ref() {
@@ -366,17 +396,6 @@ fn open_history_window(
         });
     }
 
-    // 窗口内关闭按钮
-    {
-        let close_flag = Rc::clone(close_flag);
-        let weak = window.as_weak();
-        window.on_closed(move || {
-            close_flag.set(true);
-            if let Some(win) = weak.upgrade() {
-                let _ = win.hide();
-            }
-        });
-    }
     // 原生标题栏关闭按钮：拦截关闭并交由 poll_timer 销毁窗口
     {
         let close_flag = Rc::clone(close_flag);
@@ -391,6 +410,10 @@ fn open_history_window(
     }
 
     let _ = window.show();
+    {
+        let cfg_now = cfg.borrow();
+        apply_saved_history_geometry(&window, &cfg_now);
+    }
     theme::apply_dwm_round_corners(&window);
     theme::apply_default_window_icon(&window);
     *guard = Some(window);
@@ -987,9 +1010,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             // 0.1 历史窗口关闭后释放引用（无预热、关闭即销毁）
             if poll_history_close.replace(false) {
+                let geometry = poll_history_window.borrow().as_ref().and_then(|win| {
+                    let pos = win.window().position();
+                    let size = win.window().size();
+                    if size.width >= 200 && size.height >= 200 {
+                        Some((pos.x, pos.y, size.width as i32, size.height as i32))
+                    } else {
+                        None
+                    }
+                });
                 if let Some(win) = poll_history_window.borrow_mut().take() {
                     let _ = win.hide();
                     drop(win);
+                }
+                if let Some((x, y, w, h)) = geometry {
+                    let mut cfg_now = poll_cfg.borrow_mut();
+                    cfg_now.history_window_x = Some(x);
+                    cfg_now.history_window_y = Some(y);
+                    cfg_now.history_window_w = Some(w);
+                    cfg_now.history_window_h = Some(h);
+                    let _ = cfg_now.save(&poll_base_dir);
                 }
                 theme::trim_working_set();
             }
@@ -1002,7 +1042,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
 
-            // 1. 处理托盘菜单事件
+            // 1. 处理托盘左键点击（直接切换投屏）与右键菜单事件
+            while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = ev
+                {
+                    let cfg_now = poll_cfg.borrow();
+                    apply_scrcpy_toggle(
+                        &mut scrcpy_ctrl,
+                        &mut app_tray,
+                        &poll_toasts,
+                        &poll_base_dir,
+                        &cfg_now,
+                    );
+                }
+            }
             while let Ok(ev) = MenuEvent::receiver().try_recv() {
                 if ev.id == quit_id {
                     poll_shutdown.borrow_mut().cleanup();
@@ -1019,6 +1076,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &poll_self_copied,
                         &poll_history_close,
                         &poll_toasts,
+                        &poll_cfg,
                     );
                 } else if ev.id == open_settings_id {
                     open_settings_window(

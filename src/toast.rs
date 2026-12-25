@@ -1,8 +1,9 @@
-//! MD3 通知卡片栈（参考 sonner 的多卡片堆叠 + floating-ui 的贴边防裁切）。
+//! MD3 通知卡片栈（竖向等距排列 + floating-ui 贴边防裁切）。
 //!
-//! - 多条通知同时存在时：最新卡片在最前，下方（更早的）卡片按深度向上/下缩进并微缩，露出边缘；
-//! - 鼠标悬停在任意卡片区域时：整个栈平滑展开成竖向列表，并暂停所有卡片的自动消失计时；
-//!   鼠标移开后短暂宽限再收拢，恢复倒计时；
+//! - 多张卡片同时存在时固定基准宽360px、按竖向等距排列（间距使用 `ToastGapPx`，默认8px），
+//!   不再使用易错位的缩放重叠；最新卡片按卡片位置停靠在栈的顶部或底部；
+//! - 鼠标悬停在任意卡片区域时暂停所有卡片的自动消失计时，移开后恢复；
+//! - 每张卡片窗口高度严格等于「卡片 preferred-height + 上下各12px阴影边距」；
 //! - 每次显示卡片前读取当前鼠标所在显示器（退回主屏）的可用工作区（Win32
 //!   `MonitorFromPoint` + `GetMonitorInfoW(rcWork)`，失败时退回 `SPI_GETWORKAREA`），
 //!   把卡片坐标钳制在工作区内，保证任务栏、多屏、不同 DPI 下都不被裁切。
@@ -14,18 +15,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// 与 `ui/toast.slint` 中的窗口尺寸保持一致（逻辑像素，含 12px 阴影留白）
-const CARD_W_LOGICAL: f32 = 384.0;
-const CARD_H_LOGICAL: f32 = 104.0;
-/// MD3E 视觉卡尺寸：360 宽、80 高（min-h 64 约束下正好容纳单行标题 + 最多 2 行正文）
+/// 外层窗口宽（逻辑像素）：360px 视觉卡 + 左右各12px阴影留白
+const WINDOW_W_LOGICAL: f32 = 384.0;
 const VISUAL_W_LOGICAL: f32 = 360.0;
-const VISUAL_H_LOGICAL: f32 = 80.0;
 const SHADOW_MARGIN_LOGICAL: f32 = 12.0;
 const TICK_MS: u64 = 20;
-const COLLAPSE_STEP_LOGICAL: f32 = 12.0;
-const COLLAPSE_SCALE_STEP: f32 = 0.06;
-const COLLAPSE_SCALE_MIN: f32 = 0.82;
-const HOVER_GRACE_TICKS: u8 = 10; // 离开后约 200ms 再收拢，避免展开动画中误收拢
 
 #[derive(Debug, Clone)]
 pub struct ToastSettings {
@@ -54,18 +48,16 @@ struct ToastEntry {
     cur_y: f32,
     target_x: f32,
     target_y: f32,
-    applied_scale: f32,
+    /// 当前外层窗口高度（逻辑像素，含上下各12px阴影留白）；显示后从原生窗口尺寸实时校准
+    height_logical: f32,
     applied_hovered: bool,
-    applied_anchor_bottom: bool,
     applied_pos: Option<(i32, i32)>,
     shown: bool,
 }
 
 struct StackState {
-    /// index 0 = 最新（最前面的）卡片
+    /// index 0 = 最新卡片
     entries: Vec<ToastEntry>,
-    expanded: bool,
-    hover_grace_ticks: u8,
     work_area: Option<WorkArea>,
     refresh_ticks: u32,
     next_id: u64,
@@ -84,8 +76,6 @@ impl ToastManager {
     pub fn new(settings: ToastSettings) -> Self {
         let state = Rc::new(RefCell::new(StackState {
             entries: Vec::new(),
-            expanded: false,
-            hover_grace_ticks: 0,
             work_area: None,
             refresh_ticks: 0,
             next_id: 0,
@@ -111,7 +101,7 @@ impl ToastManager {
         }
     }
 
-    /// 设置窗口点击「应用」后热更新卡片栈布局与上限
+    /// 设置窗口点击「应用」后热更新卡片栈圆角与上限
     pub fn update_settings(&self, new_settings: ToastSettings) {
         let radius = new_settings.corner_radius as f32;
         let max_cards = new_settings.max_stacked_toasts.max(1);
@@ -122,13 +112,8 @@ impl ToastManager {
                     let _ = old.win.hide();
                 }
             }
-            let anchor_bottom = !anchor_is_top(&new_settings.card_position);
             for entry in &mut st.entries {
                 entry.win.set_card_radius(radius);
-                if entry.applied_anchor_bottom != anchor_bottom {
-                    entry.win.set_anchor_bottom(anchor_bottom);
-                    entry.applied_anchor_bottom = anchor_bottom;
-                }
             }
         }
         *self.settings.borrow_mut() = new_settings;
@@ -165,10 +150,7 @@ impl ToastManager {
         win.set_toast_icon(icon.into());
         win.set_tone(tone);
         win.set_card_radius(settings.corner_radius as f32);
-        win.set_stack_scale(1.0);
         win.set_hovered(false);
-        let anchor_bottom = !anchor_is_top(&settings.card_position);
-        win.set_anchor_bottom(anchor_bottom);
         theme::apply_to_toast(&win, &theme_snap);
 
         let dismiss_requested = Rc::new(Cell::new(false));
@@ -181,6 +163,7 @@ impl ToastManager {
             win.on_clicked(move || flag.set(true));
         }
 
+        let estimated_height = estimate_toast_window_height(body);
         {
             let mut st = self.state.borrow_mut();
             // 每次显示新卡片前重新读取可用工作区（贴边钳制 / 多屏切换）
@@ -199,9 +182,8 @@ impl ToastManager {
                     cur_y: 0.0,
                     target_x: 0.0,
                     target_y: 0.0,
-                    applied_scale: 1.0,
+                    height_logical: estimated_height,
                     applied_hovered: false,
-                    applied_anchor_bottom: anchor_bottom,
                     applied_pos: None,
                     shown: false,
                 },
@@ -222,7 +204,14 @@ impl ToastManager {
                 let _ = entry.win.show();
                 theme::apply_no_activate_tool_window(&entry.win);
                 entry.shown = true;
+                // 窗口高度由 Slint 严格按 card.preferred-height + 24px 计算，显示后读回真实高度校准
+                let sf = entry.win.window().scale_factor().max(0.5);
+                let ph = entry.win.window().size().height;
+                if ph >= 60 {
+                    entry.height_logical = ph as f32 / sf;
+                }
             }
+            apply_layout(&mut st, &settings, true);
         }
 
         if !self.timer_running.replace(true) {
@@ -243,8 +232,34 @@ impl ToastManager {
     }
 }
 
-fn anchor_is_top(card_position: &str) -> bool {
-    card_position.to_ascii_lowercase().contains("top")
+/// 首次显示前估算外层窗口高度（逻辑像素），显示后以 Slint 实际布局高度为准
+fn estimate_toast_window_height(body: &str) -> f32 {
+    if body.trim().is_empty() {
+        return 92.0; // card min-height 68 + 24
+    }
+    let mut lines = 1usize;
+    let mut width = 0.0f32;
+    const TEXT_WIDTH: f32 = 280.0;
+    for ch in body.chars() {
+        if ch == '\n' {
+            if lines < 2 {
+                lines += 1;
+                width = 0.0;
+            }
+            continue;
+        }
+        let char_w = if ch.is_ascii() { 6.5 } else { 12.0 };
+        if width + char_w > TEXT_WIDTH && lines < 2 {
+            lines += 1;
+            width = char_w;
+        } else {
+            width += char_w;
+        }
+    }
+    let text_h = 20.0 + 4.0 + lines as f32 * 16.0;
+    let content_h = text_h.max(36.0);
+    let card_h = (content_h + 24.0).max(68.0);
+    card_h + 24.0
 }
 
 fn icon_for_badge(badge: &str) -> &'static str {
@@ -281,8 +296,6 @@ fn tick(
     }
 
     if st.entries.is_empty() {
-        st.expanded = false;
-        st.hover_grace_ticks = 0;
         st.work_area = None;
         drop(st);
         for entry in removed {
@@ -295,7 +308,7 @@ fn tick(
         return;
     }
 
-    // 2. 悬停检测：鼠标位于任意卡片区域 → 展开并暂停计时；移开 → 宽限后收拢恢复计时
+    // 2. 悬停检测：鼠标位于任意卡片区域 → 暂停计时并抬升阴影层级；移开恢复
     st.cursor = cursor_position();
     st.refresh_ticks = st.refresh_ticks.wrapping_add(1);
     if st.refresh_ticks % 50 == 0 {
@@ -305,21 +318,18 @@ fn tick(
         (Some((cx, cy)), _) => pointer_over_stack(&st, cx, cy),
         _ => false,
     };
-    if hovered {
-        st.expanded = true;
-        st.hover_grace_ticks = HOVER_GRACE_TICKS;
-    } else if st.hover_grace_ticks > 0 {
-        st.hover_grace_ticks -= 1;
-    } else {
-        st.expanded = false;
+    for entry in &mut st.entries {
+        if entry.applied_hovered != hovered {
+            entry.win.set_hovered(hovered);
+            entry.applied_hovered = hovered;
+        }
     }
-    let paused = st.expanded || st.hover_grace_ticks > 0;
 
-    // 3. 计算目标布局并平滑移动窗口
+    // 3. 竖向等距排列并平滑移动窗口
     apply_layout(&mut st, &settings, true);
 
-    // 4. 未暂停时推进倒计时
-    if !paused {
+    // 4. 悬停时暂停倒计时；未悬停时推进倒计时
+    if !hovered {
         let dt = TICK_MS as f64;
         let mut expired: Vec<ToastEntry> = Vec::new();
         let mut i = 0usize;
@@ -344,8 +354,7 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
     let Some(work) = st.work_area else {
         return;
     };
-    let count = st.entries.len();
-    if count == 0 {
+    if st.entries.is_empty() {
         return;
     }
     // 多窗口共用同一显示器 DPI：取所有卡片窗口中的最大缩放因子（隐藏窗口刚创建时可能是 1.0）
@@ -356,68 +365,65 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
         .fold(0.0f32, f32::max)
         .max(0.5);
 
-    let window_w = CARD_W_LOGICAL * scale;
-    let window_h = CARD_H_LOGICAL * scale;
+    // 显示后从原生窗口读回真实高度（严格等于卡片 preferred-height + 上下12px）
+    for entry in st.entries.iter_mut() {
+        if entry.shown {
+            let sf = entry.win.window().scale_factor().max(0.5);
+            let ph = entry.win.window().size().height;
+            if ph >= 60 {
+                entry.height_logical = ph as f32 / sf;
+            }
+        }
+    }
+
+    let window_w = WINDOW_W_LOGICAL * scale;
     let visual_w = VISUAL_W_LOGICAL * scale;
-    let visual_h = VISUAL_H_LOGICAL * scale;
     let margin = SHADOW_MARGIN_LOGICAL * scale;
     let edge = (settings.edge_offset_px.max(0) as f32) * scale;
     let top_offset = (settings.top_offset_px.max(0) as f32) * scale;
     let gap = (settings.toast_gap_px.max(0) as f32) * scale;
-    let collapse_step = COLLAPSE_STEP_LOGICAL * scale;
 
     let pos = settings.card_position.to_ascii_lowercase();
     let anchor_top = pos.contains("top");
     let anchor_left = pos.contains("left");
-    let anchor_bottom = !anchor_top;
 
     let work_left = work.left as f32;
     let work_top = work.top as f32;
     let work_right = work.right as f32;
     let work_bottom = work.bottom as f32;
 
-    // 视觉卡片距工作区边缘 = edge（默认 16px），窗口四周有 12px 透明阴影留白需补偿
+    // 视觉卡片距工作区边缘 = edge（默认16px），窗口四周有12px透明阴影留白需补偿
     let base_x = if anchor_left {
         work_left + edge - margin
     } else {
         work_right - edge - visual_w - margin
     };
     let max_x = (work_right - window_w).max(work_left);
-    let max_y = (work_bottom - window_h).max(work_top);
-    let hover_expand = st.expanded;
+    let target_x = base_x.clamp(work_left, max_x);
 
-    for (depth, entry) in st.entries.iter_mut().enumerate() {
-        let d = depth as f32;
-        let target_x = base_x.clamp(work_left, max_x);
-        let target_y_raw = if hover_expand {
-            if anchor_top {
-                work_top + top_offset - margin + d * (visual_h + gap)
-            } else {
-                work_bottom - edge - visual_h - margin - d * (visual_h + gap)
-            }
-        } else if anchor_top {
-            work_top + top_offset - margin + d * collapse_step
+    // 竖向等距排列：index 0 最新卡片紧贴边缘，更早的卡片依次向内侧排列，卡片间距 = gap，绝不重叠
+    let mut cursor = if anchor_top {
+        work_top + top_offset
+    } else {
+        work_bottom - edge
+    };
+
+    for entry in st.entries.iter_mut() {
+        let window_h = entry.height_logical * scale;
+        let max_y = (work_bottom - window_h).max(work_top);
+        let target_y_raw = if anchor_top {
+            cursor - margin
         } else {
-            work_bottom - edge - visual_h - margin - d * collapse_step
+            cursor + margin - window_h
         };
         let target_y = target_y_raw.clamp(work_top, max_y);
 
-        let visual_scale = if hover_expand {
-            1.0
+        if anchor_top {
+            let card_bottom = target_y + window_h - margin;
+            cursor = card_bottom + gap;
         } else {
-            (1.0 - COLLAPSE_SCALE_STEP * d).max(COLLAPSE_SCALE_MIN)
-        };
-        if (entry.applied_scale - visual_scale).abs() > 0.001 {
-            entry.win.set_stack_scale(visual_scale);
-            entry.applied_scale = visual_scale;
-        }
-        if entry.applied_hovered != hover_expand {
-            entry.win.set_hovered(hover_expand);
-            entry.applied_hovered = hover_expand;
-        }
-        if entry.applied_anchor_bottom != anchor_bottom {
-            entry.win.set_anchor_bottom(anchor_bottom);
-            entry.applied_anchor_bottom = anchor_bottom;
+            let card_top = target_y + margin;
+            cursor = card_top - gap;
         }
 
         entry.target_x = target_x;
@@ -427,7 +433,7 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
             entry.cur_x = target_x;
             entry.cur_y = target_y;
         } else {
-            // 指数平滑，约 50ms 时间常数，20ms 一帧 ≈ 180ms 内到位
+            // 指数平滑，约50ms时间常数，20ms一帧约180ms内到位
             let alpha = 1.0 - (-(TICK_MS as f32) / 55.0).exp();
             let dx = target_x - entry.cur_x;
             let dy = target_y - entry.cur_y;
@@ -456,9 +462,9 @@ fn pointer_over_stack(st: &StackState, cx: i32, cy: i32) -> bool {
     let pad = 2i32;
     for entry in &st.entries {
         let scale = entry.win.window().scale_factor().max(0.5);
-        let w = (CARD_W_LOGICAL * scale).round() as i32;
-        let h = (CARD_H_LOGICAL * scale).round() as i32;
-        // 同时检查当前位置和目标位置，避免展开/收拢动画中鼠标落空导致抖动
+        let w = (WINDOW_W_LOGICAL * scale).round() as i32;
+        let h = (entry.height_logical * scale).round() as i32;
+        // 同时检查当前位置和目标位置，避免布局动画中鼠标落空导致抖动
         for (px, py) in [
             (entry.cur_x.round() as i32, entry.cur_y.round() as i32),
             (entry.target_x.round() as i32, entry.target_y.round() as i32),

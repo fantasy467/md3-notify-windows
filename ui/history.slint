@@ -23,8 +23,10 @@ export struct HistoryEntry {
 // 分组外角 12 / 内角 4（hover/focus 过渡 12）；左侧图标区分类型，右侧仅 32x32 Copy IconButton。
 export component HistoryWindow inherits Window {
     title: "通知历史";
-    width: 500px;
-    height: 640px;
+    min-width: 360px;
+    min-height: 320px;
+    preferred-width: 500px;
+    preferred-height: 640px;
     background: Theme.surface;
 
     in property <[HistoryEntry]> items;
@@ -32,7 +34,6 @@ export component HistoryWindow inherits Window {
     callback search-changed(string);
     callback item-clicked(int);
     callback copy-clicked(int);
-    callback closed();
 
     // 点击窗口空白处退出键盘焦点模式
     TouchArea {
@@ -50,24 +51,14 @@ export component HistoryWindow inherits Window {
         padding: Theme.space-lg;
         spacing: Theme.space-md;
 
-        HorizontalLayout {
-            spacing: Theme.space-sm;
-            alignment: start;
-
-            MdTextField {
-                horizontal-stretch: 1;
-                placeholder: "搜索类型、来源、时间或内容…";
-                leading-icon: "search";
-                text <=> root.search-text;
-                edited(t) => { root.search-changed(t); }
-            }
-
-            MdIconButton {
-                button-size: 32px;
-                icon-size: 18px;
-                icon: "close";
-                clicked => { root.closed(); }
-            }
+        // 搜索栏：仅保留完整宽度搜索框（关闭窗口直接用标题栏 ×，不在内容区放多余按钮）
+        MdTextField {
+            width: 100%;
+            horizontal-stretch: 1;
+            placeholder: "搜索类型、来源、时间或内容…";
+            leading-icon: "search";
+            text <=> root.search-text;
+            edited(t) => { root.search-changed(t); }
         }
 
         if root.items.length == 0 : VerticalLayout {
@@ -148,37 +139,39 @@ export component HistoryWindow inherits Window {
                         clicked => { root.item-clicked(idx); }
                     }
 
+                    // 严格3列：左图标固定宽 + 中间文本列弹性伸缩 + 右侧 Copy 按钮固定靠右
                     HorizontalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: row.width;
+                        height: row.height;
                         padding-left: Theme.space-lg;
                         padding-right: Theme.space-lg;
                         padding-top: 10px;
                         padding-bottom: 10px;
                         spacing: Theme.space-md;
-                        alignment: start;
+                        alignment: center;
 
-                        // 左侧类型图标（不使用文字角标）
-                        VerticalLayout {
+                        // 列1：左侧类型图标（36x36，不使用文字角标）
+                        Rectangle {
                             width: 36px;
-                            alignment: center;
+                            height: 36px;
+                            border-radius: 10px;
+                            background: wrap.icon-bg;
 
-                            Rectangle {
-                                width: 36px;
-                                height: 36px;
-                                border-radius: 10px;
-                                background: wrap.icon-bg;
-
-                                MdIcon {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    name: item.icon;
-                                    icon-size: 20px;
-                                    icon-color: wrap.icon-fg;
-                                }
+                            MdIcon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                name: item.icon;
+                                icon-size: 20px;
+                                icon-color: wrap.icon-fg;
                             }
                         }
 
+                        // 列2：标题 / 摘要 / 元信息，弹性占据剩余宽度
                         VerticalLayout {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             alignment: center;
                             spacing: 2px;
 
@@ -222,17 +215,14 @@ export component HistoryWindow inherits Window {
                             }
                         }
 
-                        // 右侧仅单个 32x32 Copy IconButton，无文字角标
-                        VerticalLayout {
+                        // 列3：右侧仅单个 32x32 Copy IconButton，固定靠右边缘
+                        MdIconButton {
                             width: 32px;
-                            alignment: center;
-
-                            MdIconButton {
-                                button-size: 32px;
-                                icon-size: 18px;
-                                icon: "copy";
-                                clicked => { root.copy-clicked(idx); }
-                            }
+                            height: 32px;
+                            button-size: 32px;
+                            icon-size: 18px;
+                            icon: "copy";
+                            clicked => { root.copy-clicked(idx); }
                         }
                     }
 

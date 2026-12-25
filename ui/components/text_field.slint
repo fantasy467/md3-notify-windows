@@ -3,7 +3,7 @@ import { MdText, TypeBodyMedium, TypeLabelSmall } from "typography.slint";
 import { MdIcon } from "icon.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E TextField：高 40、px12、radius 12、body-medium
+// MD3E TextField：高 40、左右 padding 各 12px、radius 12、body-medium 单行垂直居中
 // 默认 bg surface-container-highest + 1px outline-variant；hover border on-surface-variant；
 // focus/focused border 2px primary；error border 2px error + label-small error 辅助字
 export component MdTextField inherits VerticalLayout {
@@ -64,7 +64,7 @@ export component MdTextField inherits VerticalLayout {
 
             input := TextInput {
                 horizontal-stretch: 1;
-                height: 24px;
+                height: 40px;
                 text <=> root.text;
                 enabled: root.enabled;
                 color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);

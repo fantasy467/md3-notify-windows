@@ -287,14 +287,21 @@ pub fn apply_default_window_icon<H: ComponentHandle>(_handle: &H) -> bool {
 
 /// 让 ToastWindow / ShutdownPillWindow 成为不进任务栏、不进 Alt+Tab 且不抢焦点（WS_EX_NOACTIVATE）的悬浮工具窗口。
 /// 需在窗口 `show()` 后调用（此时原生 HWND 已创建）。
+/// 顺序：先 `SW_HIDE` → 改 `GWL_EXSTYLE`（加 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`、移除 `WS_EX_APPWINDOW`）
+/// → COM `ITaskbarList::HrInit()` + `DeleteTab(hwnd)` → `SetWindowPos(SWP_FRAMECHANGED | ... | SWP_NOACTIVATE)`
+/// → `SW_SHOWNOACTIVATE` 显示；避免 Windows 在改样式前就为窗口创建任务栏按钮。
 #[cfg(windows)]
 pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
+        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     let window_handle = handle.window().window_handle();
@@ -305,12 +312,24 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
         RawWindowHandle::Win32(win) => {
             let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
             unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                // 1. 先隐藏，防止 Windows 在改样式前已生成任务栏按钮
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                // 2. 设置工具窗口 + 不激活扩展样式，并移除 APPWINDOW
                 let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 let new_style = (old & !(WS_EX_APPWINDOW.0 as isize))
                     | WS_EX_TOOLWINDOW.0 as isize
                     | WS_EX_NOACTIVATE.0 as isize;
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
-                SetWindowPos(
+                // 3. COM ITaskbarList 删除任务栏按钮
+                let taskbar: windows::core::Result<ITaskbarList> =
+                    CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER);
+                if let Ok(taskbar) = taskbar {
+                    let _ = taskbar.HrInit();
+                    let _ = taskbar.DeleteTab(hwnd);
+                }
+                // 4. 让扩展样式生效（不移动、不改尺寸、不改 Z 序、不激活）
+                let _ = SetWindowPos(
                     hwnd,
                     None,
                     0,
@@ -318,9 +337,11 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
                     0,
                     0,
                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                )
-                .is_ok()
+                );
+                // 5. 以不激活方式重新显示
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
+            true
         }
         _ => false,
     }

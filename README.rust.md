@@ -20,6 +20,12 @@
 - **内存收口（`src/theme.rs`）**：设置/历史窗口销毁及通知卡片全部收空后调用 `SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1)` 回收冷工作集
 - **悬浮窗体验（`src/theme.rs`、`src/toast.rs`、`src/shutdown.rs`）**：Toast 与倒计时胶囊显示后设置 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` 并移除 `WS_EX_APPWINDOW`，通过 `SetWindowPos(SWP_FRAMECHANGED \| SWP_NOMOVE \| SWP_NOSIZE \| SWP_NOZORDER \| SWP_NOACTIVATE)` 生效，不进入任务栏 / Alt+Tab，也不抢输入焦点
 - **可执行文件图标（`build.rs`）**：Windows 构建时通过 `embed-resource` 将 `assets/app_icon.ico` 编译进 `md3-notify.exe` 图标资源，任务管理器、Argus 及设置/历史窗口任务栏显示蓝色铃铛图标
+- **托盘左键（`src/tray.rs`、`src/main.rs`）**：`with_menu_on_left_click(false)` 关闭左键弹菜单，监听 `TrayIconEvent::Click(Left, Up)` 直接切换投屏，右键仍弹出托盘菜单
+- **彻底隐藏任务栏按钮（`src/theme.rs`）**：Toast / 关机胶囊显示后按 `SW_HIDE` → 改 `GWL_EXSTYLE`（`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，移除 `WS_EX_APPWINDOW`）→ COM `ITaskbarList::HrInit()+DeleteTab(hwnd)` → `SetWindowPos` → `SW_SHOWNOACTIVATE` 重新显示
+- **通知竖向等距排列（`ui/toast.slint`、`src/toast.rs`）**：取消缩放重叠，固定360px卡片宽、竖向等距排列，悬停暂停倒计时；窗口高度严格等于卡片 `preferred-height` + 上下各12px阴影边距，统一图标/文本内边距布局
+- **历史窗口（`ui/history.slint`、`src/main.rs`、`src/config.rs`）**：移除内容区关闭按钮，修复搜索栏图标与占位文字对齐；列表项严格3列（图标 / 弹性文本列 / 右侧固定32px Copy 按钮）；新增 `HistoryWindowX/Y/W/H` 记住窗口位置与大小，下次打开恢复并钳制在工作区内
+- **PixPin 临时文件（`src/folder_watch.rs`）**：忽略「媒体/文档后缀 + `.` + 4–10位字母数字随机后缀」临时文件（如 `foo.png.RSqJxM`），并在事件后延迟250ms确认文件仍存在再入库弹窗
+- **输入框细节（`ui/components/text_field.slint`）**：单行 `TextInput` 高度40px 且垂直居中、左右内边距12px、默认 1px `outline-variant` 边框，聚焦2px primary
 
 ### Slint 渲染后端说明
 
