@@ -1,11 +1,14 @@
-//! 5 标签页 MD3 设置窗口的配置 ↔ Slint 字段映射。
+//! 6 标签页 MD3 设置窗口的配置 ↔ Slint 字段映射。
 //! 窗口本身只在点击托盘「设置」时由 `main.rs` 按需创建，本模块不持有任何 UI 实例。
 
 use crate::config::AppConfig;
 use crate::scrcpy::ScrcpyArgsState;
 use crate::theme_presets;
 use crate::send_to_phone;
-use crate::settings_ui::SettingsWindow;
+use crate::settings_ui::{
+    SettingsWindow, SyncthingDeviceItem, SyncthingFolderItem, SyncthingPendingDeviceItem,
+    SyncthingPendingFolderItem, SyncthingShareItem,
+};
 use crate::toast::ToastSettings;
 use slint::SharedString;
 
@@ -196,8 +199,32 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_sync_trayzor_folder(SharedString::from(cfg.sync_trayzor_folder.as_str()));
     window.set_telegram_exe_path(SharedString::from(cfg.telegram_exe_path.as_str()));
     window.set_syncthing_exe_path(SharedString::from(cfg.syncthing_exe_path.as_str()));
+    window.set_syncthing_home_dir(SharedString::from(cfg.syncthing_home_dir.as_str()));
     window.set_syncthing_web_url(SharedString::from(cfg.syncthing_web_url.as_str()));
+    window.set_syncthing_api_key(SharedString::from(cfg.syncthing_api_key.as_str()));
     window.set_auto_start_syncthing(cfg.auto_start_syncthing);
+    window.set_syncthing_service_status(SharedString::from("未检测"));
+    window.set_syncthing_service_tone(0);
+    window.set_syncthing_status_message(SharedString::from("切换到本页时自动读取 Syncthing 状态"));
+    window.set_syncthing_busy(false);
+    window.set_syncthing_device_id(SharedString::from(""));
+    window.set_syncthing_folders(slint::ModelRc::new(slint::VecModel::from(Vec::<SyncthingFolderItem>::new())));
+    window.set_syncthing_devices(slint::ModelRc::new(slint::VecModel::from(Vec::<SyncthingDeviceItem>::new())));
+    window.set_syncthing_pending_devices(slint::ModelRc::new(slint::VecModel::from(Vec::<SyncthingPendingDeviceItem>::new())));
+    window.set_syncthing_pending_folders(slint::ModelRc::new(slint::VecModel::from(Vec::<SyncthingPendingFolderItem>::new())));
+    window.set_syncthing_share_devices(slint::ModelRc::new(slint::VecModel::from(Vec::<SyncthingShareItem>::new())));
+    window.set_syncthing_folder_form_open(false);
+    window.set_syncthing_folder_editing(false);
+    window.set_syncthing_folder_edit_id(SharedString::from(""));
+    window.set_syncthing_folder_form_title(SharedString::from("添加同步文件夹"));
+    window.set_syncthing_folder_id(SharedString::from(""));
+    window.set_syncthing_folder_label(SharedString::from(""));
+    window.set_syncthing_folder_path(SharedString::from(""));
+    window.set_syncthing_folder_type_index(0);
+    window.set_syncthing_folder_fast_preset(true);
+    window.set_syncthing_new_device_id(SharedString::from(""));
+    window.set_syncthing_new_device_name(SharedString::from(""));
+    window.set_syncthing_confirm_open(false);
     window.set_folder_click_index(if cfg.folder_click_action.eq_ignore_ascii_case("open") { 1 } else { 0 });
     window.set_clip_click_index(if cfg.clip_click_action.eq_ignore_ascii_case("copy") { 1 } else { 0 });
 
@@ -336,12 +363,14 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.sync_trayzor_folder = text(window.get_sync_trayzor_folder()).trim().to_string();
     cfg.telegram_exe_path = text(window.get_telegram_exe_path()).trim().to_string();
     cfg.syncthing_exe_path = text(window.get_syncthing_exe_path()).trim().to_string();
+    cfg.syncthing_home_dir = text(window.get_syncthing_home_dir()).trim().to_string();
     let web_url = text(window.get_syncthing_web_url()).trim().to_string();
     cfg.syncthing_web_url = if web_url.is_empty() {
         "http://127.0.0.1:8384".to_string()
     } else {
         web_url
     };
+    cfg.syncthing_api_key = text(window.get_syncthing_api_key()).trim().to_string();
     cfg.auto_start_syncthing = window.get_auto_start_syncthing();
     cfg.folder_click_action = if window.get_folder_click_index() == 1 { "open" } else { "reveal" }.to_string();
     cfg.clip_click_action = if window.get_clip_click_index() == 1 { "copy" } else { "editor" }.to_string();

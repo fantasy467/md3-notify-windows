@@ -93,8 +93,12 @@ pub struct AppConfig {
     pub history_window_h: Option<i32>,
     /// 本地现有 `syncthing.exe` 路径；留空时按程序目录 → PATH → 常见安装位置自动查找
     pub syncthing_exe_path: String,
-    /// Syncthing 本地 Web 控制台地址（托盘「打开 Syncthing 控制台」使用）
+    /// Syncthing 本地 Web 控制台 / REST 地址（默认 http://127.0.0.1:8384；留空/默认时自动读取 config.xml 监听地址）
     pub syncthing_web_url: String,
+    /// Syncthing 数据 / 配置目录（可选 `--home`；留空自动识别 %LOCALAPPDATA%\Syncthing 等）
+    pub syncthing_home_dir: String,
+    /// Syncthing REST API Key 手动覆盖（高级选项；留空自动读取 config.xml `<apikey>`，不写入日志）
+    pub syncthing_api_key: String,
     /// 启动时是否自动静默拉起本地 `syncthing.exe`（默认关闭，按需手动开启）
     pub auto_start_syncthing: bool,
     /// kdeconnect-cli 路径；留空自动检测 PATH / Store WindowsApps / 常见安装目录
@@ -173,6 +177,8 @@ impl Default for AppConfig {
             history_window_h: None,
             syncthing_exe_path: String::new(),
             syncthing_web_url: "http://127.0.0.1:8384".to_string(),
+            syncthing_home_dir: String::new(),
+            syncthing_api_key: String::new(),
             auto_start_syncthing: false,
             kdeconnect_cli_path: String::new(),
             settings_window_w: None,

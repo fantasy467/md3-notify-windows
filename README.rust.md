@@ -1,8 +1,17 @@
-# md3-notify-rust 开发与架构记录（v2.1.1）
+# md3-notify-rust 开发与架构记录（v2.2.0）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
+
+## v2.2.0（2026-12-26）：独立 Syncthing 设置页（REST API 直连）
+
+- **新增 `src/syncthing_api.rs`**：纯 `std::net::TcpStream` HTTP/1.1 客户端（支持 Content-Length / chunked），自动从 `<SyncthingHomeDir>/config.xml` 或默认 `%LOCALAPPDATA%\Syncthing\config.xml` 读取 `<apikey>` 与 `<gui><address>` 监听地址；支持 `SyncthingApiKey` 手动覆盖（不写日志）；所有请求均在后台线程执行，禁止阻塞 UI。
+- **新增设置窗口第 6 个标签页 `Syncthing`**（`ui/settings.slint`）：服务状态（运行中 / 未启动 / 连接失败）与启动 / 停止 / 重启 / 刷新 / 打开 Web 管理页；本机 Device ID 一键复制；`AutoStartSyncthing`、`SyncthingExePath`、`SyncthingHomeDir`（`--home`）、`SyncthingWebUrl`、`SyncthingApiKey`；原「应用与跳转」中的重复 Syncthing 分组已移除。
+- **同步文件夹管理**：`/rest/config/folders`、`/rest/db/status`、`/rest/db/scan`；列表展示名称 / Folder ID / 路径 / 同步类型 / 实时状态（空闲 / 同步中 / 已暂停 / 异常）/ 已共享设备；支持立即重扫、暂停 / 恢复、编辑、移除（二次确认，仅移出配置不删磁盘文件）；添加 / 编辑表单支持原生目录选择、自动生成 Folder ID、类型选择、共享设备开关；默认勾选「极速双向同步」预设（`type=sendreceive`、`fsWatcherEnabled=true`、`fsWatcherDelayS=1`、`ignoreDelete=false`、`versioning.type=""`），编辑时提供「一键应用极速双向同步」。
+- **设备与待处理请求**：`/rest/config/devices`、`/rest/system/connections`、`/rest/cluster/pending/*`；已配对设备在线 / 离线状态与新增 / 移除；待确认设备配对请求和待接收文件夹共享请求页内展示，支持一键接受（文件夹选定本地路径并默认套用极速预设）或忽略。
+- **新增配置字段**（`src/config.rs`，`#[serde(default)]` 兼容旧配置并保留 `_说明_*`）：`SyncthingHomeDir`、`SyncthingApiKey`。
+- **Syncthing 托管增强**（`src/syncthing.rs`）：`set_options` 同步 exe / `--home` / Web / API Key；启动时若配置了数据目录则传 `--home=<dir>`，否则自动识别；`reap_or_kill_owned` 配合后台 REST 优雅关闭；绝不删除或清空用户数据目录。
 
 ## v2.1.1（2026-12-26）：托盘「清空通知历史」移入「通知 ▸」
 

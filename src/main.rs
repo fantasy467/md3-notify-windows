@@ -12,6 +12,7 @@ mod settings;
 mod shutdown;
 mod sunshine;
 mod syncthing;
+mod syncthing_api;
 mod system_font;
 mod theme;
 mod theme_presets;
@@ -27,7 +28,10 @@ use history_ui::{HistoryEntry, HistoryWindow};
 use notif_watch::{NotifAccessState, NotifMsg, NotifWatchHandle};
 use scrcpy::{AdbDevice, HotkeyHandle, ScrcpyController, ToggleOutcome};
 use send_to_phone::KdeDevice;
-use settings_ui::SettingsWindow;
+use settings_ui::{
+    SettingsWindow, SyncthingDeviceItem, SyncthingFolderItem, SyncthingPendingDeviceItem,
+    SyncthingPendingFolderItem, SyncthingShareItem,
+};
 use shutdown::ShutdownManager;
 use slint::{
     CloseRequestResponse, ComponentHandle, ModelRc, PhysicalPosition, SharedString, Timer,
@@ -38,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::hash::{Hash, Hasher};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use sunshine::ServiceAction;
 use syncthing::SyncthingManager;
 use toast::{ToastManager, ToastPayload};
@@ -619,6 +623,511 @@ fn poll_kde_load(state: &Rc<RefCell<KdeDeviceState>>, window: Option<&SettingsWi
     }
 }
 
+// ───────────────────────── 设置窗口 Syncthing 独立页（后台 REST 异步） ─────────────────────────
+
+#[derive(Debug, Clone)]
+struct SyncthingShareChoice {
+    device_id: String,
+    name: String,
+    selected: bool,
+}
+
+enum SyncthingEvent {
+    Snapshot {
+        seq: u64,
+        snapshot: syncthing_api::SyncthingSnapshot,
+    },
+    ActionDone {
+        seq: u64,
+        result: Result<String, String>,
+        close_folder_form: bool,
+    },
+    ServiceDone {
+        seq: u64,
+        restart: bool,
+        result: Result<String, String>,
+    },
+}
+
+impl SyncthingEvent {
+    fn seq(&self) -> u64 {
+        match self {
+            SyncthingEvent::Snapshot { seq, .. }
+            | SyncthingEvent::ActionDone { seq, .. }
+            | SyncthingEvent::ServiceDone { seq, .. } => *seq,
+        }
+    }
+}
+
+#[derive(Default)]
+struct SyncthingPageState {
+    seq: u64,
+    rx: Option<Receiver<SyncthingEvent>>,
+    action_busy: bool,
+    active_tab: bool,
+    next_refresh: Option<Instant>,
+    snapshot: Option<syncthing_api::SyncthingSnapshot>,
+    pending_paths: std::collections::BTreeMap<String, String>,
+    share_choices: Vec<SyncthingShareChoice>,
+    folder_auto_id: bool,
+    close_form_on_success: bool,
+    last_manager_running: bool,
+}
+
+fn generate_folder_id(label: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in label.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if ch.is_whitespace() || ch == '-' || ch == '.' {
+            if !out.is_empty() && !last_dash {
+                out.push('-');
+                last_dash = true;
+            }
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if !trimmed.is_empty() {
+        return trimmed;
+    }
+    // 非 ASCII 名称（如中文）：生成稳定的 folder-<hash> 合法 ID
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    label.trim().hash(&mut hasher);
+    format!("folder-{:08x}", hasher.finish() as u32)
+}
+
+fn reset_syncthing_page_state(state: &Rc<RefCell<SyncthingPageState>>) {
+    let mut st = state.borrow_mut();
+    let next_seq = st.seq.wrapping_add(1);
+    *st = SyncthingPageState {
+        seq: next_seq,
+        ..Default::default()
+    };
+}
+
+fn syncthing_input_from_window(win: &SettingsWindow, base_dir: &Path) -> syncthing_api::SyncthingEndpointInput {
+    syncthing_api::SyncthingEndpointInput {
+        base_dir: base_dir.to_path_buf(),
+        home_dir: win.get_syncthing_home_dir().to_string(),
+        web_url: win.get_syncthing_web_url().to_string(),
+        api_key_override: win.get_syncthing_api_key().to_string(),
+    }
+}
+
+fn sync_syncthing_manager_from_window(mgr: &mut SyncthingManager, win: &SettingsWindow) {
+    mgr.set_options(
+        win.get_syncthing_exe_path().to_string(),
+        win.get_syncthing_home_dir().to_string(),
+        win.get_syncthing_web_url().to_string(),
+        win.get_syncthing_api_key().to_string(),
+    );
+}
+
+fn build_share_choices(
+    snapshot: Option<&syncthing_api::SyncthingSnapshot>,
+    selected_ids: Option<&[String]>,
+) -> Vec<SyncthingShareChoice> {
+    let Some(snap) = snapshot else {
+        return Vec::new();
+    };
+    snap.devices
+        .iter()
+        .filter(|d| !d.is_self)
+        .map(|d| {
+            let selected = selected_ids
+                .map(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(&d.device_id)))
+                .unwrap_or(false);
+            SyncthingShareChoice {
+                device_id: d.device_id.clone(),
+                name: if d.name.trim().is_empty() {
+                    d.device_id.clone()
+                } else {
+                    d.name.clone()
+                },
+                selected,
+            }
+        })
+        .collect()
+}
+
+fn push_share_devices_model(win: &SettingsWindow, state: &SyncthingPageState) {
+    let items: Vec<SyncthingShareItem> = state
+        .share_choices
+        .iter()
+        .map(|c| SyncthingShareItem {
+            device_id: SharedString::from(c.device_id.as_str()),
+            name: SharedString::from(c.name.as_str()),
+            selected: c.selected,
+        })
+        .collect();
+    win.set_syncthing_share_devices(ModelRc::new(VecModel::from(items)));
+}
+
+fn push_syncthing_snapshot(
+    win: &SettingsWindow,
+    state: &SyncthingPageState,
+    manager_running: bool,
+    refresh_models: bool,
+) {
+    win.set_syncthing_busy(state.action_busy);
+    let Some(snap) = state.snapshot.as_ref() else {
+        win.set_syncthing_service_status(SharedString::from("检测中…"));
+        win.set_syncthing_service_tone(0);
+        win.set_syncthing_status_message(SharedString::from("正在读取 Syncthing 状态…"));
+        win.set_syncthing_device_id(SharedString::from(""));
+        win.set_syncthing_folders(ModelRc::new(VecModel::from(Vec::<SyncthingFolderItem>::new())));
+        win.set_syncthing_devices(ModelRc::new(VecModel::from(Vec::<SyncthingDeviceItem>::new())));
+        win.set_syncthing_pending_devices(ModelRc::new(VecModel::from(Vec::<SyncthingPendingDeviceItem>::new())));
+        win.set_syncthing_pending_folders(ModelRc::new(VecModel::from(Vec::<SyncthingPendingFolderItem>::new())));
+        return;
+    };
+    let (status, tone) = match snap.conn_state {
+        syncthing_api::ServiceConnState::Running => (snap.status_text.clone(), 1),
+        syncthing_api::ServiceConnState::NotRunning => {
+            if manager_running {
+                ("启动中…".to_string(), 0)
+            } else {
+                ("未启动".to_string(), 2)
+            }
+        }
+        syncthing_api::ServiceConnState::ConnectionFailed => ("连接失败".to_string(), 3),
+        syncthing_api::ServiceConnState::Unknown => ("未检测".to_string(), 0),
+    };
+    win.set_syncthing_service_status(SharedString::from(status.as_str()));
+    win.set_syncthing_service_tone(tone);
+    let message = if snap.conn_state == syncthing_api::ServiceConnState::Running && snap.message.is_empty() {
+        let cfg_hint = if snap.config_xml.is_empty() {
+            "未找到 config.xml（使用手动 API Key / Web 地址）".to_string()
+        } else {
+            format!("配置文件：{}", snap.config_xml)
+        };
+        format!("已连接 {}（{cfg_hint}）", snap.web_url)
+    } else {
+        snap.message.clone()
+    };
+    win.set_syncthing_status_message(SharedString::from(message.as_str()));
+    win.set_syncthing_device_id(SharedString::from(snap.device_id.as_str()));
+    if !refresh_models {
+        return;
+    }
+
+    let folders: Vec<SyncthingFolderItem> = snap
+        .folders
+        .iter()
+        .map(|f| SyncthingFolderItem {
+            id: SharedString::from(f.id.as_str()),
+            label: SharedString::from(f.label.as_str()),
+            path: SharedString::from(f.path.as_str()),
+            type_label: SharedString::from(f.type_label.as_str()),
+            type_code: f.type_code,
+            state_label: SharedString::from(f.state_label.as_str()),
+            state_tone: f.state_tone,
+            paused: f.paused,
+            devices_label: SharedString::from(f.devices_label.as_str()),
+            preset_ok: f.preset_ok,
+        })
+        .collect();
+    win.set_syncthing_folders(ModelRc::new(VecModel::from(folders)));
+
+    let devices: Vec<SyncthingDeviceItem> = snap
+        .devices
+        .iter()
+        .map(|d| SyncthingDeviceItem {
+            device_id: SharedString::from(d.device_id.as_str()),
+            name: SharedString::from(d.name.as_str()),
+            status_label: SharedString::from(d.status_label.as_str()),
+            online: d.online,
+            is_self: d.is_self,
+            status_tone: d.status_tone,
+        })
+        .collect();
+    win.set_syncthing_devices(ModelRc::new(VecModel::from(devices)));
+
+    let pending_devices: Vec<SyncthingPendingDeviceItem> = snap
+        .pending_devices
+        .iter()
+        .map(|p| SyncthingPendingDeviceItem {
+            device_id: SharedString::from(p.device_id.as_str()),
+            name: SharedString::from(p.name.as_str()),
+            address: SharedString::from(p.address.as_str()),
+            time: SharedString::from(p.time.as_str()),
+        })
+        .collect();
+    win.set_syncthing_pending_devices(ModelRc::new(VecModel::from(pending_devices)));
+
+    let pending_folders: Vec<SyncthingPendingFolderItem> = snap
+        .pending_folders
+        .iter()
+        .map(|p| {
+            let key = p.key();
+            let local_path = state
+                .pending_paths
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| p.default_path.clone());
+            SyncthingPendingFolderItem {
+                device_id: SharedString::from(p.device_id.as_str()),
+                folder_id: SharedString::from(p.folder_id.as_str()),
+                label: SharedString::from(p.label.as_str()),
+                offered_by: SharedString::from(p.offered_by.as_str()),
+                offered_name: SharedString::from(p.offered_name.as_str()),
+                local_path: SharedString::from(local_path.as_str()),
+            }
+        })
+        .collect();
+    win.set_syncthing_pending_folders(ModelRc::new(VecModel::from(pending_folders)));
+}
+
+fn start_syncthing_snapshot(
+    state: &Rc<RefCell<SyncthingPageState>>,
+    input: syncthing_api::SyncthingEndpointInput,
+) -> bool {
+    let (seq, rx) = {
+        let mut st = state.borrow_mut();
+        if st.action_busy || st.rx.is_some() {
+            return false;
+        }
+        st.seq = st.seq.wrapping_add(1);
+        let seq = st.seq;
+        let (tx, rx) = mpsc::channel::<SyncthingEvent>();
+        st.rx = Some(rx);
+        // 超时保护：若线程异常未回包，下次轮询重新触发
+        st.next_refresh = Some(Instant::now() + Duration::from_secs(20));
+        (seq, tx)
+    };
+    let spawn_result = std::thread::Builder::new()
+        .name("syncthing-snapshot".to_string())
+        .spawn(move || {
+            let snapshot = syncthing_api::fetch_snapshot(&input);
+            let _ = rx.send(SyncthingEvent::Snapshot { seq, snapshot });
+        });
+    if spawn_result.is_err() {
+        let mut st = state.borrow_mut();
+        st.rx = None;
+        st.next_refresh = Some(Instant::now() + Duration::from_secs(2));
+        return false;
+    }
+    true
+}
+
+fn start_syncthing_action(
+    state: &Rc<RefCell<SyncthingPageState>>,
+    input: syncthing_api::SyncthingEndpointInput,
+    cmd: syncthing_api::SyncthingCommand,
+    close_folder_form: bool,
+) -> bool {
+    let (seq, tx) = {
+        let mut st = state.borrow_mut();
+        if st.action_busy {
+            return false;
+        }
+        st.seq = st.seq.wrapping_add(1);
+        let seq = st.seq;
+        let (tx, rx) = mpsc::channel::<SyncthingEvent>();
+        st.rx = Some(rx);
+        st.action_busy = true;
+        st.close_form_on_success = close_folder_form;
+        (seq, tx)
+    };
+    let spawn_result = std::thread::Builder::new()
+        .name("syncthing-action".to_string())
+        .spawn(move || {
+            let result = syncthing_api::execute_command(&input, &cmd);
+            let _ = tx.send(SyncthingEvent::ActionDone {
+                seq,
+                result,
+                close_folder_form,
+            });
+        });
+    if spawn_result.is_err() {
+        let mut st = state.borrow_mut();
+        st.rx = None;
+        st.action_busy = false;
+        return false;
+    }
+    true
+}
+
+fn start_syncthing_service_shutdown(
+    state: &Rc<RefCell<SyncthingPageState>>,
+    input: syncthing_api::SyncthingEndpointInput,
+    restart: bool,
+) -> bool {
+    let (seq, tx) = {
+        let mut st = state.borrow_mut();
+        if st.action_busy {
+            return false;
+        }
+        st.seq = st.seq.wrapping_add(1);
+        let seq = st.seq;
+        let (tx, rx) = mpsc::channel::<SyncthingEvent>();
+        st.rx = Some(rx);
+        st.action_busy = true;
+        (seq, tx)
+    };
+    let spawn_result = std::thread::Builder::new()
+        .name("syncthing-service".to_string())
+        .spawn(move || {
+            let result = syncthing_api::request_shutdown(&input);
+            let _ = tx.send(SyncthingEvent::ServiceDone {
+                seq,
+                restart,
+                result,
+            });
+        });
+    if spawn_result.is_err() {
+        let mut st = state.borrow_mut();
+        st.rx = None;
+        st.action_busy = false;
+        return false;
+    }
+    true
+}
+
+fn poll_syncthing_ui(
+    state: &Rc<RefCell<SyncthingPageState>>,
+    window: Option<&SettingsWindow>,
+    manager: &Rc<RefCell<SyncthingManager>>,
+    toasts: &Rc<ToastManager>,
+    base_dir: &Path,
+) {
+    let Some(win) = window else {
+        return;
+    };
+    loop {
+        let incoming = {
+            let st = state.borrow();
+            st.rx.as_ref().and_then(|rx| rx.try_recv().ok())
+        };
+        let Some(ev) = incoming else {
+            break;
+        };
+        if ev.seq() != state.borrow().seq {
+            continue;
+        }
+        match ev {
+            SyncthingEvent::Snapshot { snapshot, .. } => {
+                let running = manager.borrow_mut().is_running();
+                let changed = {
+                    let mut st = state.borrow_mut();
+                    st.rx = None;
+                    st.next_refresh = Some(Instant::now() + Duration::from_secs(2));
+                    let changed = st.snapshot.as_ref() != Some(&snapshot)
+                        || st.last_manager_running != running;
+                    st.last_manager_running = running;
+                    let mut new_paths = std::collections::BTreeMap::new();
+                    for pf in &snapshot.pending_folders {
+                        let key = pf.key();
+                        let value = st
+                            .pending_paths
+                            .remove(&key)
+                            .unwrap_or_else(|| pf.default_path.clone());
+                        new_paths.insert(key, value);
+                    }
+                    st.pending_paths = new_paths;
+                    st.snapshot = Some(snapshot);
+                    changed
+                };
+                {
+                    let st = state.borrow();
+                    push_syncthing_snapshot(win, &st, running, changed);
+                }
+            }
+            SyncthingEvent::ActionDone {
+                result,
+                close_folder_form,
+                ..
+            } => {
+                let should_close_form = {
+                    let mut st = state.borrow_mut();
+                    st.rx = None;
+                    st.action_busy = false;
+                    if result.is_ok() {
+                        st.next_refresh = Some(Instant::now());
+                        close_folder_form && st.close_form_on_success
+                    } else {
+                        st.next_refresh = Some(Instant::now() + Duration::from_secs(2));
+                        false
+                    }
+                };
+                win.set_syncthing_busy(false);
+                match result {
+                    Ok(msg) => {
+                        if should_close_form {
+                            win.set_syncthing_folder_form_open(false);
+                        }
+                        toasts.show_toned("Syncthing 操作完成", &msg, "check", 2400, 1);
+                        win.set_syncthing_status_message(SharedString::from(msg.as_str()));
+                    }
+                    Err(err) => {
+                        toasts.show_toned("Syncthing 操作失败", &err, "error", 4800, 2);
+                        win.set_syncthing_status_message(SharedString::from(err.as_str()));
+                    }
+                }
+            }
+            SyncthingEvent::ServiceDone { restart, result, .. } => {
+                {
+                    let mut st = state.borrow_mut();
+                    st.rx = None;
+                }
+                manager.borrow_mut().reap_or_kill_owned();
+                let mut final_result: Result<String, String> = match &result {
+                    Ok(msg) => Ok(msg.clone()),
+                    Err(err) => Err(err.clone()),
+                };
+                if restart && final_result.is_ok() {
+                    manager.borrow_mut().reap_or_kill_owned();
+                    match manager.borrow_mut().start() {
+                        Ok(()) => {
+                            final_result = Ok("Syncthing 正在重启，等待 Web 接口就绪…".to_string());
+                        }
+                        Err(err) => {
+                            final_result = Err(format!("Syncthing 关闭成功，但重新启动失败：{err}"));
+                        }
+                    }
+                }
+                {
+                    let mut st = state.borrow_mut();
+                    st.action_busy = false;
+                    st.next_refresh = Some(Instant::now());
+                }
+                win.set_syncthing_busy(false);
+                match final_result {
+                    Ok(msg) => {
+                        toasts.show_toned("Syncthing 服务", &msg, "check", 2600, 1);
+                        win.set_syncthing_service_status(SharedString::from(if restart { "启动中…" } else { "未启动" }));
+                        win.set_syncthing_service_tone(if restart { 0 } else { 2 });
+                        win.set_syncthing_status_message(SharedString::from(msg.as_str()));
+                    }
+                    Err(err) => {
+                        toasts.show_toned("Syncthing 服务操作失败", &err, "error", 4600, 2);
+                        win.set_syncthing_status_message(SharedString::from(err.as_str()));
+                    }
+                }
+            }
+        }
+    }
+
+    let due = {
+        let st = state.borrow();
+        st.active_tab
+            && !st.action_busy
+            && st.rx.is_none()
+            && st.next_refresh.map_or(true, |t| Instant::now() >= t)
+    };
+    if due {
+        let input = syncthing_input_from_window(win, base_dir);
+        if !start_syncthing_snapshot(state, input) {
+            state.borrow_mut().next_refresh = Some(Instant::now() + Duration::from_secs(1));
+        }
+    }
+}
+
 fn apply_editor_geometry(window: &EditorWindow, cfg: &AppConfig) {
     let work = toast::screen_work_area();
     let scale = window.window().scale_factor().max(0.5);
@@ -1030,6 +1539,9 @@ fn open_settings_window(
     action: &Rc<Cell<SettingsAction>>,
     kde_state: &Rc<RefCell<KdeDeviceState>>,
     aux: &Rc<RefCell<SettingsAuxState>>,
+    syncthing_page: &Rc<RefCell<SyncthingPageState>>,
+    syncthing: &Rc<RefCell<SyncthingManager>>,
+    self_copied: &Rc<RefCell<Option<String>>>,
     cfg: &Rc<RefCell<AppConfig>>,
     toasts: &Rc<ToastManager>,
     notif_handle: &Rc<NotifWatchHandle>,
@@ -1075,6 +1587,7 @@ fn open_settings_window(
     settings::populate_window(&window, &startup_cfg, tray::autostart_enabled());
     settings::apply_runtime_status(&window, &startup_cfg, &notif_handle.status_text(), notif_handle.status_code());
     reset_kde_state(kde_state);
+    reset_syncthing_page_state(syncthing_page);
     trigger_adb_refresh(&window, aux);
 
     // 底部按钮：取消 / 应用 / 保存
@@ -1201,9 +1714,10 @@ fn open_settings_window(
         });
     }
 
-    // 切换到 KDE Connect 标签页时才异步懒加载设备
+    // 切换到 KDE Connect 标签页时才异步懒加载设备；切到 Syncthing 页时异步读取 REST 状态
     {
         let kde_state = Rc::clone(kde_state);
+        let syncthing_page = Rc::clone(syncthing_page);
         let weak = weak.clone();
         window.on_tab_changed(move |idx| {
             if idx == 4 {
@@ -1212,6 +1726,14 @@ fn open_settings_window(
                     .map(|w| w.get_kdeconnect_cli_path().to_string())
                     .unwrap_or_default();
                 start_kde_load(&kde_state, &weak, false, cli);
+            }
+            let mut st = syncthing_page.borrow_mut();
+            st.active_tab = idx == 5;
+            if idx == 5 {
+                st.next_refresh = Some(Instant::now());
+                if let Some(win) = weak.upgrade() {
+                    win.set_syncthing_status_message(SharedString::from("正在读取 Syncthing 状态…"));
+                }
             }
         });
     }
@@ -1390,6 +1912,648 @@ fn open_settings_window(
         });
     }
 
+    // ── Syncthing 独立设置页回调（所有 REST 调用均投递后台线程） ─────────────
+    {
+        let syncthing = Rc::clone(syncthing);
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        window.on_syncthing_service_start(move || {
+            let Some(win) = weak.upgrade() else { return };
+            if page.borrow().action_busy {
+                return;
+            }
+            let already_running = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .map(|s| s.conn_state == syncthing_api::ServiceConnState::Running)
+                .unwrap_or(false);
+            if already_running {
+                win.set_syncthing_status_message(SharedString::from("Syncthing 已在运行"));
+                return;
+            }
+            sync_syncthing_manager_from_window(&mut syncthing.borrow_mut(), &win);
+            match syncthing.borrow_mut().start() {
+                Ok(()) => {
+                    win.set_syncthing_service_status(SharedString::from("启动中…"));
+                    win.set_syncthing_service_tone(0);
+                    win.set_syncthing_status_message(SharedString::from(
+                        "已拉起本地 syncthing.exe（--no-browser --no-console），等待 Web 接口就绪…",
+                    ));
+                    page.borrow_mut().next_refresh = Some(Instant::now() + Duration::from_millis(650));
+                    toasts.show_toned(
+                        "Syncthing 正在启动",
+                        "已静默拉起本地 syncthing.exe",
+                        "Syncthing",
+                        2000,
+                        0,
+                    );
+                }
+                Err(err) => {
+                    toasts.show_toned("Syncthing 启动失败", &err, "error", 4600, 2);
+                    win.set_syncthing_status_message(SharedString::from(err.as_str()));
+                }
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        let toasts = Rc::clone(toasts);
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_service_stop(move || {
+            let Some(win) = weak.upgrade() else { return };
+            if page.borrow().action_busy {
+                return;
+            }
+            let input = syncthing_input_from_window(&win, &base_dir);
+            win.set_syncthing_busy(true);
+            win.set_syncthing_service_status(SharedString::from("停止中…"));
+            win.set_syncthing_service_tone(0);
+            win.set_syncthing_status_message(SharedString::from("正在请求 Syncthing 优雅退出…"));
+            if !start_syncthing_service_shutdown(&page, input, false) {
+                win.set_syncthing_busy(false);
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let syncthing = Rc::clone(syncthing);
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        let toasts = Rc::clone(toasts);
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_service_restart(move || {
+            let Some(win) = weak.upgrade() else { return };
+            if page.borrow().action_busy {
+                return;
+            }
+            sync_syncthing_manager_from_window(&mut syncthing.borrow_mut(), &win);
+            let input = syncthing_input_from_window(&win, &base_dir);
+            win.set_syncthing_busy(true);
+            win.set_syncthing_service_status(SharedString::from("重启中…"));
+            win.set_syncthing_service_tone(0);
+            win.set_syncthing_status_message(SharedString::from("正在重启 Syncthing…"));
+            if !start_syncthing_service_shutdown(&page, input, true) {
+                win.set_syncthing_busy(false);
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_service_refresh(move || {
+            let Some(win) = weak.upgrade() else { return };
+            {
+                let mut st = page.borrow_mut();
+                if st.action_busy {
+                    return;
+                }
+                st.seq = st.seq.wrapping_add(1);
+                st.rx = None;
+                st.next_refresh = Some(Instant::now());
+            }
+            win.set_syncthing_status_message(SharedString::from("正在刷新 Syncthing 状态…"));
+            let input = syncthing_input_from_window(&win, &base_dir);
+            start_syncthing_snapshot(&page, input);
+        });
+    }
+    {
+        let syncthing = Rc::clone(syncthing);
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        let toasts = Rc::clone(toasts);
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_open_web(move || {
+            let Some(win) = weak.upgrade() else { return };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            let endpoint = syncthing_api::resolve_endpoint(&input);
+            let url = endpoint.base_url.clone();
+            if syncthing_api::is_web_reachable(&url) {
+                if let Err(err) = syncthing::open_web_console(&url) {
+                    toasts.show_toned("打开 Syncthing 管理页失败", &err, "error", 3600, 2);
+                }
+                return;
+            }
+            sync_syncthing_manager_from_window(&mut syncthing.borrow_mut(), &win);
+            match syncthing.borrow_mut().start() {
+                Ok(()) => {
+                    win.set_syncthing_service_status(SharedString::from("启动中…"));
+                    win.set_syncthing_service_tone(0);
+                    win.set_syncthing_status_message(SharedString::from(
+                        "正在启动本地 syncthing.exe，Web 接口就绪后自动打开管理页…",
+                    ));
+                    page.borrow_mut().next_refresh = Some(Instant::now() + Duration::from_millis(650));
+                    let url_for_thread = url.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("syncthing-open-web".to_string())
+                        .spawn(move || {
+                            let deadline = Instant::now() + Duration::from_millis(5000);
+                            while Instant::now() < deadline {
+                                if syncthing_api::is_web_reachable(&url_for_thread) {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(150));
+                            }
+                            let _ = syncthing::open_web_console(&url_for_thread);
+                        });
+                }
+                Err(err) => {
+                    toasts.show_toned("Syncthing 未运行", &err, "error", 4200, 2);
+                    win.set_syncthing_status_message(SharedString::from(err.as_str()));
+                }
+            }
+        });
+    }
+    {
+        let self_copied = Rc::clone(self_copied);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        window.on_syncthing_copy_device_id(move || {
+            let Some(win) = weak.upgrade() else { return };
+            let id = win.get_syncthing_device_id().to_string();
+            copy_history_text(&id, "已复制 Syncthing Device ID", &self_copied, &toasts);
+        });
+    }
+    {
+        let weak = weak.clone();
+        window.on_browse_syncthing_home(move || {
+            if let Some(path) = pick_folder_dialog() {
+                if let Some(win) = weak.upgrade() {
+                    win.set_syncthing_home_dir(SharedString::from(path));
+                }
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        window.on_syncthing_folder_add(move || {
+            let Some(win) = weak.upgrade() else { return };
+            {
+                let mut st = page.borrow_mut();
+                st.folder_auto_id = true;
+                st.share_choices = build_share_choices(st.snapshot.as_ref(), None);
+                push_share_devices_model(&win, &st);
+            }
+            win.set_syncthing_folder_editing(false);
+            win.set_syncthing_folder_edit_id(SharedString::from(""));
+            win.set_syncthing_folder_form_title(SharedString::from("添加同步文件夹"));
+            win.set_syncthing_folder_label(SharedString::from(""));
+            win.set_syncthing_folder_id(SharedString::from(""));
+            win.set_syncthing_folder_path(SharedString::from(""));
+            win.set_syncthing_folder_type_index(0);
+            win.set_syncthing_folder_fast_preset(true);
+            win.set_syncthing_folder_form_open(true);
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        window.on_syncthing_folder_cancel(move || {
+            page.borrow_mut().folder_auto_id = false;
+            if let Some(win) = weak.upgrade() {
+                win.set_syncthing_folder_form_open(false);
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        window.on_syncthing_folder_browse(move || {
+            if let Some(path) = pick_folder_dialog() {
+                if let Some(win) = weak.upgrade() {
+                    win.set_syncthing_folder_path(SharedString::from(path));
+                }
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        window.on_syncthing_folder_label_edited(move |label| {
+            let Some(win) = weak.upgrade() else { return };
+            let auto = page.borrow().folder_auto_id && !win.get_syncthing_folder_editing();
+            if auto {
+                let id = generate_folder_id(label.as_str());
+                win.set_syncthing_folder_id(SharedString::from(id));
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        window.on_syncthing_folder_id_edited(move |id| {
+            page.borrow_mut().folder_auto_id = id.trim().is_empty();
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        window.on_syncthing_share_toggled(move |idx, selected| {
+            let Some(win) = weak.upgrade() else { return };
+            let mut st = page.borrow_mut();
+            if let Some(choice) = st.share_choices.get_mut(idx.max(0) as usize) {
+                choice.selected = selected;
+            }
+            push_share_devices_model(&win, &st);
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_folder_save(move || {
+            let Some(win) = weak.upgrade() else { return };
+            let editing = win.get_syncthing_folder_editing();
+            let original_id = win.get_syncthing_folder_edit_id().to_string();
+            let id = win.get_syncthing_folder_id().to_string().trim().to_string();
+            let label = win.get_syncthing_folder_label().to_string().trim().to_string();
+            let path = win.get_syncthing_folder_path().to_string().trim().to_string();
+            let type_index = win.get_syncthing_folder_type_index();
+            let fast_preset = win.get_syncthing_folder_fast_preset();
+            if id.is_empty() {
+                toasts.show("无法保存文件夹", "Folder ID 不能为空；可填写显示名称自动生成", "Syncthing", 2800);
+                return;
+            }
+            if path.is_empty() {
+                toasts.show("无法保存文件夹", "请先选择本地同步路径", "Syncthing", 2800);
+                return;
+            }
+            let device_ids: Vec<String> = {
+                let st = page.borrow();
+                st.share_choices
+                    .iter()
+                    .filter(|c| c.selected)
+                    .map(|c| c.device_id.clone())
+                    .collect()
+            };
+            let draft = syncthing_api::SyncthingFolderDraft {
+                editing,
+                original_id,
+                id,
+                label,
+                path,
+                folder_type: syncthing_api::folder_type_str(type_index).to_string(),
+                device_ids,
+                fast_preset,
+            };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::SaveFolder(draft),
+                true,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from("正在保存文件夹配置…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_apply_fast_preset(move || {
+            let Some(win) = weak.upgrade() else { return };
+            let id = win.get_syncthing_folder_edit_id().to_string().trim().to_string();
+            if id.is_empty() {
+                toasts.show("Syncthing", "请先编辑一个已有文件夹", "Syncthing", 2200);
+                return;
+            }
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::ApplyFastPreset(id),
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_folder_fast_preset(true);
+                win.set_syncthing_folder_type_index(0);
+                win.set_syncthing_status_message(SharedString::from(
+                    "正在应用极速双向同步预设（sendreceive · fsWatcherDelayS=1 · 无版本控制）…",
+                ));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_folder_scan(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let target = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.folders.get(idx.max(0) as usize).map(|f| f.id.clone()));
+            let Some(id) = target else { return };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::ScanFolder(id),
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from("正在触发文件夹重扫…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_folder_pause(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let target = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.folders.get(idx.max(0) as usize).map(|f| (f.id.clone(), f.paused)));
+            let Some((id, paused)) = target else { return };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::SetFolderPaused { id, paused: !paused },
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from(if paused {
+                    "正在恢复文件夹同步…"
+                } else {
+                    "正在暂停文件夹同步…"
+                }));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        window.on_syncthing_folder_edit(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let folder = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.folders.get(idx.max(0) as usize).cloned());
+            let Some(folder) = folder else { return };
+            {
+                let mut st = page.borrow_mut();
+                st.folder_auto_id = false;
+                st.share_choices = build_share_choices(st.snapshot.as_ref(), Some(&folder.device_ids));
+                push_share_devices_model(&win, &st);
+            }
+            win.set_syncthing_folder_editing(true);
+            win.set_syncthing_folder_edit_id(SharedString::from(folder.id.as_str()));
+            win.set_syncthing_folder_form_title(SharedString::from(format!("编辑同步文件夹 · {}", folder.label)));
+            win.set_syncthing_folder_id(SharedString::from(folder.id.as_str()));
+            win.set_syncthing_folder_label(SharedString::from(folder.label.as_str()));
+            win.set_syncthing_folder_path(SharedString::from(folder.path.as_str()));
+            win.set_syncthing_folder_type_index(folder.type_code);
+            win.set_syncthing_folder_fast_preset(folder.preset_ok);
+            win.set_syncthing_folder_form_open(true);
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_confirm_accepted(move |kind, id| {
+            let Some(win) = weak.upgrade() else { return };
+            let id = id.to_string();
+            if id.trim().is_empty() {
+                return;
+            }
+            let cmd = if kind == 2 {
+                syncthing_api::SyncthingCommand::RemoveDevice(id)
+            } else {
+                syncthing_api::SyncthingCommand::RemoveFolder(id)
+            };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(&page, input, cmd, false) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from("正在更新 Syncthing 配置…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    window.on_syncthing_confirm_cancelled(move || {});
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_add_device(move || {
+            let Some(win) = weak.upgrade() else { return };
+            let device_id = win.get_syncthing_new_device_id().to_string().trim().to_string();
+            let name = win.get_syncthing_new_device_name().to_string().trim().to_string();
+            if device_id.is_empty() {
+                toasts.show("无法添加设备", "请填写 Syncthing Device ID", "Syncthing", 2600);
+                return;
+            }
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::AddDevice { device_id, name },
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_new_device_id(SharedString::from(""));
+                win.set_syncthing_new_device_name(SharedString::from(""));
+                win.set_syncthing_status_message(SharedString::from("正在添加已配对设备…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_pending_device_accept(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let target = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.pending_devices.get(idx.max(0) as usize).cloned());
+            let Some(p) = target else { return };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::AcceptPendingDevice {
+                    device_id: p.device_id,
+                    name: p.name,
+                    address: p.address,
+                },
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from("正在接受设备配对请求…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_pending_device_ignore(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let target = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.pending_devices.get(idx.max(0) as usize).map(|p| p.device_id.clone()));
+            let Some(id) = target else { return };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::IgnorePendingDevice(id),
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from("正在忽略待确认设备请求…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let weak = weak.clone();
+        window.on_syncthing_pending_folder_path_edited(move |idx, path| {
+            let key = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.pending_folders.get(idx.max(0) as usize).map(|p| p.key()));
+            let Some(key) = key else {
+                let _ = weak.upgrade();
+                return;
+            };
+            page.borrow_mut().pending_paths.insert(key, path.to_string());
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let syncthing = Rc::clone(syncthing);
+        let weak = weak.clone();
+        window.on_syncthing_pending_folder_browse(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let target = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.pending_folders.get(idx.max(0) as usize).map(|p| p.key()));
+            let Some(key) = target else { return };
+            if let Some(path) = pick_folder_dialog() {
+                {
+                    let mut st = page.borrow_mut();
+                    st.pending_paths.insert(key, path);
+                }
+                let running = syncthing.borrow_mut().is_running();
+                let st = page.borrow();
+                push_syncthing_snapshot(&win, &st, running, true);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_pending_folder_accept(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let target = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.pending_folders.get(idx.max(0) as usize).cloned());
+            let Some(p) = target else { return };
+            let key = p.key();
+            let path = {
+                let st = page.borrow();
+                st.pending_paths
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| p.default_path.clone())
+            };
+            if path.trim().is_empty() {
+                toasts.show("无法接受文件夹共享", "请先为该文件夹选择本地保存路径", "Syncthing", 3000);
+                return;
+            }
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::AcceptPendingFolder {
+                    device_id: p.device_id,
+                    folder_id: p.folder_id,
+                    label: p.label,
+                    path,
+                },
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from("正在接受文件夹共享请求并套用极速双向同步…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_pending_folder_ignore(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let target = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.pending_folders.get(idx.max(0) as usize).map(|p| (p.device_id.clone(), p.folder_id.clone())));
+            let Some((device_id, folder_id)) = target else { return };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::IgnorePendingFolder { device_id, folder_id },
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from("正在忽略待接收文件夹请求…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+
     // 原生标题栏关闭按钮：拦截并交由 poll_timer 销毁窗口
     {
         let close_flag = Rc::clone(close_flag);
@@ -1455,9 +2619,11 @@ fn apply_settings_change(
 
     history.borrow_mut().set_max_items(new_cfg.history_max_items);
     toasts.update_settings(settings::toast_settings_from_config(&new_cfg));
-    syncthing.borrow_mut().set_paths(
+    syncthing.borrow_mut().set_options(
         new_cfg.syncthing_exe_path.clone(),
+        new_cfg.syncthing_home_dir.clone(),
         new_cfg.syncthing_web_url.clone(),
+        new_cfg.syncthing_api_key.clone(),
     );
     // WinRT 监听应用列表即时生效
     notif_handle.set_watched_apps(new_cfg.watched_apps.clone());
@@ -1969,6 +3135,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         startup.syncthing_exe_path.clone(),
         startup.syncthing_web_url.clone(),
     )));
+    syncthing.borrow_mut().set_options(
+        startup.syncthing_exe_path.clone(),
+        startup.syncthing_home_dir.clone(),
+        startup.syncthing_web_url.clone(),
+        startup.syncthing_api_key.clone(),
+    );
     if startup.auto_start_syncthing {
         if let Err(err) = syncthing.borrow_mut().start() {
             toasts.show_toned("Syncthing 自动启动失败", &err, "error", 4200, 2);
@@ -1988,6 +3160,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings_action = Rc::new(Cell::new(SettingsAction::None));
     let kde_state: Rc<RefCell<KdeDeviceState>> = Rc::new(RefCell::new(KdeDeviceState::default()));
     let settings_aux: Rc<RefCell<SettingsAuxState>> = Rc::new(RefCell::new(SettingsAuxState::default()));
+    let syncthing_page: Rc<RefCell<SyncthingPageState>> = Rc::new(RefCell::new(SyncthingPageState::default()));
 
     // 按需剪贴板编辑窗口（首次点击剪贴板卡片/历史剪贴板条目时创建，关闭即销毁）
     let editor_window: Rc<RefCell<Option<EditorWindow>>> = Rc::new(RefCell::new(None));
@@ -2046,6 +3219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let poll_settings_action = Rc::clone(&settings_action);
     let poll_kde_state = Rc::clone(&kde_state);
     let poll_settings_aux = Rc::clone(&settings_aux);
+    let poll_syncthing_page = Rc::clone(&syncthing_page);
     let poll_notif_handle = Rc::clone(&notif_handle);
     let poll_editor_window = Rc::clone(&editor_window);
     let poll_editor_close = Rc::clone(&editor_close);
@@ -2131,6 +3305,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             Ok(new_cfg) => {
                                 app_tray.sync_from_config(&new_cfg);
                                 adb_next_refresh = 0;
+                                poll_syncthing_page.borrow_mut().next_refresh = Some(Instant::now());
                                 window.set_scrcpy_args_text(SharedString::from(new_cfg.scrcpy_args.as_str()));
                                 let actual_autostart = tray::autostart_enabled();
                                 app_tray.autostart.set_checked(actual_autostart);
@@ -2300,6 +3475,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     poll_kde_load(&poll_kde_state, Some(win));
                 }
             }
+            // 0.22 Syncthing 独立页：后台快照 / 修改动作 / 服务停止结果轮询与定时刷新
+            {
+                let guard = poll_settings_window.borrow();
+                poll_syncthing_ui(
+                    &poll_syncthing_page,
+                    guard.as_ref(),
+                    &poll_syncthing,
+                    &poll_toasts,
+                    &poll_base_dir,
+                );
+            }
             // 0.25 设置页 ADB 设备异步刷新结果 & 通知权限状态实时同步
             {
                 let incoming = {
@@ -2415,6 +3601,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &poll_settings_action,
                         &poll_kde_state,
                         &poll_settings_aux,
+                        &poll_syncthing_page,
+                        &poll_syncthing,
+                        &poll_self_copied,
                         &poll_cfg,
                         &poll_toasts,
                         &poll_notif_handle,
@@ -3010,6 +4199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 reset_kde_state(&poll_kde_state);
                 *poll_settings_aux.borrow_mut() = SettingsAuxState::default();
+                reset_syncthing_page_state(&poll_syncthing_page);
                 theme::trim_working_set();
             }
         },

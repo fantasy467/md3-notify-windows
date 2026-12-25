@@ -79,10 +79,13 @@
 - 发送瞬间立即弹出常驻 MD3E 形变加载卡片（文件名+大小），后台线程执行发送；完成后同一卡片原地过渡为绿色成功卡片或红色错误卡片，不伪造进度百分比。
 - 设置页「KDE Connect」设备下拉切换到该页时才异步懒加载，兼容 Store 版 `WindowsApps` 路径。
 
-### 5) 外部工具：Syncthing / Sunshine
+### 5) 外部工具：Syncthing 独立设置页 / Sunshine
 
 - 托盘新增统一 `外部工具` 子菜单，集中管理 Syncthing 与 Sunshine。
-- **Syncthing**：静默启动/关闭本地现有 `syncthing.exe`（`--no-browser --no-console` + `CREATE_NO_WINDOW`），沿用原有配置目录与设备配对；支持启动/停止、打开 Web 控制台；Web 未就绪时先尝试拉起并等待端口，失败弹出明确错误卡片；退出时优先 REST API 优雅关闭；自动查找程序目录、PATH、SyncTrayzor 常见目录；完整版已内置 Syncthing。
+- **Syncthing 独立设置页（设置窗口第 6 个标签页）**：直连本地 Syncthing REST API（后台线程异步请求，不阻塞 UI），自动读取 `config.xml` 中的 API Key 与监听地址，也支持手动填写 API Key 覆盖；展示运行状态并提供启动 / 停止 / 重启 / 刷新 / 打开 Web 管理页备用入口，展示本机 Device ID 并一键复制；新增配置字段 `SyncthingHomeDir`（`--home`）、`SyncthingApiKey`（可选覆盖），与既有 `SyncthingExePath` / `SyncthingWebUrl` / `AutoStartSyncthing` 一并集中在本页。
+- **同步文件夹管理**：列表展示名称、Folder ID、本地路径、同步类型、实时状态（空闲 / 同步中 / 已暂停 / 异常）与已共享设备；支持立即重扫、暂停 / 恢复、编辑、移除（二次确认，仅从 Syncthing 配置移出，绝不删除磁盘文件）；添加 / 编辑表单支持目录浏览、自动生成 Folder ID、同步类型与共享设备勾选；默认勾选并套用「极速双向同步」预设（`type=sendreceive`、`fsWatcherEnabled=true`、`fsWatcherDelayS=1`、`ignoreDelete=false`、`versioning.type=""`），编辑已有文件夹时提供「一键应用极速双向同步」。
+- **设备与待处理请求**：已配对设备实时在线 / 离线，支持新增 / 移除；待确认的新设备配对请求与待接收的文件夹共享请求直接显示在页内，支持一键接受（接受文件夹时选择本地路径并默认套用极速预设）或忽略。
+- **Syncthing 托管**：静默启动/关闭本地现有 `syncthing.exe`（`--no-browser --no-console` + `CREATE_NO_WINDOW`），支持 `--home` 数据/配置目录，沿用原有配置目录与设备配对；Web 未就绪时先尝试拉起并等待端口，失败弹出明确错误卡片；退出时优先 REST API 优雅关闭；自动查找程序目录、PATH、SyncTrayzor 常见目录；完整版已内置 Syncthing。
 - **Sunshine**：探测 `SunshineService` 状态（运行中/已停止/已暂停/切换中/未安装/未知），支持打开 Web 控制台与启动/停止/重启服务；仅点击服务控制时通过 `ShellExecuteW("runas")` 提权，主程序不常驻管理员权限。
 
 ### 6) 定时关机与倒计时悬浮胶囊
@@ -90,7 +93,7 @@
 - 托盘「定时关机」子菜单：1 / 5 / 15 / 30分钟、1 / 2小时、立即关机（带确认框）、取消关机。
 - 可拖动无边框悬浮胶囊实时显示倒计时并带取消按钮；托盘菜单标题同步剩余时间；最后60秒弹出提醒卡片；退出/重启/取消时清理干净，不遗留系统关机计划。
 
-### 7) 5标签页 MD3 设置窗口
+### 7) 6标签页 MD3 设置窗口
 
 - 按需创建、关闭销毁；支持拖动边缘缩放并记住大小；底部「取消 / 应用（生效不关窗）/ 保存（生效并关闭）」。
 - `投屏` / `画质与控制` / `通知卡片` / `应用与跳转` / `KDE Connect` 5个标签页覆盖全部配置；监控目录多行输入框自动增高并支持原生文件夹选择框；ADB 设备自动刷新；开机自启与托盘双向同步。

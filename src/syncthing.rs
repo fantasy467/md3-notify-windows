@@ -16,7 +16,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub struct SyncthingManager {
     base_dir: PathBuf,
     exe_path_setting: String,
+    home_dir_setting: String,
     web_url: String,
+    api_key_override: String,
     child: Option<Child>,
 }
 
@@ -30,7 +32,9 @@ impl SyncthingManager {
         Self {
             base_dir,
             exe_path_setting,
+            home_dir_setting: String::new(),
             web_url,
+            api_key_override: String::new(),
             child: None,
         }
     }
@@ -39,9 +43,17 @@ impl SyncthingManager {
         &self.web_url
     }
 
-    /// 设置窗口「应用」后更新路径与 Web 地址（不打断已拉起的子进程）
-    pub fn set_paths(&mut self, exe_path_setting: String, web_url: String) {
+    /// 设置窗口「应用」后更新可执行文件 / `--home` 目录 / Web 地址 / API Key（不打断已拉起的子进程）
+    pub fn set_options(
+        &mut self,
+        exe_path_setting: String,
+        home_dir_setting: String,
+        web_url: String,
+        api_key_override: String,
+    ) {
         self.exe_path_setting = exe_path_setting;
+        self.home_dir_setting = home_dir_setting.trim().to_string();
+        self.api_key_override = api_key_override.trim().to_string();
         let trimmed = web_url.trim();
         self.web_url = if trimmed.is_empty() {
             "http://127.0.0.1:8384".to_string()
@@ -164,7 +176,11 @@ impl SyncthingManager {
         // 沿用用户原有 Syncthing 配置目录与设备配对：
         // 默认目录（%LOCALAPPDATA%\Syncthing）存在配置时直接沿用；
         // 若配置在 SyncTrayzor / 程序目录等非默认位置，则显式 --home 指向该目录。
-        if let Some(home_dir) = self.detect_existing_home_dir() {
+        let configured_home = self.home_dir_setting.trim();
+        if !configured_home.is_empty() {
+            // 用户显式指定 --home：严格沿用该目录（只读配置 / 读写 Syncthing 自身配置，绝不清理目录）
+            cmd.arg(format!("--home={}", configured_home));
+        } else if let Some(home_dir) = self.detect_existing_home_dir() {
             cmd.arg(format!("--home={}", home_dir.display()));
         }
         cmd.stdin(Stdio::null())
@@ -253,6 +269,16 @@ impl SyncthingManager {
         self.stop();
     }
 
+    /// 外部已通过 REST `/rest/system/shutdown` 优雅关闭后调用：只做不阻塞的收尾，
+    /// 若子进程仍在（未在超时内退出）再强制结束，避免在 UI 线程重复 HTTP 等待。
+    pub fn reap_or_kill_owned(&mut self) {
+        self.refresh();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
     /// 探测用户已有的 Syncthing 配置目录：若默认 `%LOCALAPPDATA%\Syncthing` 有 config.xml，
 /// 返回 None（不传 `--home`，沿用默认）；否则在 SyncTrayzor / 程序目录等候选位置中查找。
     fn detect_existing_home_dir(&self) -> Option<PathBuf> {
@@ -277,8 +303,11 @@ impl SyncthingManager {
             .find(|dir| dir.join("config.xml").is_file())
     }
 
-    /// 读取用户原有 Syncthing `config.xml` 中的 `<apikey>`（只读，不修改配置）。
+    /// 读取用户原有 Syncthing `config.xml` 中的 `<apikey>`（只读，不修改配置）；手动填写优先。
     fn find_api_key(&self) -> Option<String> {
+        if !self.api_key_override.trim().is_empty() {
+            return Some(self.api_key_override.trim().to_string());
+        }
         for path in self.config_xml_candidates() {
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
@@ -291,7 +320,17 @@ impl SyncthingManager {
     }
 
     fn config_xml_candidates(&self) -> Vec<PathBuf> {
-        let mut candidates = vec![self.base_dir.join("config.xml")];
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        let configured_home = self.home_dir_setting.trim();
+        if !configured_home.is_empty() {
+            let p = PathBuf::from(configured_home);
+            if p.is_file() {
+                candidates.push(p);
+            } else {
+                candidates.push(p.join("config.xml"));
+            }
+        }
+        candidates.push(self.base_dir.join("config.xml"));
         if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
             candidates.push(PathBuf::from(local_appdata).join("Syncthing").join("config.xml"));
         }

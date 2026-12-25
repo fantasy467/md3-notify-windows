@@ -21,8 +21,8 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 
 | Edition | Installer | Description |
 | --- | --- | --- |
-| Full | `MD3Notify-Rust-Full-Setup-v2.1.1.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
-| Slim | `MD3Notify-Rust-Slim-Setup-v2.1.1.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
+| Full | `MD3Notify-Rust-Full-Setup-v2.2.0.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
+| Slim | `MD3Notify-Rust-Slim-Setup-v2.2.0.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
 
 - Installs to `%LOCALAPPDATA%\MD3Notify` by default, no administrator rights required, Simplified Chinese setup wizard.
 - Both editions share the same AppId and install directory, so they upgrade and switch in place. Installing Slim over Full automatically removes the bundled `scrcpy\` folder and `syncthing.exe`.
@@ -104,7 +104,9 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 - Instantly shows a sticky MD3E morph-loading card with filename and size while a background thread shares the file; the same card transitions to a green success card or red error card — no fake percentage.
 - The KDE Connect tab lazily loads devices asynchronously only when opened (compatible with Store `WindowsApps` paths), with manual refresh, Device ID / display name and send-card duration settings.
 
-### External tools: Syncthing / Sunshine
+### External tools: dedicated Syncthing settings page / Sunshine
+
+- **Dedicated Syncthing settings page** (6th Settings tab): talks directly to the local Syncthing REST API, auto-reads the API key and listen address from `config.xml` (with an optional manual API-key override); all HTTP requests run on background threads without blocking the UI. Shows live status (Running / Not running / Connection failed) with Start / Stop / Restart / Refresh / Open Web UI, displays the local Device ID with one-click copy, lists sync folders (label, folder ID, path, type, live state: Idle / Syncing / Paused / Error, shared devices) with Rescan, Pause / Resume, Edit and Remove (confirmation required; removes config only and never deletes disk files). Add/Edit folder lets you pick a local directory, auto-generate or edit the Folder ID, choose the sync type and paired devices to share with, and defaults to the Fast bidirectional sync preset (`sendreceive`, `fsWatcherEnabled=true`, `fsWatcherDelayS=1`, `ignoreDelete=false`, `versioning.type=""`), plus a one-click Apply Fast Preset button when editing. Paired devices show live online/offline state with add/remove; pending device pairing and folder sharing requests appear inline with one-click Accept (choose local path first; fast preset applied) or Ignore.
 
 - Tray **外部工具 (External tools)** submenu groups third-party integrations: Syncthing and Sunshine.
 - **Syncthing**: does not reimplement sync; silently starts/stops the user's local `syncthing.exe` with `--no-browser --no-console` and `CREATE_NO_WINDOW`, preserving existing config directory and device pairings. Supports Start/Stop Syncthing and Open Syncthing console; opening the console starts Syncthing if needed and waits for the web port, showing a clear error card on failure; graceful shutdown via local REST API on exit with forced fallback.
@@ -120,9 +122,9 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 ### Settings window
 
 - Created on demand from tray **设置...** and destroyed on close for low memory — never pre-warmed.
-- Five tabs: **Mirroring**, **Video & Control**, **Notification Cards**, **Apps & Actions**, **KDE Connect**, covering every config option; resizable by window border and remembers window size.
+- Six tabs: **Mirroring**, **Video & Control**, **Notification Cards**, **Apps & Actions**, **KDE Connect**, **Syncthing**, covering every config option; resizable by window border and remembers window size.
 - Bottom actions: **Cancel**, **Apply** (save and take effect without closing), **Save** (save and close).
-- Includes primary serial + ADB device dropdown/refresh, auto-open, multi-device toggle, scrcpy/adb paths, common mirroring flags, render driver / bitrate hint, toast timings/sounds, history limit, watched apps, watched folders (native folder picker + auto-growing multiline path editor), Telegram/SyncTrayzor/Syncthing paths and web URL, Syncthing auto-start, KDE device selection, Follow system font, preview other notification and preview send-file animation, etc.
+- Includes primary serial + ADB device dropdown/refresh, auto-open, multi-device toggle, scrcpy/adb paths, common mirroring flags, render driver / bitrate hint, toast timings/sounds, history limit, watched apps, watched folders (native folder picker + auto-growing multiline path editor), Telegram/SyncTrayzor paths, KDE device selection, the dedicated Syncthing page (paths / home dir / web URL / API key / auto-start / folder and device management), Follow system font, preview other notification and preview send-file animation, etc.
 - Changes persist to `md3_config.json`; auto-start state is synced both ways with the tray item (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
 
 ### Tray menu and everyday behavior
@@ -178,7 +180,9 @@ Key configuration fields (Settings and `src/config.rs` are authoritative):
 | `WatchFolders` | `[]` | Monitored folders |
 | `WatchedApps` | `["KDE Connect","kdeconnect","AyuGram","Telegram","SyncTrayzor"]` | Apps whose system notifications are captured |
 | `SyncthingExePath` | `""` | Custom syncthing.exe path; empty auto-detects |
-| `SyncthingWebUrl` | `"http://127.0.0.1:8384"` | Syncthing web console URL |
+| `SyncthingWebUrl` | `"http://127.0.0.1:8384"` | Syncthing web / REST URL; when empty or default, auto-reads the listen address from `config.xml` |
+| `SyncthingHomeDir` | `""` | Optional `--home` data/config directory; empty auto-detects `%LOCALAPPDATA%\Syncthing` etc. |
+| `SyncthingApiKey` | `""` | Optional REST API key override; empty auto-reads `<apikey>` from `config.xml` (never logged) |
 | `AutoStartSyncthing` | `false` | Start Syncthing on launch |
 | `FollowSystemFont` | `false` | Follow system UI font (restart required) |
 | `ThemeMode` | `"system"` | `system` / `light` / `dark` |
@@ -193,7 +197,7 @@ Key configuration fields (Settings and `src/config.rs` are authoritative):
 - Cross-check: `cargo check --offline --target x86_64-pc-windows-gnu` (kept at 0 warnings).
 - Slint UI lives in `ui/`, tokens and shared components under `ui/theme/` and `ui/components/`. Slint builds with femtovg by default and also bundles the software renderer (`SLINT_BACKEND=software` switches at runtime to save GPU driver memory).
 - `.github/workflows/build-rust.yml` builds on pushes to `feat/rust-rewrite` / `main` and uploads the `md3-notify-rust-windows-x64` artifact.
-- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.1.1`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
+- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.2.0`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
 - Full module notes, changelog and build switches are kept in [README.rust.md](README.rust.md).
 
 ## Uninstall

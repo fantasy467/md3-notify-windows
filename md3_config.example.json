@@ -22,5 +22,9 @@
   "_说明_ClipSoundEnabled": "剪贴板更新是否播放提示音（默认 false 避免频繁响）",
   "ClipSoundEnabled": false,
   "_说明_NotifSoundFile": "自定义 .wav 提示音文件名（相对当前目录）或完整路径，留空使用系统默认提示音",
-  "NotifSoundFile": "pixel_warm_soft.wav"
+  "NotifSoundFile": "pixel_warm_soft.wav",
+  "_说明_SyncthingHomeDir": "可选 --home 数据/配置目录；留空自动识别 %LOCALAPPDATA%\\Syncthing 等",
+  "SyncthingHomeDir": "",
+  "_说明_SyncthingApiKey": "可选 REST API Key 覆盖；留空自动读取 config.xml 的 <apikey>，不会写入日志",
+  "SyncthingApiKey": ""
 }

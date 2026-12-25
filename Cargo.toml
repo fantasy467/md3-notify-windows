@@ -1,6 +1,6 @@
 [package]
 name = "md3-notify"
-version = "2.1.1"
+version = "2.2.0"
 edition = "2024"
 description = "Lightweight native Windows Material Design 3 notification & companion tool (Rust + Slint + windows-rs, no WebView)"
 

@@ -12,6 +12,50 @@ import { MdExpressiveLoader } from "components/loading_indicator.slint";
 import { MdStateLayer } from "components/state_layer.slint";
 import { MdIcon } from "components/icon.slint";
 
+export struct SyncthingFolderItem {
+    id: string,
+    label: string,
+    path: string,
+    type-label: string,
+    type-code: int,
+    state-label: string,
+    state-tone: int,
+    paused: bool,
+    devices-label: string,
+    preset-ok: bool,
+}
+
+export struct SyncthingDeviceItem {
+    device-id: string,
+    name: string,
+    status-label: string,
+    online: bool,
+    is-self: bool,
+    status-tone: int,
+}
+
+export struct SyncthingPendingDeviceItem {
+    device-id: string,
+    name: string,
+    address: string,
+    time: string,
+}
+
+export struct SyncthingPendingFolderItem {
+    device-id: string,
+    folder-id: string,
+    label: string,
+    offered-by: string,
+    offered-name: string,
+    local-path: string,
+}
+
+export struct SyncthingShareItem {
+    device-id: string,
+    name: string,
+    selected: bool,
+}
+
 // 桌面紧凑设置窗口：默认 640x560（min 580x480），5 标签页、纯白无框极轻分组样式。
 // 普通文本不写 font-family，统一由 Window.default-font-family: Theme.font-family 根入口继承。
 
@@ -554,6 +598,344 @@ component ThemeColorRow inherits Rectangle {
     }
 }
 
+component SyncthingServiceRow inherits Rectangle {
+    in property <string> status: "未检测";
+    in property <int> tone: 0;
+    in property <string> message: "";
+    in property <bool> busy: false;
+    callback start-clicked();
+    callback stop-clicked();
+    callback restart-clicked();
+    callback refresh-clicked();
+    callback open-web-clicked();
+
+    property <color> dot-color: root.tone == 1 ? Theme.primary
+        : root.tone == 3 ? Theme.error
+        : root.tone == 2 ? Theme.on-surface-variant
+        : Theme.outline;
+
+    horizontal-stretch: 1;
+    height: 92px;
+    background: Theme.card-bg;
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+    border-bottom-left-radius: 4px;
+    border-bottom-right-radius: 4px;
+    border-width: 0px;
+    clip: true;
+
+    VerticalLayout {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: root.dot-color;
+            }
+            LabelText { text: "Syncthing 服务"; horizontal-stretch: 1; }
+            SmallText { text: root.status; }
+            if root.busy : MdExpressiveLoader {
+                busy: true;
+                width: 22px;
+                height: 22px;
+                clip: true;
+            }
+            SmallBtn { width: 50px; label: "启动"; enabled: !root.busy; clicked => { root.start-clicked(); } }
+            SmallBtn { width: 50px; label: "停止"; enabled: !root.busy; clicked => { root.stop-clicked(); } }
+            SmallBtn { width: 50px; label: "重启"; enabled: !root.busy; clicked => { root.restart-clicked(); } }
+            SmallBtn { width: 50px; label: "刷新"; enabled: !root.busy; clicked => { root.refresh-clicked(); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            SubText { horizontal-stretch: 1; text: root.message; }
+            SmallBtn { width: 112px; label: "打开 Web 管理页"; clicked => { root.open-web-clicked(); } }
+        }
+    }
+}
+
+component SyncthingFolderCard inherits Rectangle {
+    in property <string> folder-id: "";
+    in property <string> label: "";
+    in property <string> path: "";
+    in property <string> type-label: "";
+    in property <string> state-label: "";
+    in property <int> state-tone: 0;
+    in property <bool> paused: false;
+    in property <string> devices-label: "";
+    in property <bool> preset-ok: false;
+    in property <bool> enabled: true;
+    callback scan-clicked();
+    callback pause-clicked();
+    callback edit-clicked();
+    callback remove-clicked();
+
+    property <color> state-color: root.state-tone == 3 ? Theme.error
+        : root.state-tone == 1 ? Theme.primary
+        : Theme.on-surface-variant;
+    property <color> state-bg: root.state-tone == 3 ? Theme.error-container
+        : root.state-tone == 1 ? Theme.primary-container
+        : Theme.secondary-container;
+
+    horizontal-stretch: 1;
+    height: body.preferred-height + 20px;
+    background: Theme.card-bg;
+    border-radius: 8px;
+    border-width: 0px;
+    clip: true;
+
+    body := VerticalLayout {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        spacing: 5px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Theme.secondary-container;
+
+                MdIcon {
+                    x: 8px; y: 8px;
+                    width: 20px; height: 20px;
+                    name: "folder";
+                    icon-size: 20px;
+                    icon-color: Theme.on-secondary-container;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+
+                    LabelText { text: root.label; horizontal-stretch: 1; }
+                    if root.preset-ok : SmallText { text: "极速预设"; color: Theme.primary; }
+                    Rectangle {
+                        height: 22px;
+                        width: state-text.preferred-width + 16px;
+                        border-radius: 11px;
+                        background: root.state-bg;
+
+                        state-text := SmallText {
+                            x: 8px;
+                            y: 0px;
+                            height: 22px;
+                            text: root.state-label;
+                            color: root.state-color;
+                        }
+                    }
+                }
+                SubText { text: root.folder-id + " · " + root.type-label; }
+            }
+        }
+
+        SubText { text: root.path; }
+        SubText { text: "共享设备：" + root.devices-label; }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            cross-axis-alignment: center;
+
+            SmallBtn { width: 66px; label: "立即重扫"; enabled: root.enabled; clicked => { root.scan-clicked(); } }
+            SmallBtn { width: 66px; label: root.paused ? "恢复同步" : "暂停同步"; enabled: root.enabled; clicked => { root.pause-clicked(); } }
+            SmallBtn { width: 52px; label: "编辑"; enabled: root.enabled; clicked => { root.edit-clicked(); } }
+            SmallBtn { width: 52px; label: "移除"; enabled: root.enabled; clicked => { root.remove-clicked(); } }
+        }
+    }
+}
+
+component SyncthingDeviceCard inherits Rectangle {
+    in property <string> device-id: "";
+    in property <string> name: "";
+    in property <string> status-label: "";
+    in property <int> status-tone: 0;
+    in property <bool> is-self: false;
+    in property <bool> enabled: true;
+    callback remove-clicked();
+
+    property <color> dot-color: root.status-tone == 1 ? Theme.primary
+        : root.status-tone == 2 ? Theme.on-surface-variant
+        : Theme.outline;
+
+    horizontal-stretch: 1;
+    height: 58px;
+    background: Theme.card-bg;
+    border-radius: 8px;
+    border-width: 0px;
+    clip: true;
+
+    HorizontalLayout {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 24px;
+        height: root.height;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: root.dot-color;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+                LabelText { text: root.name; horizontal-stretch: 1; }
+                if root.is-self && root.name != "本机" : SmallText { text: "本机"; color: Theme.primary; }
+            }
+            SubText { text: root.device-id; }
+        }
+        SmallText { text: root.status-label; }
+        if !root.is-self : SmallBtn {
+            width: 52px;
+            label: "移除";
+            enabled: root.enabled;
+            clicked => { root.remove-clicked(); }
+        }
+    }
+}
+
+component SyncthingPendingDeviceCard inherits Rectangle {
+    in property <string> device-id: "";
+    in property <string> name: "";
+    in property <string> address: "";
+    in property <bool> enabled: true;
+    callback accept-clicked();
+    callback ignore-clicked();
+
+    horizontal-stretch: 1;
+    height: 64px;
+    background: Theme.card-bg;
+    border-radius: 8px;
+    border-width: 0px;
+    clip: true;
+
+    HorizontalLayout {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 24px;
+        height: root.height;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            background: Theme.tertiary-container;
+
+            MdIcon {
+                x: 8px; y: 8px;
+                width: 20px; height: 20px;
+                name: "phone";
+                icon-size: 20px;
+                icon-color: Theme.on-tertiary-container;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+
+            LabelText { text: root.name; }
+            SubText { text: root.device-id + (root.address != "" ? " · " + root.address : ""); }
+        }
+        SmallBtn { width: 52px; label: "接受"; enabled: root.enabled; clicked => { root.accept-clicked(); } }
+        SmallBtn { width: 52px; label: "忽略"; enabled: root.enabled; clicked => { root.ignore-clicked(); } }
+    }
+}
+
+component SyncthingPendingFolderCard inherits Rectangle {
+    in property <string> folder-id: "";
+    in property <string> label: "";
+    in property <string> offered-name: "";
+    in property <string> local-path: "";
+    in property <bool> enabled: true;
+    callback path-edited(string);
+    callback browse-clicked();
+    callback accept-clicked();
+    callback ignore-clicked();
+
+    property <string> path-text: root.local-path;
+    changed local-path => { root.path-text = root.local-path; }
+
+    horizontal-stretch: 1;
+    height: 118px;
+    background: Theme.card-bg;
+    border-radius: 8px;
+    border-width: 0px;
+    clip: true;
+
+    VerticalLayout {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 9px;
+                background: Theme.tertiary-container;
+
+                MdIcon {
+                    x: 7px; y: 7px;
+                    width: 18px; height: 18px;
+                    name: "folder";
+                    icon-size: 18px;
+                    icon-color: Theme.on-tertiary-container;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+
+                LabelText { text: root.label; }
+                SubText { text: root.folder-id + " · 来自 " + root.offered-name; }
+            }
+            SmallBtn { width: 52px; label: "接受"; enabled: root.enabled; clicked => { root.accept-clicked(); } }
+            SmallBtn { width: 52px; label: "忽略"; enabled: root.enabled; clicked => { root.ignore-clicked(); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            cross-axis-alignment: center;
+
+            FieldInput {
+                text <=> root.path-text;
+                placeholder: "选择本地保存路径（默认套用极速双向同步）";
+                edited(t) => { root.path-edited(t); }
+            }
+            SmallBtn { width: 64px; label: "浏览..."; clicked => { root.browse-clicked(); } }
+        }
+    }
+}
+
 export component SettingsWindow inherits Window {
     default-font-family: Theme.font-family;
     title: "MD3 Notify 设置";
@@ -673,6 +1055,36 @@ export component SettingsWindow inherits Window {
     in property <string> sendto-status-text: "正在检测右键「发送到手机」快捷方式…";
     in property <bool> sendto-status-ok: false;
 
+    // ── Syncthing 独立设置页 ───────────────────────────────────────────────
+    in-out property <string> syncthing-home-dir: "";
+    in-out property <string> syncthing-api-key: "";
+    in-out property <string> syncthing-service-status: "未检测";
+    in-out property <int> syncthing-service-tone: 0;
+    in-out property <string> syncthing-status-message: "切换到本页时自动读取 Syncthing 状态";
+    in-out property <bool> syncthing-busy: false;
+    in-out property <string> syncthing-device-id: "";
+    in property <[SyncthingFolderItem]> syncthing-folders: [];
+    in property <[SyncthingDeviceItem]> syncthing-devices: [];
+    in property <[SyncthingPendingDeviceItem]> syncthing-pending-devices: [];
+    in property <[SyncthingPendingFolderItem]> syncthing-pending-folders: [];
+    in-out property <bool> syncthing-folder-form-open: false;
+    in-out property <bool> syncthing-folder-editing: false;
+    in-out property <string> syncthing-folder-edit-id: "";
+    in-out property <string> syncthing-folder-form-title: "添加同步文件夹";
+    in-out property <string> syncthing-folder-id: "";
+    in-out property <string> syncthing-folder-label: "";
+    in-out property <string> syncthing-folder-path: "";
+    in-out property <int> syncthing-folder-type-index: 0;
+    in-out property <bool> syncthing-folder-fast-preset: true;
+    in property <[SyncthingShareItem]> syncthing-share-devices: [];
+    in-out property <string> syncthing-new-device-id: "";
+    in-out property <string> syncthing-new-device-name: "";
+    in-out property <bool> syncthing-confirm-open: false;
+    in-out property <string> syncthing-confirm-title: "";
+    in-out property <string> syncthing-confirm-message: "";
+    in-out property <int> syncthing-confirm-kind: 0;
+    in-out property <string> syncthing-confirm-id: "";
+
     callback apply-clicked();
     callback save-clicked();
     callback cancel-clicked();
@@ -695,6 +1107,33 @@ export component SettingsWindow inherits Window {
     callback follow-system-font-toggled(bool);
     callback theme-mode-changed(int);
     callback theme-preset-changed(int);
+    callback syncthing-service-start();
+    callback syncthing-service-stop();
+    callback syncthing-service-restart();
+    callback syncthing-service-refresh();
+    callback syncthing-open-web();
+    callback syncthing-copy-device-id();
+    callback browse-syncthing-home();
+    callback syncthing-folder-add();
+    callback syncthing-folder-cancel();
+    callback syncthing-folder-browse();
+    callback syncthing-folder-label-edited(string);
+    callback syncthing-folder-id-edited(string);
+    callback syncthing-share-toggled(int, bool);
+    callback syncthing-folder-save();
+    callback syncthing-apply-fast-preset();
+    callback syncthing-folder-scan(int);
+    callback syncthing-folder-pause(int);
+    callback syncthing-folder-edit(int);
+    callback syncthing-confirm-accepted(int, string);
+    callback syncthing-confirm-cancelled();
+    callback syncthing-add-device();
+    callback syncthing-pending-device-accept(int);
+    callback syncthing-pending-device-ignore(int);
+    callback syncthing-pending-folder-path-edited(int, string);
+    callback syncthing-pending-folder-browse(int);
+    callback syncthing-pending-folder-accept(int);
+    callback syncthing-pending-folder-ignore(int);
 
     private property <[string]> render-driver-options: [
         "默认（自动）",
@@ -779,8 +1218,8 @@ export component SettingsWindow inherits Window {
 
                 MdTabBar {
                     show-divider: false;
-                    tabs: ["投屏", "画质与控制", "通知卡片", "应用与跳转", "KDE Connect"];
-                    icons: ["cast", "tune", "bell", "folder", "phone"];
+                    tabs: ["投屏", "画质与控制", "通知卡片", "应用与跳转", "KDE Connect", "Syncthing"];
+                    icons: ["cast", "tune", "bell", "folder", "phone", "link"];
                     current <=> root.current-tab;
                     selected(idx) => { root.tab-changed(idx); }
                 }
@@ -1086,32 +1525,6 @@ export component SettingsWindow inherits Window {
                         }
                     }
 
-                    SettingGroup {
-                        title: "外部工具（Syncthing）";
-                        GroupBox {
-                            SwitchCell {
-                                outer-tl: true;
-                                outer-tr: true;
-                                title: "随主程序启动 Syncthing";
-                                subtitle: "AutoStartSyncthing";
-                                checked <=> root.auto-start-syncthing;
-                            }
-                            PathRow {
-                                title: "syncthing.exe";
-                                subtitle: "留空自动查找";
-                                value <=> root.syncthing-exe-path;
-                                placeholder: "例如 C:\\Program Files\\Syncthing\\syncthing.exe";
-                                browse => { root.browse-syncthing-path(); }
-                            }
-                            FieldRow {
-                                outer-bl: true;
-                                outer-br: true;
-                                title: "管理页地址";
-                                subtitle: "SyncthingWebUrl";
-                                FieldInput { text <=> root.syncthing-web-url; placeholder: "http://127.0.0.1:8384"; }
-                            }
-                        }
-                    }
                 }
 
                 // ── 标签页 2：通知卡片 ────────────────────────────────────
@@ -1534,6 +1947,368 @@ export component SettingsWindow inherits Window {
                         }
                     }
                 }
+
+                // ── 标签页 5：Syncthing（独立设置页：状态 / 文件夹 / 设备 / 待确认请求）──
+                if root.current-tab == 5 : VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+
+                    SettingGroup {
+                        title: "服务状态与路径";
+                        GroupBox {
+                            SyncthingServiceRow {
+                                status: root.syncthing-service-status;
+                                tone: root.syncthing-service-tone;
+                                message: root.syncthing-status-message;
+                                busy: root.syncthing-busy;
+                                start-clicked => { root.syncthing-service-start(); }
+                                stop-clicked => { root.syncthing-service-stop(); }
+                                restart-clicked => { root.syncthing-service-restart(); }
+                                refresh-clicked => { root.syncthing-service-refresh(); }
+                                open-web-clicked => { root.syncthing-open-web(); }
+                            }
+                            ActionRow {
+                                title: "本机 Device ID";
+                                subtitle: root.syncthing-device-id != "" ? root.syncthing-device-id : "连接后自动显示本机 Device ID";
+                                SmallBtn {
+                                    width: 66px;
+                                    label: "复制 ID";
+                                    enabled: root.syncthing-device-id != "";
+                                    clicked => { root.syncthing-copy-device-id(); }
+                                }
+                            }
+                            SwitchCell {
+                                title: "随主程序启动 Syncthing";
+                                subtitle: "AutoStartSyncthing";
+                                checked <=> root.auto-start-syncthing;
+                            }
+                            PathRow {
+                                title: "syncthing.exe";
+                                subtitle: "SyncthingExePath（留空自动）";
+                                value <=> root.syncthing-exe-path;
+                                placeholder: "例如 C:\\Program Files\\Syncthing\\syncthing.exe";
+                                browse => { root.browse-syncthing-path(); }
+                            }
+                            PathRow {
+                                title: "数据/配置目录";
+                                subtitle: "SyncthingHomeDir（--home）";
+                                value <=> root.syncthing-home-dir;
+                                placeholder: "留空自动识别 %LOCALAPPDATA%\\Syncthing";
+                                browse => { root.browse-syncthing-home(); }
+                            }
+                            FieldRow {
+                                title: "Web 管理页地址";
+                                subtitle: "SyncthingWebUrl";
+                                FieldInput { text <=> root.syncthing-web-url; placeholder: "http://127.0.0.1:8384"; }
+                            }
+                            FieldRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "API Key 覆盖";
+                                subtitle: "SyncthingApiKey（可选）";
+                                FieldInput { text <=> root.syncthing-api-key; placeholder: "留空自动读取 config.xml <apikey>"; }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "同步文件夹";
+                        GroupBox {
+                            ActionRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "已配置文件夹（" + root.syncthing-folders.length + "）";
+                                subtitle: "列表实时状态 / 重扫 / 暂停恢复 / 极速双向同步";
+                                SmallBtn {
+                                    width: 96px;
+                                    label: "+ 添加文件夹";
+                                    enabled: !root.syncthing-busy;
+                                    clicked => { root.syncthing-folder-add(); }
+                                }
+                            }
+
+                            if root.syncthing-folders.length == 0 : ActionRow {
+                                title: "暂无同步文件夹";
+                                subtitle: "点击右上角「+ 添加文件夹」创建；默认套用极速双向同步预设";
+                            }
+
+                            for folder[idx] in root.syncthing-folders : SyncthingFolderCard {
+                                folder-id: folder.id;
+                                label: folder.label;
+                                path: folder.path;
+                                type-label: folder.type-label;
+                                state-label: folder.state-label;
+                                state-tone: folder.state-tone;
+                                paused: folder.paused;
+                                devices-label: folder.devices-label;
+                                preset-ok: folder.preset-ok;
+                                enabled: !root.syncthing-busy;
+                                scan-clicked => { root.syncthing-folder-scan(idx); }
+                                pause-clicked => { root.syncthing-folder-pause(idx); }
+                                edit-clicked => { root.syncthing-folder-edit(idx); }
+                                remove-clicked => {
+                                    root.syncthing-confirm-kind = 1;
+                                    root.syncthing-confirm-id = folder.id;
+                                    root.syncthing-confirm-title = "移除同步文件夹？";
+                                    root.syncthing-confirm-message = "仅从 Syncthing 配置中移出「" + folder.label + "」，不会删除磁盘上的任何文件。";
+                                    root.syncthing-confirm-open = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.syncthing-folder-form-open : SettingGroup {
+                        title: root.syncthing-folder-form-title;
+                        GroupBox {
+                            FieldRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "显示名称";
+                                subtitle: "Label，留空时使用 Folder ID";
+                                FieldInput {
+                                    text <=> root.syncthing-folder-label;
+                                    placeholder: "例如 照片 / 工作文档";
+                                    edited(t) => { root.syncthing-folder-label-edited(t); }
+                                }
+                            }
+                            FieldRow {
+                                title: "Folder ID";
+                                subtitle: root.syncthing-folder-editing ? "编辑已有文件夹时 Folder ID 不可修改" : "根据名称自动生成，支持手动修改";
+                                FieldInput {
+                                    text <=> root.syncthing-folder-id;
+                                    enabled: !root.syncthing-folder-editing;
+                                    placeholder: "例如 photos";
+                                    edited(t) => { root.syncthing-folder-id-edited(t); }
+                                }
+                            }
+                            PathRow {
+                                title: "本地路径";
+                                subtitle: "Path，不会删除磁盘上的文件";
+                                value <=> root.syncthing-folder-path;
+                                placeholder: "选择要同步的本地文件夹";
+                                browse => { root.syncthing-folder-browse(); }
+                            }
+                            FieldRow {
+                                title: "同步类型";
+                                subtitle: root.syncthing-folder-fast-preset ? "极速预设固定为发送与接收" : "type";
+                                FieldSelect {
+                                    options: ["发送与接收", "仅发送", "仅接收"];
+                                    current-index <=> root.syncthing-folder-type-index;
+                                    enabled: !root.syncthing-folder-fast-preset;
+                                }
+                            }
+                            SwitchCell {
+                                title: "极速双向同步预设";
+                                subtitle: "fsWatcherEnabled · fsWatcherDelayS=1 · ignoreDelete=false · 无文件版本控制";
+                                checked <=> root.syncthing-folder-fast-preset;
+                            }
+                            if root.syncthing-folder-editing : ActionRow {
+                                title: "一键应用极速预设";
+                                subtitle: "立即把已有文件夹改为 sendreceive + fsWatcherDelayS=1 + 无版本控制";
+                                SmallBtn {
+                                    width: 156px;
+                                    label: "一键应用极速双向同步";
+                                    enabled: !root.syncthing-busy;
+                                    clicked => { root.syncthing-apply-fast-preset(); }
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 32px;
+                                background: Theme.card-bg;
+                                border-radius: 4px;
+                                clip: true;
+
+                                HorizontalLayout {
+                                    x: 12px;
+                                    width: parent.width - 24px;
+                                    height: parent.height;
+                                    cross-axis-alignment: center;
+                                    LabelText { text: "共享给已配对设备"; horizontal-stretch: 1; }
+                                }
+                            }
+                            if root.syncthing-share-devices.length == 0 : Rectangle {
+                                horizontal-stretch: 1;
+                                height: 36px;
+                                background: Theme.card-bg;
+                                border-radius: 4px;
+                                clip: true;
+
+                                HorizontalLayout {
+                                    x: 12px;
+                                    width: parent.width - 24px;
+                                    height: parent.height;
+                                    cross-axis-alignment: center;
+                                    SubText { text: "暂无已配对设备，可在下方「已配对设备」添加后再共享"; }
+                                }
+                            }
+                            for share[idx] in root.syncthing-share-devices : Rectangle {
+                                horizontal-stretch: 1;
+                                height: 40px;
+                                background: Theme.card-bg;
+                                border-radius: 4px;
+                                clip: true;
+
+                                HorizontalLayout {
+                                    x: 12px;
+                                    width: parent.width - 24px;
+                                    height: parent.height;
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 0px;
+                                        LabelText { text: share.name; }
+                                        SubText { text: share.device-id; }
+                                    }
+                                    MdSwitch {
+                                        checked: share.selected;
+                                        toggled(v) => { root.syncthing-share-toggled(idx, v); }
+                                    }
+                                }
+                            }
+                            ActionRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: root.syncthing-folder-editing ? "保存文件夹修改" : "创建同步文件夹";
+                                subtitle: "保存后由 Syncthing 自动应用并开始同步";
+                                SmallBtn { width: 64px; label: "取消"; clicked => { root.syncthing-folder-cancel(); } }
+                                SmallBtn {
+                                    width: 92px;
+                                    label: root.syncthing-folder-editing ? "保存修改" : "创建文件夹";
+                                    enabled: !root.syncthing-busy;
+                                    clicked => { root.syncthing-folder-save(); }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "设备与待处理请求";
+                        GroupBox {
+                            ActionRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "已配对设备（" + root.syncthing-devices.length + "）";
+                                subtitle: "实时在线 / 离线状态；支持新增与移除设备";
+                            }
+                            for dev[idx] in root.syncthing-devices : SyncthingDeviceCard {
+                                device-id: dev.device-id;
+                                name: dev.name;
+                                status-label: dev.status-label;
+                                status-tone: dev.status-tone;
+                                is-self: dev.is-self;
+                                enabled: !root.syncthing-busy;
+                                remove-clicked => {
+                                    root.syncthing-confirm-kind = 2;
+                                    root.syncthing-confirm-id = dev.device-id;
+                                    root.syncthing-confirm-title = "移除已配对设备？";
+                                    root.syncthing-confirm-message = "仅从 Syncthing 配置中移除「" + dev.name + "」，不会删除任何同步文件夹数据。";
+                                    root.syncthing-confirm-open = true;
+                                }
+                            }
+                            if root.syncthing-devices.length == 0 : ActionRow {
+                                title: "暂无已配对设备";
+                                subtitle: "服务运行后自动读取，也可以在下方手动添加设备 ID";
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 92px;
+                                background: Theme.card-bg;
+                                border-radius: 8px;
+                                clip: true;
+
+                                VerticalLayout {
+                                    x: 12px;
+                                    y: 10px;
+                                    width: parent.width - 24px;
+                                    spacing: 6px;
+
+                                    LabelText { text: "添加设备"; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        cross-axis-alignment: center;
+
+                                        FieldInput {
+                                            text <=> root.syncthing-new-device-id;
+                                            placeholder: "设备 ID（必填，字母数字和连字符）";
+                                        }
+                                        MdTextField {
+                                            width: 132px;
+                                            input-height: 32px;
+                                            text <=> root.syncthing-new-device-name;
+                                            placeholder: "名称（可选）";
+                                        }
+                                        SmallBtn {
+                                            width: 80px;
+                                            label: "添加设备";
+                                            enabled: root.syncthing-new-device-id != "" && !root.syncthing-busy;
+                                            clicked => { root.syncthing-add-device(); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.syncthing-pending-devices.length > 0 : Rectangle {
+                                horizontal-stretch: 1;
+                                height: 32px;
+                                background: Theme.card-bg;
+                                border-radius: 4px;
+                                clip: true;
+
+                                HorizontalLayout {
+                                    x: 12px;
+                                    width: parent.width - 24px;
+                                    height: parent.height;
+                                    cross-axis-alignment: center;
+                                    LabelText { text: "待确认的新设备配对请求（" + root.syncthing-pending-devices.length + "）"; horizontal-stretch: 1; }
+                                }
+                            }
+                            for pdev[idx] in root.syncthing-pending-devices : SyncthingPendingDeviceCard {
+                                device-id: pdev.device-id;
+                                name: pdev.name;
+                                address: pdev.address;
+                                enabled: !root.syncthing-busy;
+                                accept-clicked => { root.syncthing-pending-device-accept(idx); }
+                                ignore-clicked => { root.syncthing-pending-device-ignore(idx); }
+                            }
+
+                            if root.syncthing-pending-folders.length > 0 : Rectangle {
+                                horizontal-stretch: 1;
+                                height: 32px;
+                                background: Theme.card-bg;
+                                border-radius: 4px;
+                                clip: true;
+
+                                HorizontalLayout {
+                                    x: 12px;
+                                    width: parent.width - 24px;
+                                    height: parent.height;
+                                    cross-axis-alignment: center;
+                                    LabelText { text: "待接收的文件夹共享请求（" + root.syncthing-pending-folders.length + "）"; horizontal-stretch: 1; }
+                                }
+                            }
+                            for pfolder[idx] in root.syncthing-pending-folders : SyncthingPendingFolderCard {
+                                folder-id: pfolder.folder-id;
+                                label: pfolder.label;
+                                offered-name: pfolder.offered-name;
+                                local-path: pfolder.local-path;
+                                enabled: !root.syncthing-busy;
+                                path-edited(t) => { root.syncthing-pending-folder-path-edited(idx, t); }
+                                browse-clicked => { root.syncthing-pending-folder-browse(idx); }
+                                accept-clicked => { root.syncthing-pending-folder-accept(idx); }
+                                ignore-clicked => { root.syncthing-pending-folder-ignore(idx); }
+                            }
+                            if root.syncthing-pending-devices.length == 0 && root.syncthing-pending-folders.length == 0 : ActionRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "暂无待确认请求";
+                                subtitle: "新设备配对或文件夹共享请求会直接显示在这里，可一键接受或忽略";
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1566,6 +2341,95 @@ export component SettingsWindow inherits Window {
                     FooterBtn { label: "取消"; variant: 0; clicked => { root.cancel-clicked(); } }
                     FooterBtn { label: "应用"; variant: 1; clicked => { root.apply-clicked(); } }
                     FooterBtn { label: "保存"; variant: 2; clicked => { root.save-clicked(); } }
+                }
+            }
+        }
+    }
+
+    // 移除前二次确认遮罩（文件夹 / 设备，仅从 Syncthing 配置移出）
+    if root.syncthing-confirm-open : Rectangle {
+        z: 200;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #66000000;
+
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            clicked => {
+                root.syncthing-confirm-open = false;
+                root.syncthing-confirm-cancelled();
+            }
+        }
+
+        confirm-card := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Math.min(parent.width - 40px, 360px);
+            height: confirm-body.preferred-height + 24px;
+            border-radius: 16px;
+            background: Theme.floating-bg;
+            drop-shadow-color: Theme.enable-shadows ? Theme.floating-shadow-color : transparent;
+            drop-shadow-blur: Theme.enable-shadows ? Theme.floating-shadow-blur : 0px;
+            drop-shadow-offset-y: Theme.enable-shadows ? Theme.floating-shadow-y : 0px;
+            drop-shadow-offset-x: 0px;
+
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+            }
+
+            confirm-body := VerticalLayout {
+                x: 16px;
+                y: 14px;
+                width: parent.width - 32px;
+                spacing: 10px;
+
+                MdText {
+                    text: root.syncthing-confirm-title;
+                    type-size: 15px;
+                    type-line-height-factor: 1.3;
+                    type-weight: 500;
+                    type-emph-weight: 500;
+                    color: Theme.on-surface;
+                    wrap: word-wrap;
+                }
+                MdText {
+                    text: root.syncthing-confirm-message;
+                    type-size: 12px;
+                    type-line-height-factor: 1.45;
+                    type-weight: 400;
+                    type-emph-weight: 400;
+                    color: Theme.on-surface-variant;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    cross-axis-alignment: center;
+
+                    SmallBtn {
+                        width: 64px;
+                        label: "取消";
+                        clicked => {
+                            root.syncthing-confirm-open = false;
+                            root.syncthing-confirm-cancelled();
+                        }
+                    }
+                    SmallBtn {
+                        width: 84px;
+                        label: "确认移除";
+                        clicked => {
+                            root.syncthing-confirm-open = false;
+                            root.syncthing-confirm-accepted(root.syncthing-confirm-kind, root.syncthing-confirm-id);
+                        }
+                    }
                 }
             }
         }

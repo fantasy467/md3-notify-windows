@@ -21,8 +21,8 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 
 | 版本 | 安装包文件名 | 说明 |
 | --- | --- | --- |
-| 完整版 | `MD3Notify-Rust-Full-Setup-v2.1.1.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
-| 精简版 | `MD3Notify-Rust-Slim-Setup-v2.1.1.exe` | 不附带第三方工具；程序自动查找本机已安装的 scrcpy / Syncthing，也可在设置中手动指定路径 |
+| 完整版 | `MD3Notify-Rust-Full-Setup-v2.2.0.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
+| 精简版 | `MD3Notify-Rust-Slim-Setup-v2.2.0.exe` | 不附带第三方工具；程序自动查找本机已安装的 scrcpy / Syncthing，也可在设置中手动指定路径 |
 
 - 默认安装到 `%LOCALAPPDATA%\MD3Notify`，无需管理员权限，简体中文安装向导。
 - 两版共用同一 AppId 与安装目录，可直接覆盖升级或相互切换；从完整版换装精简版时会自动清理内置的 `scrcpy\` 与 `syncthing.exe`。
@@ -104,7 +104,9 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 - 发送瞬间立即显示常驻 MD3E 形变加载卡片（文件名与大小），后台线程执行共享；完成后同一卡片原地过渡为绿色成功卡片或红色错误卡片，不伪造百分比。
 - 设置页「KDE Connect」标签页的设备下拉**切换到该页时才异步懒加载**，兼容 Store 版 `WindowsApps` 路径；支持手动刷新、设备 ID / 显示名配置及发送卡片时长设置。
 
-### 外部工具：Syncthing / Sunshine
+### 外部工具：Syncthing 独立设置页 / Sunshine
+
+- **Syncthing 独立设置页**（设置窗口第 6 个标签页）：直连本地 Syncthing REST API，自动从 `config.xml` 读取 API Key 与监听地址（也支持手动填写 API Key 覆盖）；后台线程异步请求不阻塞 UI；实时显示运行状态（运行中 / 未启动 / 连接失败）与启动 / 停止 / 重启 / 刷新 / 打开 Web 管理页；支持展示并复制本机 Device ID；同步文件夹列表展示名称、Folder ID、路径、同步类型、实时状态（空闲 / 同步中 / 已暂停 / 异常）与已共享设备，支持立即重扫、暂停 / 恢复、编辑、移除（二次确认，仅移出配置、绝不删除磁盘文件）；添加 / 编辑文件夹可浏览选择本地目录、自动生成或修改 Folder ID、选择同步类型与要共享的已配对设备，默认勾选并套用「极速双向同步」预设（`sendreceive`、`fsWatcherEnabled=true`、`fsWatcherDelayS=1`、`ignoreDelete=false`、`versioning.type=""`），编辑已有文件夹还提供「一键应用极速双向同步」；设备列表实时显示在线 / 离线并支持新增 / 移除；待确认的设备配对请求与文件夹共享请求直接展示在页内，可一键接受（接受文件夹时选择本地保存路径并默认套用极速预设）或忽略。
 
 - 托盘「外部工具」子菜单统一收纳第三方托管/联动工具：`Syncthing`、`Sunshine`。
 - **Syncthing**：不重写同步协议，只静默拉起/关闭本地现有 `syncthing.exe`；启动参数 `--no-browser --no-console` + `CREATE_NO_WINDOW`，沿用用户原有 Syncthing 配置目录与设备配对；支持「启动 / 停止 Syncthing」「打开 Syncthing 控制台」，Web 控制台无法连接时先尝试拉起并等待端口就绪，失败弹出明确错误卡片；退出时优先 REST API 优雅关闭，超时再强制结束。
@@ -120,9 +122,9 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 ### 设置窗口
 
 - 按需创建：仅点击托盘「设置...」时创建，关闭即销毁释放内存，绝不启动预热。
-- 5个标签页：`投屏` / `画质与控制` / `通知卡片` / `应用与跳转` / `KDE Connect`，覆盖全部配置项；支持拖动窗口边缘缩放并记住窗口大小。
+- 6个标签页：`投屏` / `画质与控制` / `通知卡片` / `应用与跳转` / `KDE Connect` / `Syncthing`，覆盖全部配置项；支持拖动窗口边缘缩放并记住窗口大小。
 - 底部按钮：「取消」「应用」（保存并立即生效，不关窗）「保存」（保存并关闭）。
-- 设置项包括：主设备序列号与 ADB 设备下拉/刷新、自动投屏、多设备开关、scrcpy/adb 路径、常用投屏参数、渲染驱动与码率提示、通知卡片停留与提示音、历史记录上限、`HistoryMaxItems`、监听应用列表、监控文件夹（支持原生文件夹选择框 + 多行自动增高路径编辑）、Telegram/SyncTrayzor/Syncthing 路径与 Web 地址、Syncthing 自启、KDE Connect 设备、跟随系统界面字体、测试其它通知与测试发送文件动画等。
+- 设置项包括：主设备序列号与 ADB 设备下拉/刷新、自动投屏、多设备开关、scrcpy/adb 路径、常用投屏参数、渲染驱动与码率提示、通知卡片停留与提示音、历史记录上限、`HistoryMaxItems`、监听应用列表、监控文件夹（支持原生文件夹选择框 + 多行自动增高路径编辑）、Telegram/SyncTrayzor 路径、KDE Connect 设备、Syncthing 独立页（路径 / 数据目录 / Web 地址 / API Key / 自启 / 文件夹与设备管理）、跟随系统界面字体、测试其它通知与测试发送文件动画等。
 - 设置修改即时写回 `md3_config.json`；开机自启状态与托盘勾选双向同步（读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`）。
 
 ### 托盘菜单与全局体验
@@ -178,7 +180,9 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 | `WatchFolders` | `[]` | 监控目录列表 |
 | `WatchedApps` | `["KDE Connect","kdeconnect","AyuGram","Telegram","SyncTrayzor"]` | 接管系统通知的应用列表 |
 | `SyncthingExePath` | `""` | 自定义 syncthing.exe 路径；留空自动查找 |
-| `SyncthingWebUrl` | `"http://127.0.0.1:8384"` | Syncthing Web 控制台地址 |
+| `SyncthingWebUrl` | `"http://127.0.0.1:8384"` | Syncthing Web 控制台 / REST 地址；空或默认值时自动读取 `config.xml` 监听地址 |
+| `SyncthingHomeDir` | `""` | 可选 `--home` 数据 / 配置目录；留空自动识别 `%LOCALAPPDATA%\Syncthing` 等 |
+| `SyncthingApiKey` | `""` | 可选 REST API Key 覆盖；留空自动读取 `config.xml` 的 `<apikey>`（不写入日志） |
 | `AutoStartSyncthing` | `false` | 启动时自动拉起 Syncthing |
 | `FollowSystemFont` | `false` | 跟随系统界面字体（重启生效） |
 | `ThemeMode` | `"system"` | 深浅模式：`system` / `light` / `dark` |
@@ -193,7 +197,7 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 - 交叉检查：`cargo check --offline --target x86_64-pc-windows-gnu`（保持0警告）。
 - Rust UI 位于 `ui/`，主题 Token 与通用组件位于 `ui/theme/`、`ui/components/`；Slint 渲染默认编入 femtovg，并编入 software 备用（`SLINT_BACKEND=software` 可切换软件渲染，省 GPU 驱动常驻内存）。
 - `.github/workflows/build-rust.yml`：每次推送到 `feat/rust-rewrite` / `main` 自动构建并上传 `md3-notify-rust-windows-x64` Artifact。
-- `.github/workflows/release-installer.yml`：推送 `v*` 标签（版本需与 `Cargo.toml` 一致，如 `v2.1.1`）自动抓取最新官方 scrcpy win64 与 Syncthing windows-amd64，构建完整版与精简版安装包，静默安装冒烟测试，生成 `SHA256SUMS.txt` 并发布公开 GitHub Release；`workflow_dispatch` 仅做不发布的手动验证构建。
+- `.github/workflows/release-installer.yml`：推送 `v*` 标签（版本需与 `Cargo.toml` 一致，如 `v2.2.0`）自动抓取最新官方 scrcpy win64 与 Syncthing windows-amd64，构建完整版与精简版安装包，静默安装冒烟测试，生成 `SHA256SUMS.txt` 并发布公开 GitHub Release；`workflow_dispatch` 仅做不发布的手动验证构建。
 - 更详细的模块说明、修复记录与构建参数见 [README.rust.md](README.rust.md)。
 
 ## 卸载
