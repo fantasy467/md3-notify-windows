@@ -145,9 +145,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ver = "${{ steps.ver.outputs.version }}"
-          & $env:ISCC "/DMyAppVersion=$ver" "/DMyAppEdition=Full" "/DIncludeBundledTools=1" "/Odist" "installer.rust.iss"
+          & $env:ISCC "/DMyAppVersion=$ver" "/DMyAppEdition=Full" "/Odist" "installer.rust.iss"
           if ($LASTEXITCODE -ne 0) { throw "Full installer build failed ($LASTEXITCODE)" }
-          & $env:ISCC "/DMyAppVersion=$ver" "/DMyAppEdition=Slim" "/DIncludeBundledTools=0" "/Odist" "installer.rust.iss"
+          & $env:ISCC "/DMyAppVersion=$ver" "/DMyAppEdition=Slim" "/DBuildSlim=1" "/Odist" "installer.rust.iss"
           if ($LASTEXITCODE -ne 0) { throw "Slim installer build failed ($LASTEXITCODE)" }
           Get-ChildItem dist | Format-Table Name,Length
 

@@ -15,7 +15,10 @@
 #ifndef MyAppEdition
   #define MyAppEdition "Full"
 #endif
-#ifndef IncludeBundledTools
+; 精简版构建时传入 /DBuildSlim（例如 /DMyAppEdition=Slim /DBuildSlim=1）；默认无标志为完整版。
+#ifdef BuildSlim
+  #define IncludeBundledTools 0
+#else
   #define IncludeBundledTools 1
 #endif
 #if IncludeBundledTools

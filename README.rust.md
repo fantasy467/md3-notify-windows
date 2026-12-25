@@ -176,8 +176,8 @@
 ### Rust 专用安装脚本（`installer.rust.iss`）
 - 独立的 Inno Setup 6 配置，不修改 `main` 的 `installer.iss`
 - **两种发行版本**（共用同一 AppId / 安装目录，可覆盖升级或相互切换）：
-  - **完整版 Full**（`/DMyAppEdition=Full /DIncludeBundledTools=1`）：输出 `MD3Notify-Rust-Full-Setup-v{版本}.exe`，额外集成最新 scrcpy（`{app}\scrcpy\scrcpy.exe`）与 Syncthing（`{app}\syncthing.exe`），第三方许可放入 `{app}\scrcpy\LICENSE.txt` 与 `{app}\licenses\`。
-  - **精简版 Slim**（`/DMyAppEdition=Slim /DIncludeBundledTools=0`）：输出 `MD3Notify-Rust-Slim-Setup-v{版本}.exe`，不附带 scrcpy / Syncthing，程序自动查找本机已有版本；从完整版换装精简版时 `[InstallDelete]` 自动清理 `{app}\scrcpy` 与 `{app}\syncthing.exe`。
+  - **完整版 Full**（`/DMyAppEdition=Full`，默认完整版）：输出 `MD3Notify-Rust-Full-Setup-v{版本}.exe`，额外集成最新 scrcpy（`{app}\scrcpy\scrcpy.exe`）与 Syncthing（`{app}\syncthing.exe`），第三方许可放入 `{app}\scrcpy\LICENSE.txt` 与 `{app}\licenses\`。
+  - **精简版 Slim**（`/DMyAppEdition=Slim /DBuildSlim=1`）：输出 `MD3Notify-Rust-Slim-Setup-v{版本}.exe`，不附带 scrcpy / Syncthing，程序自动查找本机已有版本；从完整版换装精简版时 `[InstallDelete]` 自动清理 `{app}\scrcpy` 与 `{app}\syncthing.exe`。
 - 升级前 `taskkill /F` 结束 `md3-notify.exe`、`scrcpy.exe`、`adb.exe`、`syncthing.exe`（`SW_HIDE`）
 - 自动创建 `发送到 → 发送到手机.lnk`（指向 `md3-notify.exe --send`），卸载时清理
 - 安装目录沿用 `{localappdata}\MD3Notify`，可直接复用已有 `md3_config.json`
@@ -236,4 +236,4 @@ Phase 3 / Phase 4 未新增配置字段，复用现有 `AppConfig` 全部字段�
 - 产物包含 `md3-notify.exe`、`app_icon.ico`、`app_icon_hidden.ico`、`pixel_warm_soft.wav`
 - 本地检查：`cargo check --target x86_64-pc-windows-gnu`（0警告）；完整链接由 windows-latest CI 完成
 - **公开发布规则（`.github/workflows/release-installer.yml`）**：推送 `v*` 标签（要求与 `Cargo.toml` 版本一致且为 `x.y.z`）自动在 `windows-latest` 构建 release、抓取最新官方 scrcpy win64 与 Syncthing windows-amd64、生成完整版与精简版两个 Inno Setup 安装包，静默安装冒烟测试（完整版校验内置工具、精简版覆盖完整版校验清理），输出 `SHA256SUMS.txt` 并创建公开 GitHub Release（同时上传 workflow Artifact `MD3Notify-Rust-Installers-v{版本}`）。`workflow_dispatch` 仅构建验证、不发布。发布说明模板在 `.github/release-notes-rust.md`。
-- 本地手动打包：将 release 的 `md3-notify.exe` 放到 `dist\` 后，用 Inno Setup 6 编译 `installer.rust.iss`（`/DMyAppVersion=... /DMyAppEdition=Full|Slim /DIncludeBundledTools=1|0`）。完整版需先在仓库根目录准备 `scrcpy\` 与 `syncthing\syncthing.exe`；精简版无需。
+- 本地手动打包：将 release 的 `md3-notify.exe` 放到 `dist\` 后，用 Inno Setup 6 编译 `installer.rust.iss`（`/DMyAppVersion=... /DMyAppEdition=Full|Slim`，精简版加 `/DBuildSlim=1`）。完整版需先在仓库根目录准备 `scrcpy\` 与 `syncthing\syncthing.exe`；精简版无需。
