@@ -1,7 +1,7 @@
 import { Theme } from "../theme/tokens.slint";
 import { MdText } from "typography.slint";
 
-// MD3E 多行 TextArea：无边框纯色块 field-bg、radius 8、body-medium(13px)、
+// MD3E 桌面紧凑多行 TextArea：无边框纯色块 field-bg、radius 8、12.5px、
 // 常态无边框；Focus 1.5px primary 描边；错误态 1.5px error 描边。
 export component MdTextArea inherits VerticalLayout {
     in-out property <string> text: "";
@@ -9,13 +9,14 @@ export component MdTextArea inherits VerticalLayout {
     in property <bool> enabled: true;
     in property <bool> invalid: false;
     in property <string> error-text: "";
+    in property <length> area-height: 88px;
     callback edited(string);
 
     spacing: Theme.space-xs;
 
     field-box := Rectangle {
         horizontal-stretch: 1;
-        height: 88px;
+        height: root.area-height;
         border-radius: Theme.field-radius;
         background: root.enabled ? Theme.field-bg : Theme.on-surface.with-alpha(Theme.disabled-container);
         border-width: field-box.focused || root.invalid ? 1.5px : 0px;
@@ -46,8 +47,8 @@ export component MdTextArea inherits VerticalLayout {
             height: field-box.height;
             padding-top: 10px;
             padding-bottom: 10px;
-            padding-left: 12px;
-            padding-right: 12px;
+            padding-left: 10px;
+            padding-right: 10px;
 
             input := TextInput {
                 horizontal-stretch: 1;
@@ -58,9 +59,8 @@ export component MdTextArea inherits VerticalLayout {
                 horizontal-alignment: left;
                 enabled: root.enabled;
                 color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);
-                font-family: Theme.font-family;
                 font-size: Theme.field-font-size;
-                font-weight: Math.max(100, Math.min(900, Theme.type-body-medium-weight + Theme.font-weight-offset));
+                font-weight: Theme.type-body-medium-weight;
                 letter-spacing: Theme.type-body-medium-letter-spacing;
                 line-height-factor: Theme.type-body-medium-line-height-factor;
                 selection-foreground-color: Theme.on-primary;
@@ -76,8 +76,8 @@ export component MdTextArea inherits VerticalLayout {
         }
 
         if root.text == "" && root.placeholder != "" && !input.has-focus : MdText {
-            x: 12px; y: 10px;
-            width: parent.width - 24px;
+            x: 10px; y: 10px;
+            width: parent.width - 20px;
             text: root.placeholder;
             type-size: Theme.field-font-size;
             type-line-height-factor: Theme.type-body-medium-line-height-factor;

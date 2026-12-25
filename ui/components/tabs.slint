@@ -3,7 +3,7 @@ import { MdText } from "typography.slint";
 import { MdIcon } from "icon.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E Tabs：高 48；title-small(14/500)；选中 primary / 未选中 on-surface-variant；icon 20 gap 6
+// MD3E Tabs：桌面紧凑高 40；13px/500；选中 primary / 未选中 on-surface-variant；icon 16 gap 6；指示条 2.5px
 // 单一绝对定位指示条：切换时 x / width 平滑滑动 260ms cubic-bezier(0.27, 1.06, 0.18, 1.0)
 export component MdTabBar inherits Rectangle {
     in property <[string]> tabs: [];
@@ -13,7 +13,7 @@ export component MdTabBar inherits Rectangle {
     in property <bool> show-divider: true;
     callback selected(int);
 
-    height: 48px;
+    height: 40px;
     horizontal-stretch: 1;
     background: transparent;
 
@@ -21,7 +21,7 @@ export component MdTabBar inherits Rectangle {
     property <length> tab-w: root.count > 0 ? root.width / root.count : 0px;
     property <string> current-title: root.count > 0 && root.current >= 0 && root.current < root.count ? root.tabs[root.current] : "";
     property <bool> current-has-icon: root.count > 0 && root.icons.length > root.current && root.icons[root.current] != "";
-    property <length> current-content-w: indicator-measure.preferred-width + (root.current-has-icon ? 26px : 0px);
+    property <length> current-content-w: indicator-measure.preferred-width + (root.current-has-icon ? 22px : 0px);
     property <length> primary-w: Math.min(Math.max(root.tab-w - 16px, 24px), Math.max(24px, root.current-content-w));
     property <length> primary-x: root.tab-w * root.current + (root.tab-w - root.primary-w) / 2;
     property <length> secondary-x: root.tab-w * root.current;
@@ -31,10 +31,10 @@ export component MdTabBar inherits Rectangle {
         x: -2000px;
         y: 0px;
         text: root.current-title;
-        type-size: Theme.type-title-small-size;
-        type-line-height-factor: Theme.type-title-small-line-height-factor;
-        type-weight: Theme.type-title-small-weight;
-        type-emph-weight: Theme.type-title-small-emph-weight;
+        type-size: 13px;
+        type-line-height-factor: 1.25;
+        type-weight: 500;
+        type-emph-weight: 500;
         type-letter-spacing: Theme.type-title-small-letter-spacing;
         type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
         color: transparent;
@@ -45,7 +45,7 @@ export component MdTabBar inherits Rectangle {
         x: 0px;
         y: 0px;
         width: root.width;
-        height: 48px;
+        height: 40px;
         spacing: 0px;
         alignment: stretch;
 
@@ -57,7 +57,7 @@ export component MdTabBar inherits Rectangle {
 
             horizontal-stretch: 1;
             min-width: 72px;
-            height: 48px;
+            height: 40px;
             background: transparent;
 
             // 图标 + 文字严格放入同一个居中的 HorizontalLayout：主/交叉轴均居中，间距6px
@@ -65,22 +65,30 @@ export component MdTabBar inherits Rectangle {
                 x: 0px;
                 y: 0px;
                 width: tab.width;
-                height: 48px;
+                height: 40px;
                 spacing: 6px;
                 alignment: center;
                 cross-axis-alignment: center;
 
-                if tab.has-icon : MdIcon {
-                    name: tab.icon-name;
-                    icon-size: 20px;
-                    icon-color: tab.fg;
+                if tab.has-icon : Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    background: transparent;
+
+                    MdIcon {
+                        x: 0px; y: 0px;
+                        width: 16px; height: 16px;
+                        name: tab.icon-name;
+                        icon-size: 16px;
+                        icon-color: tab.fg;
+                    }
                 }
                 MdText {
                     text: title;
-                    type-size: Theme.type-title-small-size;
-                    type-line-height-factor: Theme.type-title-small-line-height-factor;
-                    type-weight: Theme.type-title-small-weight;
-                    type-emph-weight: Theme.type-title-small-emph-weight;
+                    type-size: 13px;
+                    type-line-height-factor: 1.25;
+                    type-weight: 500;
+                    type-emph-weight: 500;
                     type-letter-spacing: Theme.type-title-small-letter-spacing;
                     type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
                     color: tab.fg;
@@ -94,7 +102,7 @@ export component MdTabBar inherits Rectangle {
             Rectangle {
                 x: 0; y: 0;
                 width: tab.width;
-                height: 48px;
+                height: 40px;
                 border-radius: 0px;
                 background: tab.fg;
                 opacity: !tab-touch.enabled ? 0.0
@@ -111,7 +119,7 @@ export component MdTabBar inherits Rectangle {
             tab-touch := TouchArea {
                 x: 0; y: 0;
                 width: tab.width;
-                height: 48px;
+                height: 40px;
                 pointer-event(ev) => {
                     if (ev.kind == PointerEventKind.down) {
                         Theme.keyboard-focus-mode = false;
@@ -157,14 +165,14 @@ export component MdTabBar inherits Rectangle {
         }
     }
 
-    // 单一绝对定位指示条：Primary（h3 顶部圆角3，贴合内容宽）
+    // 单一绝对定位指示条：Primary（顶部圆角，贴合内容宽）
     if root.variant == 0 : Rectangle {
         x: root.primary-x;
-        y: 45px;
+        y: 37.5px;
         width: root.primary-w;
-        height: 3px;
-        border-top-left-radius: 3px;
-        border-top-right-radius: 3px;
+        height: 2.5px;
+        border-top-left-radius: 2.5px;
+        border-top-right-radius: 2.5px;
         border-bottom-left-radius: 0px;
         border-bottom-right-radius: 0px;
         background: Theme.primary;
@@ -177,7 +185,7 @@ export component MdTabBar inherits Rectangle {
     // 单一绝对定位指示条：Secondary（h2 直角贴整格宽）
     if root.variant == 1 : Rectangle {
         x: root.secondary-x;
-        y: 46px;
+        y: 38px;
         width: root.tab-w;
         height: 2px;
         background: Theme.primary;

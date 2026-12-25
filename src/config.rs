@@ -58,6 +58,8 @@ pub struct AppConfig {
     /// 开机自启偏好（默认开启；启动时据此同步 HKCU Run 项，托盘与设置页共用同一状态）
     #[serde(rename = "AutoStart")]
     pub autostart: bool,
+    /// 跟随系统界面字体（兼容 noMeiryoUI）；默认关闭，开启后重启应用生效
+    pub follow_system_font: bool,
     /// 按设备序列号（小写）记住上次投屏窗口位置，下次启动自动传 --window-x/--window-y
     pub scrcpy_window_positions: BTreeMap<String, ScrcpyWindowPosition>,
     pub scrcpy_exe_path: String,
@@ -145,6 +147,7 @@ impl Default for AppConfig {
             auto_open_scrcpy: true,
             allow_multi_scrcpy: true,
             autostart: true,
+            follow_system_font: false,
             scrcpy_window_positions: BTreeMap::new(),
             scrcpy_exe_path: String::new(),
             adb_path: String::new(),

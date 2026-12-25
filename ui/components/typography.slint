@@ -1,6 +1,6 @@
 import { Theme } from "../theme/tokens.slint";
 
-// 统一文字基类：字体族来自 Rust 注入的 Theme.font-family，字号/行高/字重/字距来自 TypeScale Token
+// 统一文字基类：普通文本不单独设置 font-family，继承各 Window 的 default-font-family（Theme.font-family）
 export component MdText inherits Text {
     in property <length> type-size: Theme.type-body-medium-size;
     in property <float> type-line-height-factor: Theme.type-body-medium-line-height-factor;
@@ -10,10 +10,9 @@ export component MdText inherits Text {
     in property <length> type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
     in property <bool> emphasized: false;
 
-    font-family: Theme.font-family;
     font-size: root.type-size;
     line-height-factor: root.type-line-height-factor;
-    font-weight: Math.max(100, Math.min(900, (root.emphasized ? root.type-emph-weight : root.type-weight) + Theme.font-weight-offset));
+    font-weight: root.emphasized ? root.type-emph-weight : root.type-weight;
     letter-spacing: root.emphasized ? root.type-emph-letter-spacing : root.type-letter-spacing;
     color: Theme.on-surface;
 }

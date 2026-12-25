@@ -252,6 +252,12 @@ export component MdBarButton inherits Rectangle {
     in property <string> label: "";
     in property <int> variant: 0;
     in property <bool> enabled: true;
+    /// 可选紧凑尺寸覆盖（默认保持原 34/17/16/label-large，供编辑器等窗口使用）
+    in property <length> button-height: 34px;
+    in property <length> horizontal-padding: 16px;
+    in property <length> corner-radius: 17px;
+    in property <length> label-size: Theme.type-label-large-size;
+    in property <int> label-weight: Theme.type-label-large-weight;
     callback clicked();
 
     property <color> fg: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-content)
@@ -263,9 +269,9 @@ export component MdBarButton inherits Rectangle {
         : root.variant == 1 ? Theme.secondary-container
         : transparent;
 
-    property <length> shape-radius: touch.pressed ? 13px : 17px;
+    property <length> shape-radius: touch.pressed ? Math.max(root.corner-radius - 4px, 0px) : root.corner-radius;
 
-    height: 34px;
+    height: root.button-height;
     border-radius: root.shape-radius;
     background: root.bg-color;
     border-width: 0px;
@@ -277,17 +283,17 @@ export component MdBarButton inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: root.horizontal-padding;
+        padding-right: root.horizontal-padding;
         alignment: center;
         cross-axis-alignment: center;
 
         MdText {
             text: root.label;
-            type-size: Theme.type-label-large-size;
+            type-size: root.label-size;
             type-line-height-factor: Theme.type-label-large-line-height-factor;
-            type-weight: Theme.type-label-large-weight;
-            type-emph-weight: Theme.type-label-large-emph-weight;
+            type-weight: root.label-weight;
+            type-emph-weight: root.label-weight;
             type-letter-spacing: Theme.type-label-large-letter-spacing;
             type-emph-letter-spacing: Theme.type-label-large-emph-letter-spacing;
             color: root.fg;
@@ -305,7 +311,7 @@ export component MdBarButton inherits Rectangle {
 
     MdFocusRing {
         active: touch.has-focus;
-        ring-radius: 17px + Theme.focus-ring-control-radius-add;
+        ring-radius: root.corner-radius + Theme.focus-ring-control-radius-add;
         ring-offset: Theme.focus-ring-control-offset;
         target-width: root.width;
         target-height: root.height;

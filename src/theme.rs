@@ -1,8 +1,7 @@
 //! MD3E 系统主题适配：
-//! - 读取当前生效的系统消息字体（`SystemParametersInfoW(SPI_GETNONCLIENTMETRICS).lfMessageFont`，
-//!   失败回退 `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont` LOGFONTW 的 face + weight），
-//!   将 GDI 面名（如 `Microsoft YaHei UI Semibold`）解析为 Fontique 字体族并注册本地字体文件；
-//!   字重通过 `Theme.font-weight-offset` 叠加到 MD3 字阶上，支持 noMeiryoUI 任意字体与运行中热切换。
+//! - 跟随系统界面字体由独立模块 `crate::system_font` 在启动时解析一次并缓存，结果注入
+//!  `Theme.font-family`（各 Window 通过 `default-font-family` 继承）；默认关闭时为空字符串，
+//!   完全保持 Slint 原始默认字体与 CJK/Emoji fallback 链。
 //! - 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`
 //!   （0 = Dark，1 = Light，失败默认 Light），注入 `Theme.dark`。
 //! - 检测软件渲染路径（`SLINT_BACKEND` 含 software / RDP 远程会话）并关闭 `Theme.enable-shadows`。
@@ -11,13 +10,9 @@
 
 use slint::ComponentHandle;
 
-pub const FALLBACK_FONT_FAMILY: &str = "Segoe UI";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeSnapshot {
     pub font_family: String,
-    /// Windows 系统 UI 字体字重（lfWeight 100..900），用于相对 MD3 字阶做偏移
-    pub font_weight: i32,
     pub dark: bool,
     pub enable_shadows: bool,
 }
@@ -25,50 +20,11 @@ pub struct ThemeSnapshot {
 impl Default for ThemeSnapshot {
     fn default() -> Self {
         Self {
-            font_family: FALLBACK_FONT_FAMILY.to_string(),
-            font_weight: 400,
+            font_family: String::new(),
             dark: false,
             enable_shadows: true,
         }
     }
-}
-
-/// 解析 `MessageFont` 的 REG_BINARY（LOGFONTW 字节）中的字体族名。
-/// LOGFONTW：前 28 字节为尺寸/字重/样式等字段，偏移 28..92 为 32 个 UTF-16LE 码元的 `lfFaceName`。
-pub fn parse_message_font(bytes: &[u8]) -> Option<String> {
-    const FACE_OFFSET: usize = 28;
-    const FACE_BYTES: usize = 64; // LF_FACESIZE = 32 UTF-16 units
-    if bytes.len() < FACE_OFFSET + 2 {
-        return None;
-    }
-    let end = (FACE_OFFSET + FACE_BYTES).min(bytes.len());
-    let slice = &bytes[FACE_OFFSET..end];
-    let mut units = Vec::with_capacity(slice.len() / 2);
-    for pair in slice.chunks_exact(2) {
-        let unit = u16::from_le_bytes([pair[0], pair[1]]);
-        if unit == 0 {
-            break;
-        }
-        units.push(unit);
-    }
-    let name = String::from_utf16_lossy(&units)
-        .trim()
-        .trim_end_matches('\0')
-        .trim()
-        .to_string();
-    if name.is_empty() { None } else { Some(name) }
-}
-
-/// 解析完整 LOGFONTW：字体面名 + 字重（偏移 16..20，i32 LE，钳制到 100..900）。
-pub fn parse_message_font_info(bytes: &[u8]) -> Option<(String, i32)> {
-    let face = parse_message_font(bytes)?;
-    let weight = if bytes.len() >= 20 {
-        let raw = i32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-        if (100..=900).contains(&raw) { raw } else { 400 }
-    } else {
-        400
-    };
-    Some((face, weight))
 }
 
 pub fn apps_light_value_to_dark(value: u32) -> bool {
@@ -77,414 +33,12 @@ pub fn apps_light_value_to_dark(value: u32) -> bool {
 }
 
 #[cfg(windows)]
-fn read_message_font_bytes() -> Option<Vec<u8>> {
-    use windows::Win32::Foundation::ERROR_SUCCESS;
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
+fn read_apps_use_light_theme() -> Option<u32> {
     use windows::core::w;
-
-    let mut buf = [0u8; 128];
-    let mut size = buf.len() as u32;
-    let res = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Control Panel\\Desktop\\WindowMetrics"),
-            w!("MessageFont"),
-            RRF_RT_REG_BINARY,
-            None,
-            Some(buf.as_mut_ptr() as *mut core::ffi::c_void),
-            Some(&mut size),
-        )
-    };
-    if res == ERROR_SUCCESS && size >= 30 {
-        let len = (size as usize).min(buf.len());
-        Some(buf[..len].to_vec())
-    } else {
-        None
-    }
-}
-
-#[cfg(not(windows))]
-fn read_message_font_bytes() -> Option<Vec<u8>> {
-    None
-}
-
-#[cfg(windows)]
-fn utf16_buf_to_string(buf: &[u16]) -> String {
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..len])
-        .trim()
-        .trim_end_matches('\0')
-        .trim()
-        .to_string()
-}
-
-/// 读取当前生效的系统消息字体（优先实时 NONCLIENTMETRICS，回退注册表 MessageFont）。
-#[cfg(windows)]
-fn read_message_font_info() -> Option<(String, i32)> {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-        SystemParametersInfoW,
-    };
-    unsafe {
-        let mut ncm: NONCLIENTMETRICSW = std::mem::zeroed();
-        ncm.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
-        if SystemParametersInfoW(
-            SPI_GETNONCLIENTMETRICS,
-            ncm.cbSize,
-            Some(&mut ncm as *mut _ as *mut core::ffi::c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok()
-        {
-            let face = utf16_buf_to_string(&ncm.lfMessageFont.lfFaceName);
-            if !face.is_empty() {
-                let weight = if (100..=900).contains(&ncm.lfMessageFont.lfWeight) {
-                    ncm.lfMessageFont.lfWeight
-                } else {
-                    400
-                };
-                return Some((face, weight));
-            }
-        }
-    }
-    read_message_font_bytes().and_then(|bytes| parse_message_font_info(&bytes))
-}
-
-#[cfg(windows)]
-fn strip_font_type_suffix(name: &str) -> &str {
-    if let Some(idx) = name.rfind(" (") {
-        if name[idx..].contains("Type") || name[idx..].contains("OpenType") {
-            return name[..idx].trim();
-        }
-    }
-    name.trim()
-}
-
-/// 注册表 Fonts 键中的值名（如“微软雅黑 Semibold & Microsoft YaHei UI Semibold (TrueType)”或
-/// `HarmonyOS_Sans_SC.ttf`）对应当前 GDI 字体面名的匹配分数（0 = 不匹配）。
-#[cfg(windows)]
-fn font_registry_name_match_score(value_name: &str, face: &str) -> u32 {
-    fn norm(s: &str) -> String {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(|c| c.to_lowercase())
-            .collect()
-    }
-    let base = strip_font_type_suffix(value_name);
-    let face_lower = face.to_lowercase();
-    let stripped_lower = strip_style_suffix(face).to_lowercase();
-    let mut best = 0u32;
-    for part in base.split('&') {
-        let p = part.trim();
-        let lower = p.to_lowercase();
-        if lower == face_lower {
-            best = best.max(100);
-        } else if lower.starts_with(&face_lower) {
-            if lower[face_lower.len()..].starts_with(' ') {
-                best = best.max(80);
-            }
-        } else if !stripped_lower.is_empty() && lower == stripped_lower {
-            best = best.max(95);
-        } else if !stripped_lower.is_empty() && lower.starts_with(&stripped_lower) {
-            let rest = &lower[stripped_lower.len()..];
-            if rest.starts_with(' ') || rest.starts_with('-') || rest.starts_with('_') {
-                best = best.max(70);
-            }
-        }
-    }
-    if best == 0 {
-        let base_norm = norm(base);
-        let face_norm = norm(face);
-        let stripped_norm = norm(&strip_style_suffix(face));
-        if !face_norm.is_empty() && base_norm == face_norm {
-            best = 65;
-        } else if !stripped_norm.is_empty() && base_norm == stripped_norm {
-            best = 60;
-        } else if !stripped_norm.is_empty() && base_norm.contains(&stripped_norm) {
-            best = 40;
-        } else if !face_norm.is_empty() && base_norm.contains(&face_norm) {
-            best = 35;
-        }
-    }
-    best
-}
-
-#[cfg(windows)]
-fn resolve_font_file_path(raw: &str) -> Option<std::path::PathBuf> {
-    let trimmed = raw.trim().trim_matches('"');
-    if trimmed.is_empty() {
-        return None;
-    }
-    let p = std::path::PathBuf::from(trimmed);
-    if p.is_file() {
-        return Some(p);
-    }
-    if p.is_absolute() {
-        return None;
-    }
-    let filename = p.file_name()?;
-    if let Some(windir) = std::env::var_os("WINDIR") {
-        let candidate = std::path::PathBuf::from(windir)
-            .join("Fonts")
-            .join(filename);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let candidate = std::path::PathBuf::from(local)
-            .join("Microsoft")
-            .join("Windows")
-            .join("Fonts")
-            .join(filename);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-#[cfg(windows)]
-fn lookup_font_file_in_hive(
-    root: windows::Win32::System::Registry::HKEY,
-    face: &str,
-) -> Option<std::path::PathBuf> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{
-        HKEY, KEY_READ, REG_SZ, RegCloseKey, RegEnumValueW, RegOpenKeyExW,
+        RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
     };
-    use windows::core::{PWSTR, w};
-    let mut hkey = HKEY::default();
-    let opened = unsafe {
-        RegOpenKeyExW(
-            root,
-            w!("Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"),
-            Some(0),
-            KEY_READ,
-            &mut hkey,
-        )
-    };
-    if opened != ERROR_SUCCESS {
-        return None;
-    }
-    let mut found = None;
-    let mut best_score = 0u32;
-    for index in 0..4096u32 {
-        let mut name_buf = [0u16; 256];
-        let mut name_len = name_buf.len() as u32;
-        let mut val_buf = [0u16; 512];
-        let mut val_bytes = (val_buf.len() * 2) as u32;
-        let mut value_type = 0u32;
-        let res = unsafe {
-            RegEnumValueW(
-                hkey,
-                index,
-                Some(PWSTR(name_buf.as_mut_ptr())),
-                &mut name_len,
-                None,
-                Some(&mut value_type),
-                Some(val_buf.as_mut_ptr() as *mut u8),
-                Some(&mut val_bytes),
-            )
-        };
-        if res != ERROR_SUCCESS {
-            break;
-        }
-        if value_type != REG_SZ.0 {
-            continue;
-        }
-        let value_name =
-            String::from_utf16_lossy(&name_buf[..(name_len as usize).min(name_buf.len())]);
-        let score = font_registry_name_match_score(&value_name, face);
-        if score == 0 || score <= best_score {
-            continue;
-        }
-        let chars = ((val_bytes as usize) / 2).min(val_buf.len());
-        let value_data = utf16_buf_to_string(&val_buf[..chars]);
-        if let Some(path) = resolve_font_file_path(&value_data) {
-            best_score = score;
-            found = Some(path);
-            if score >= 95 {
-                break;
-            }
-        }
-    }
-    let _ = unsafe { RegCloseKey(hkey) };
-    found
-}
-
-#[cfg(windows)]
-fn find_font_file_for_face(face: &str) -> Option<std::path::PathBuf> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    lookup_font_file_in_hive(HKEY_CURRENT_USER, face)
-        .or_else(|| lookup_font_file_in_hive(HKEY_LOCAL_MACHINE, face))
-}
-
-#[cfg(windows)]
-fn strip_style_suffix(face: &str) -> String {
-    const STYLE_SUFFIXES: &[&str] = &[
-        "Semilight",
-        "Semibold",
-        "SemiBold",
-        "ExtraBold",
-        "ExtraLight",
-        "DemiBold",
-        "UltraLight",
-        "Regular",
-        "Italic",
-        "Medium",
-        "Normal",
-        "Heavy",
-        "Black",
-        "Light",
-        "Thin",
-        "Bold",
-    ];
-    let mut stripped = face.trim().to_string();
-    loop {
-        let mut changed = false;
-        for suffix in STYLE_SUFFIXES {
-            for sep in [" ", "-", "_"] {
-                let tail = format!("{sep}{suffix}");
-                if stripped.to_lowercase().ends_with(&tail.to_lowercase()) {
-                    let cut = stripped.len() - tail.len();
-                    if cut > 0 {
-                        stripped = stripped[..cut].trim().to_string();
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    stripped
-}
-
-#[cfg(windows)]
-fn pick_family_from_names(names: &[String], face: &str) -> Option<String> {
-    let face_lower = face.to_lowercase();
-    // 1. 完全同名（部分字体把 Semibold/Medium 作为独立族名）
-    if let Some(exact) = names.iter().find(|n| n.to_lowercase() == face_lower) {
-        return Some(exact.clone());
-    }
-    // 2. GDI 面名 = DirectWrite 族名 + 样式后缀（如 Microsoft YaHei UI Semibold → Microsoft YaHei UI）
-    let mut best: Option<&String> = None;
-    for name in names {
-        let lower = name.to_lowercase();
-        if lower.is_empty() {
-            continue;
-        }
-        if let Some(rest) = face_lower.strip_prefix(&lower) {
-            if rest.starts_with(' ') && rest.trim().len() > 0 {
-                if best
-                    .map(|b| name.chars().count() > b.chars().count())
-                    .unwrap_or(true)
-                {
-                    best = Some(name);
-                }
-            }
-        }
-    }
-    if let Some(name) = best {
-        return Some(name.clone());
-    }
-    // 3. 去掉常见样式后缀后精确匹配族名
-    let stripped = strip_style_suffix(face);
-    if !stripped.is_empty() && stripped.to_lowercase() != face_lower {
-        if let Some(exact) = names
-            .iter()
-            .find(|n| n.to_lowercase() == stripped.to_lowercase())
-        {
-            return Some(exact.clone());
-        }
-    }
-    None
-}
-
-#[cfg(windows)]
-fn slint_family_names() -> Vec<String> {
-    let mut collection = slint::fontique_012::shared_collection();
-    collection.family_names().map(str::to_string).collect()
-}
-
-#[cfg(windows)]
-fn register_slint_font_file(path: &std::path::Path) -> bool {
-    use std::sync::{Mutex, OnceLock};
-    static REGISTERED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
-    let key = path.to_string_lossy().to_string();
-    let cache = REGISTERED.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
-    {
-        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.contains(&key) {
-            return false;
-        }
-    }
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
-    };
-    let blob = slint::fontique_012::fontique::Blob::new(std::sync::Arc::new(bytes));
-    let mut collection = slint::fontique_012::shared_collection();
-    let added = collection.register_fonts(blob, None);
-    if added.is_empty() {
-        return false;
-    }
-    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
-    true
-}
-
-/// 将 GDI 面名解析为 Slint/Fontique 可识别的字体族：
-/// 1) 在 Slint 已加载的系统字体集合中做族名匹配；
-/// 2) 若含样式后缀或属于 HKCU/本地用户字体导致 Fontique 未收录，按注册表定位字体文件并注册进 Slint 字体集合；
-/// 3) 仍失败则去掉样式后缀后回退，最后回退 Segoe UI。
-#[cfg(windows)]
-fn resolve_slint_font_family(face: &str) -> String {
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
-    let face = face.trim();
-    if face.is_empty() {
-        return FALLBACK_FONT_FAMILY.to_string();
-    }
-    let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
-    if let Some(hit) = cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(face)
-        .cloned()
-    {
-        return hit;
-    }
-    let names = slint_family_names();
-    let mut chosen = pick_family_from_names(&names, face);
-    if chosen.is_none() {
-        if let Some(path) = find_font_file_for_face(face) {
-            if register_slint_font_file(&path) {
-                let refreshed = slint_family_names();
-                chosen = pick_family_from_names(&refreshed, face);
-            }
-        }
-    }
-    let resolved = chosen.unwrap_or_else(|| {
-        let stripped = strip_style_suffix(face);
-        if stripped.is_empty() {
-            face.to_string()
-        } else {
-            stripped
-        }
-    });
-    cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(face.to_string(), resolved.clone());
-    resolved
-}
-
-#[cfg(windows)]
-fn read_apps_use_light_theme() -> Option<u32> {
-    use windows::Win32::Foundation::ERROR_SUCCESS;
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-    use windows::core::w;
 
     let mut value: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
@@ -540,52 +94,15 @@ pub fn is_software_rendering() -> bool {
     software_rendering_session()
 }
 
-#[cfg(windows)]
-fn log_font_resolution(face: &str, weight: i32, resolved: &str) {
-    use std::io::Write;
-    use std::sync::{Mutex, OnceLock};
-    static LAST: OnceLock<Mutex<String>> = OnceLock::new();
-    let key = format!("{face}|{weight}|{resolved}");
-    let last = LAST.get_or_init(|| Mutex::new(String::new()));
-    {
-        let mut guard = last.lock().unwrap_or_else(|e| e.into_inner());
-        if *guard == key {
-            return;
-        }
-        *guard = key.clone();
-    }
-    let Some(temp) = std::env::var_os("TEMP").or_else(|| std::env::var_os("TMP")) else {
-        return;
-    };
-    let path = std::path::PathBuf::from(temp).join("md3-notify-rust-font.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(f, "face={face} weight={weight} -> family={resolved}");
-    }
-}
-
 pub fn snapshot() -> ThemeSnapshot {
-    #[cfg(windows)]
-    let (font_family, font_weight) = match read_message_font_info() {
-        Some((face, weight)) => {
-            let resolved = resolve_slint_font_family(&face);
-            log_font_resolution(&face, weight, &resolved);
-            (resolved, weight)
-        }
-        None => (FALLBACK_FONT_FAMILY.to_string(), 400),
-    };
-    #[cfg(not(windows))]
-    let (font_family, font_weight) = (FALLBACK_FONT_FAMILY.to_string(), 400);
+    // 启动时解析一次并缓存的系统字体结果；未开启或解析失败时为空字符串（保持 Slint 默认字体）
+    let font_family = crate::system_font::font_family();
     let dark = read_apps_use_light_theme()
         .map(apps_light_value_to_dark)
         .unwrap_or(false);
     let enable_shadows = !is_software_rendering();
     ThemeSnapshot {
         font_family,
-        font_weight,
         dark,
         enable_shadows,
     }
@@ -595,7 +112,6 @@ macro_rules! inject_theme {
     ($global:expr, $snap:expr) => {{
         let g = $global;
         g.set_font_family($snap.font_family.as_str().into());
-        g.set_font_weight_offset($snap.font_weight - 400);
         g.set_dark($snap.dark);
         g.set_enable_shadows($snap.enable_shadows);
         g.set_keyboard_focus_mode(false);
@@ -629,7 +145,7 @@ pub fn apply_dwm_round_corners<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
 
     let window_handle = handle.window().window_handle();
@@ -670,13 +186,13 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        KEYEVENTF_KEYUP, SetActiveWindow, SetFocus, VK_MENU, keybd_event,
+        keybd_event, SetActiveWindow, SetFocus, KEYEVENTF_KEYUP, VK_MENU,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, HWND_NOTOPMOST,
-        HWND_TOPMOST, IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
-        ShowWindow, ShowWindowAsync, SwitchToThisWindow,
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow,
+        ShowWindowAsync, SwitchToThisWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
     };
 
     // 先清除 Slint/winit 内部的最小化状态，否则后续 show() 可能仍保持 minimized
@@ -812,7 +328,9 @@ pub fn install_pass_through_hit_test<H: ComponentHandle>(handle: &H) -> bool {
     match raw.as_raw() {
         RawWindowHandle::Win32(win) => {
             let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
-            unsafe { SetWindowSubclass(hwnd, Some(toast_hit_subclass_proc), 0x4D33, 0).as_bool() }
+            unsafe {
+                SetWindowSubclass(hwnd, Some(toast_hit_subclass_proc), 0x4D33, 0).as_bool()
+            }
         }
         _ => false,
     }
@@ -829,15 +347,15 @@ pub fn install_pass_through_hit_test<H: ComponentHandle>(_handle: &H) -> bool {
 pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GCLP_HICON, GCLP_HICONSM, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON,
-        LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE, LoadIconW, LoadImageW, SM_CXICON,
-        SM_CXSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SendMessageW, SetClassLongPtrW, SetWindowPos, WM_SETICON,
+        GetSystemMetrics, LoadIconW, LoadImageW, SendMessageW, SetClassLongPtrW, SetWindowPos,
+        HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE,
+        SM_CXICON, SM_CXSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, WM_SETICON, GCLP_HICON, GCLP_HICONSM,
     };
-    use windows::core::PCWSTR;
 
     let window_handle = handle.window().window_handle();
     let Ok(raw) = window_handle.window_handle() else {
@@ -985,13 +503,13 @@ static OVERLAY_OWNER_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::A
 #[cfg(windows)]
 pub fn init_overlay_owner() {
     use std::sync::atomic::Ordering;
+    use windows::core::w;
     use windows::Win32::Foundation::HINSTANCE;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, SW_HIDE, ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        CreateWindowExW, ShowWindow, SW_HIDE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
         WS_POPUP,
     };
-    use windows::core::w;
 
     if OVERLAY_OWNER_HWND.load(Ordering::SeqCst) != 0 {
         return;
@@ -1037,7 +555,7 @@ fn overlay_owner_hwnd() -> Option<windows::Win32::Foundation::HWND> {
 #[cfg(windows)]
 fn ensure_com_initialized() -> bool {
     use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     hr == S_OK || hr == S_FALSE || hr == RPC_E_CHANGED_MODE
 }
@@ -1052,12 +570,12 @@ fn ensure_com_initialized() -> bool {
 pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos,
-        ShowWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
+        HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
+        SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     let window_handle = handle.window().window_handle();
@@ -1131,42 +649,7 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(_handle: &H) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parse_message_font_reads_utf16le_face_name() {
-        let mut blob = vec![0u8; 92];
-        let face: Vec<u16> = "Microsoft YaHei UI".encode_utf16().collect();
-        for (i, u) in face.iter().enumerate() {
-            let b = u.to_le_bytes();
-            blob[28 + i * 2] = b[0];
-            blob[28 + i * 2 + 1] = b[1];
-        }
-        assert_eq!(
-            parse_message_font(&blob).as_deref(),
-            Some("Microsoft YaHei UI")
-        );
-    }
 
-    #[test]
-    fn parse_message_font_info_reads_weight() {
-        let mut blob = vec![0u8; 92];
-        let face: Vec<u16> = "Microsoft YaHei UI Semibold".encode_utf16().collect();
-        for (i, u) in face.iter().enumerate() {
-            blob[28 + i * 2..30 + i * 2].copy_from_slice(&u.to_le_bytes());
-        }
-        blob[16..20].copy_from_slice(&600i32.to_le_bytes());
-        assert_eq!(
-            parse_message_font_info(&blob),
-            Some(("Microsoft YaHei UI Semibold".to_string(), 600))
-        );
-        blob[16..20].copy_from_slice(&0i32.to_le_bytes());
-        assert_eq!(parse_message_font_info(&blob).map(|(_, w)| w), Some(400));
-    }
-
-    #[test]
-    fn parse_message_font_empty_and_short_fallback() {
-        assert_eq!(parse_message_font(&[]), None);
-        assert_eq!(parse_message_font(&vec![0u8; 92]), None);
-    }
 
     #[test]
     fn apps_light_value_maps_dark() {

@@ -6,6 +6,7 @@ import { MdText } from "components/typography.slint";
 // 剪贴板独立编辑窗口（启动后空闲预创建隐藏实例，关闭仅隐藏复用，秒开并记住窗口大小）
 // 完整多行文本编辑；Ctrl+Enter 保存并复制 / Esc 关闭；底部「取消」「保存为 TXT」「保存并复制」
 export component EditorWindow inherits Window {
+    default-font-family: Theme.font-family;
     title: "编辑剪贴板内容";
     min-width: 520px;
     min-height: 380px;
@@ -88,9 +89,8 @@ export component EditorWindow inherits Window {
                         wrap: word-wrap;
                         horizontal-alignment: left;
                         color: Theme.on-surface;
-                        font-family: Theme.font-family;
-                        font-size: Theme.type-body-medium-size;
-                        font-weight: Math.max(100, Math.min(900, Theme.type-body-medium-weight + Theme.font-weight-offset));
+                                                font-size: Theme.type-body-medium-size;
+                        font-weight: Theme.type-body-medium-weight;
                         letter-spacing: Theme.type-body-medium-letter-spacing;
                         line-height-factor: Theme.type-body-medium-line-height-factor;
                         selection-foreground-color: Theme.on-primary;

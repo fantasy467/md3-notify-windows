@@ -2,9 +2,9 @@ import { Theme } from "../theme/tokens.slint";
 import { MdText } from "typography.slint";
 import { MdIcon } from "icon.slint";
 
-// MD3E 桌面紧凑 TextField（全局视觉铁律）：宽220、高36、radius 8、左右 padding 12
+// MD3E 桌面紧凑 TextField：宽220、高32（可覆盖）、radius 8、左右 padding 10、字号 12.5
 // 常态：无边框纯色块 field-bg（Light #F2EDF7 / Dark #18161C）；Focus：仅 1.5px primary 描边（无外框）；
-// 错误态：1.5px error 描边；文本/占位符 body-medium(13px/400) 左对齐垂直居中。
+// 错误态：1.5px error 描边；文本/占位符左对齐垂直居中并裁切。
 export component MdTextField inherits VerticalLayout {
     in-out property <string> text: "";
     in property <string> placeholder: "";
@@ -13,15 +13,15 @@ export component MdTextField inherits VerticalLayout {
     in property <string> error-text: "";
     in property <string> leading-icon: "";
     in property <string> suffix: "";
+    in property <length> input-height: Theme.field-height;
     callback edited(string);
     callback accepted();
 
-    width: Theme.field-width;
     spacing: Theme.space-xs;
 
     field-box := Rectangle {
         horizontal-stretch: 1;
-        height: Theme.field-height;
+        height: root.input-height;
         border-radius: Theme.field-radius;
         background: root.enabled ? Theme.field-bg : Theme.on-surface.with-alpha(Theme.disabled-container);
         border-width: field-box.focused || root.invalid ? 1.5px : 0px;
@@ -50,26 +50,25 @@ export component MdTextField inherits VerticalLayout {
             y: 0px;
             width: field-box.width;
             height: field-box.height;
-            padding-left: 12px;
-            padding-right: 12px;
+            padding-left: 10px;
+            padding-right: 10px;
             spacing: root.leading-icon != "" || root.suffix != "" ? 6px : 0px;
             cross-axis-alignment: center;
 
             if root.leading-icon != "" : MdIcon {
                 name: root.leading-icon;
-                icon-size: 18px;
+                icon-size: 16px;
                 icon-color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
             }
 
             input := TextInput {
                 horizontal-stretch: 1;
-                height: Theme.field-height;
+                height: root.input-height;
                 text <=> root.text;
                 enabled: root.enabled;
                 color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);
-                font-family: Theme.font-family;
-                font-size: Theme.field-font-size;
-                font-weight: Math.max(100, Math.min(900, Theme.type-body-medium-weight + Theme.font-weight-offset));
+                                font-size: Theme.field-font-size;
+                font-weight: Theme.type-body-medium-weight;
                 letter-spacing: Theme.type-body-medium-letter-spacing;
                 line-height-factor: Theme.type-body-medium-line-height-factor;
                 selection-foreground-color: Theme.on-primary;
@@ -101,11 +100,11 @@ export component MdTextField inherits VerticalLayout {
 
         // 占位文字：与 TextInput 文本起点一致，左对齐垂直居中
         if root.text == "" && root.placeholder != "" && !input.has-focus : MdText {
-            x: 12px + (root.leading-icon != "" ? 24px : 0px);
+            x: 10px + (root.leading-icon != "" ? 22px : 0px);
             y: 0px;
-            width: field-box.width - 24px
-                - (root.leading-icon != "" ? 24px : 0px)
-                - (root.suffix != "" ? 32px : 0px);
+            width: field-box.width - 20px
+                - (root.leading-icon != "" ? 22px : 0px)
+                - (root.suffix != "" ? 30px : 0px);
             height: field-box.height;
             text: root.placeholder;
             type-size: Theme.field-font-size;

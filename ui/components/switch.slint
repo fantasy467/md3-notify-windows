@@ -1,22 +1,22 @@
 import { Theme } from "../theme/tokens.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E Switch：轨道 52x32 radius 16；关=field 轨道 + 2px outline；开=primary
-// knob-x：8 <-> 24（按住 2 / 22）；knob-size：16 <-> 24（按住 28）
+// MD3E 桌面紧凑 Switch：轨道 42x24 radius 12；关=field 轨道 + 2px outline；开=primary
+// knob-x：5 <-> 21（按住 2 / 19）；knob-size：14 <-> 18（按住 20）
 // 几何 220ms 弹性 + 轨道/滑块色彩 180ms 独立过渡
 export component MdSwitch inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
     callback toggled(bool);
 
-    width: 52px;
-    height: 32px;
+    width: 42px;
+    height: 24px;
     border-radius: Theme.shape-full;
     property <bool> pressed: touch.pressed && root.enabled;
     property <length> knob-x: root.checked
-        ? (root.pressed ? 22px : 24px)
-        : (root.pressed ? 2px : 8px);
-    property <length> knob-size: root.pressed ? 28px : (root.checked ? 24px : 16px);
+        ? (root.pressed ? 19px : 21px)
+        : (root.pressed ? 2px : 5px);
+    property <length> knob-size: root.pressed ? 20px : (root.checked ? 18px : 14px);
     property <color> track-color: root.checked
         ? (root.enabled ? Theme.primary : Theme.on-surface.with-alpha(Theme.disabled-container))
         : Theme.surface-container-highest;
@@ -32,12 +32,12 @@ export component MdSwitch inherits Rectangle {
         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
     }
 
-    // 固定 40x40 圆形 StateLayer，圆心跟随滑块中心
+    // 固定 34x34 圆形 StateLayer，圆心跟随滑块中心
     Rectangle {
-        x: root.checked ? 16px : -4px;
-        y: -4px;
-        width: 40px;
-        height: 40px;
+        x: root.knob-x + (root.knob-size - 34px) / 2;
+        y: (root.height - 34px) / 2;
+        width: 34px;
+        height: 34px;
         border-radius: Theme.shape-full;
         background: root.checked ? Theme.primary : Theme.on-surface;
         opacity: !root.enabled ? 0.0
@@ -116,7 +116,7 @@ export component MdSwitch inherits Rectangle {
 
     MdFocusRing {
         active: focus-scope.has-focus;
-        ring-radius: 16px + Theme.focus-ring-control-radius-add;
+        ring-radius: 12px + Theme.focus-ring-control-radius-add;
         ring-offset: Theme.focus-ring-control-offset;
     }
 }

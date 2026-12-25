@@ -12,6 +12,7 @@ mod settings;
 mod shutdown;
 mod sunshine;
 mod syncthing;
+mod system_font;
 mod theme;
 mod toast;
 mod tray;
@@ -968,10 +969,10 @@ fn center_settings_window(window: &SettingsWindow, cfg: &AppConfig) {
     let scale = window.window().scale_factor().max(0.5);
     let max_w = (work.right - work.left).max(1);
     let max_h = (work.bottom - work.top).max(1);
-    let min_w = ((720.0 * scale).round() as i32).clamp(1, max_w);
-    let min_h = ((520.0 * scale).round() as i32).clamp(1, max_h);
-    let default_w = ((900.0 * scale).round() as i32).clamp(min_w.min(max_w), max_w);
-    let default_h = ((700.0 * scale).round() as i32).clamp(min_h.min(max_h), max_h);
+    let min_w = ((580.0 * scale).round() as i32).clamp(1, max_w);
+    let min_h = ((480.0 * scale).round() as i32).clamp(1, max_h);
+    let default_w = ((640.0 * scale).round() as i32).clamp(min_w.min(max_w), max_w);
+    let default_h = ((560.0 * scale).round() as i32).clamp(min_h.min(max_h), max_h);
     let w = cfg.settings_window_w.map(|v| v.clamp(min_w, max_w)).unwrap_or(default_w);
     let h = cfg.settings_window_h.map(|v| v.clamp(min_h, max_h)).unwrap_or(default_h);
     window
@@ -1002,6 +1003,7 @@ fn trigger_adb_refresh(win: &SettingsWindow, aux: &Rc<RefCell<SettingsAuxState>>
     st.adb_rx = Some(rx);
     drop(st);
     win.set_adb_loading(true);
+    win.set_adb_device_count(0);
     win.set_adb_status(SharedString::from("正在读取 adb devices -l…"));
     win.set_adb_device_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
     win.set_adb_device_index(-1);
@@ -1051,6 +1053,8 @@ fn open_settings_window(
             }
         });
         let snap = cfg.borrow().clone();
+        window.set_follow_system_font(snap.follow_system_font);
+        window.set_system_font_option_visible(cfg!(windows));
         settings::apply_runtime_status(window, &snap, &notif_handle.status_text(), notif_handle.status_code());
         trigger_adb_refresh(window, aux);
         return;
@@ -1085,6 +1089,38 @@ fn open_settings_window(
     }
 
     let weak = window.as_weak();
+
+    // 跟随系统界面字体：切换后即时持久化，重启应用生效（不热加载字体图集）
+    {
+        let cfg = Rc::clone(cfg);
+        let toasts = Rc::clone(toasts);
+        let base_dir = base_dir.to_path_buf();
+        let weak = weak.clone();
+        window.on_follow_system_font_toggled(move |enabled| {
+            let mut c = cfg.borrow_mut();
+            if c.follow_system_font == enabled {
+                return;
+            }
+            c.follow_system_font = enabled;
+            if let Err(err) = c.save(&base_dir) {
+                c.follow_system_font = !enabled;
+                drop(c);
+                if let Some(win) = weak.upgrade() {
+                    win.set_follow_system_font(!enabled);
+                }
+                toasts.show_toned("保存字体设置失败", &format!("写入 md3_config.json 失败：{err}"), "error", 3600, 2);
+            } else {
+                drop(c);
+                toasts.show_toned(
+                    "系统字体设置已保存",
+                    if enabled { "重启应用后生效" } else { "重启应用后恢复默认字体" },
+                    "设置",
+                    2200,
+                    0,
+                );
+            }
+        });
+    }
 
     // 切换到 KDE Connect 标签页时才异步懒加载设备
     {
@@ -1779,6 +1815,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     theme::init_overlay_owner();
     let base_dir = app_base_dir();
     let initial_cfg = AppConfig::load_or_default(&base_dir);
+    // 系统字体解析只在启动阶段执行一次并缓存；关闭时保持 Slint 原始默认字体
+    let _ = system_font::initialize(initial_cfg.follow_system_font);
 
     // 命令行模式：md3-notify.exe --send <file>（右键「发送到手机」快捷方式无黑框调用）
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
@@ -1951,9 +1989,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
-            // 0. 系统深浅主题 / UI 字体变化热更新（每秒检查一次，跟随 noMeiryoUI 等系统字体工具）
+            // 0. 系统深浅主题 / 阴影设置变化热更新（每2秒检查一次；字体仅在启动时解析一次）
             theme_ticks = theme_ticks.wrapping_add(1);
-            if theme_ticks % 4 == 0 {
+            if theme_ticks % 8 == 0 {
                 let snap = theme::snapshot();
                 if snap != last_theme {
                     last_theme = snap.clone();
@@ -2220,7 +2258,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     win.set_adb_loading(false);
                                     win.set_adb_device_labels(ModelRc::new(VecModel::from(labels)));
                                     win.set_adb_device_index(selected);
-                                    win.set_adb_status(SharedString::from(format!("已发现 {count} 台在线设备")));
+                                    win.set_adb_device_count(count as i32);
+                                    win.set_adb_status(SharedString::from(format!("{count} 台")));
                                 }
                             }
                             Err(err) => {
@@ -2229,6 +2268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     win.set_adb_loading(false);
                                     win.set_adb_device_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
                                     win.set_adb_device_index(-1);
+                                    win.set_adb_device_count(0);
                                     win.set_adb_status(SharedString::from(err));
                                 }
                             }

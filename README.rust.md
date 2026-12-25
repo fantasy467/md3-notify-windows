@@ -4,12 +4,20 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
-## 系统字体 / noMeiryoUI 适配（2026-12-26 / v0.5.2）
+## 系统界面字体开关 + 设置页 640×560 紧凑重排（2026-12-26 / v0.5.3）
 
-- **实时读取 + 字重偏移（`src/theme.rs`、`ui/theme/tokens.slint`、`ui/components/typography.slint`）**：通过 `SystemParametersInfoW(SPI_GETNONCLIENTMETRICS).lfMessageFont` 实时读取系统 UI 字体面名与 `lfWeight`（失败回退 `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont` LOGFONTW）；`Theme.font-weight-offset = lfWeight - 400` 叠加到 `MdText`、`TextField`、`TextArea`、编辑窗/历史窗 `TextInput` 的 MD3 字阶上，覆盖任意字重（100..900）。
-- **GDI 面名 → Slint/Fontique 族名解析**：先精确匹配字体族，再匹配最长前缀族名（如 `Microsoft YaHei UI Semibold` → `Microsoft YaHei UI`），再去掉 `Semibold/Medium/Bold/Regular/...` 样式后缀回退；若 Slint 的 DirectWrite/Fontique 集合未收录该字体（本地用户/HKCU 字体或 `.ttc` 独立样式族），枚举 `HKCU` / `HKLM` 的 `...\Fonts` 注册表定位字体文件，通过 Slint `unstable-fontique-012` 的 `register_fonts` 动态注册后再匹配。
-- **运行中热更新**：主循环每秒检查一次系统字体与深浅主题，变化后同步刷新 ToastStackWindow、设置窗、历史窗、关机胶囊，以及预创建隐藏的剪贴板编辑窗（无需重启）；解析结果变化会追加记录到 `%TEMP%\md3-notify-rust-font.log` 便于排查。
-- 注：所有 Slint 文字均通过 `Theme.font-family` + `Theme.font-weight-offset` 渲染；原生托盘右键菜单由 Windows 绘制，本身跟随系统菜单字体。
+### 清理旧字体补丁 + 单一隔离解析模块
+- **已移除的旧 noMeiryoUI 补丁**：`src/theme.rs` 中的 `MessageFont` 注册表解析/`parse_message_font*`/`read_message_font_bytes`、字重偏移 `Theme.font-weight-offset` 及所有组件级 `font-weight`/`font-family` 覆盖、`Cargo.toml` 的 `unstable-fontique-012` 与字体文件动态注册代码、主循环每秒字体热查询；此前分散在 `ui/components/typography.slint`、`text_field.slint`、`text_area.slint`、`editor.slint`、`history.slint` 的字体覆盖全部移除。
+- **新增持久化开关**：`FollowSystemFont`（默认 `false`），位于设置页「应用与跳转」→「界面与字体」；标题「跟随系统界面字体（兼容 noMeiryoUI）」，说明「开启后读取 Windows 系统消息字体，重启应用生效；图标字体与等宽字体不受影响。」切换后立即写入 `md3_config.json`，重启应用生效（非 Windows 隐藏该选项）。
+- **单一隔离模块 `src/system_font.rs`**：仅当 `FollowSystemFont == true` 时在启动阶段执行一次并缓存：首选 `SystemParametersInfoW(SPI_GETNONCLIENTMETRICS).lfMessageFont.lfFaceName`（仅 API 失败才回退 `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont`）；用 DirectWrite `IDWriteFactory::GetSystemFontCollection` 遍历系统字体并同时比对所有本地化名称表（`zh-CN` / `zh-TW` / `en-US` / 当前系统 locale），解析出 Slint/Fontique 可命中的标准 Family Name；失败/为空/未匹配时静默回退应用默认字体。
+- **根级唯一字体入口**：`Theme.font-family`（默认空字符串）仅由 5 个顶层 `Window` 的 `default-font-family: Theme.font-family` 继承；普通 `MdText`/输入框不再写死或覆盖字体。关闭或解析失败时为空 → 保持 Slint 原始默认无衬线/CJK/Emoji fallback 链；图标全部为矢量 `Path`（不使用图标字体），Rust 界面无等宽字体文本。
+- **启动诊断日志（每次启动恰好一行）**：`[SystemFont] enabled=<true|false> raw_logfont_face="<原始值>" resolved_family="<最终注入值>" fallback_used=<true|false> reason="<ok|disabled|api_failed|not_found|non_windows>"`；标准输出一行，同时覆盖写入 `%TEMP%\md3-notify-rust-system-font.log` 便于实机验证。
+
+### 设置窗口桌面紧凑重排（`ui/settings.slint`）
+- 默认窗口 640×560（min 580×480）；Tabs 高 40、icon 16、文字 13px/500、指示条 2.5px；内容区 padding 8/14/10/14，组间 10，组标题 11.5px/500 高 18 下距 4；底栏高 48、无顶线，提示「应用：生效不关窗 · 保存：生效并关闭」，按钮统一高 30 / radius 15 / padding-x 14 / gap 6。
+- 桌面控件：Switch 轨道 42×24（radius 12；knob 14/18/20，x 5/21、2/19）；TextField/Select 高 32 / radius 8 / padding-x 10 / 字号 12.5；辅助按钮高 32 / radius 8 / 12px 500；分组外角 12 / 内角 4。
+- 「投屏」页 2 列紧凑网格重排，640×560 下零滚动一屏全显：自动投屏/多设备双列开关；「主力机序列号」左 112 + 右 2 行（≤76px，序列号完整显示 + 设备 Select + 刷新 + 「N台」32px 微标不截断）；scrcpy.exe/adb.exe 两行左 112 / 中弹性输入 / 右 60px 等宽按钮；常用参数 2 列 3 行（含 76×30 行内高度输入框）。
+- 其余 4 个标签页统一纯开关 2 列网格、输入/路径行左 112 + 操作按钮 60、去冗余副文案；新增 `AdbDeviceCount` 供微标显示实时设备数。
 
 ## 菜单宽度收口（2026-12-26 / v0.5.1）
 
@@ -113,7 +121,7 @@
   - 重写 `button.slint`（S/XS/M、Filled/Tonal/Outlined/Text/Elevated、Connected ButtonGroup、IconButton）、`card.slint`、`switch.slint`、`tabs.slint`、`text_field.slint`、`text_area.slint`、`select.slint`
   - 禁用已废弃 M3 语义（无 SegmentedButton / NavigationDrawer / 无限旋转圆环），无冗余文字角标，统一左侧图标
 - **系统字体与深浅主题（`src/theme.rs`）**：
-  - 读取 `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont`（REG_BINARY / LOGFONTW，字节偏移 28..92 为 UTF-16LE `lfFaceName`，遇 `\0` 截断）注入 `Theme.font-family`，失败/为空回退 `Segoe UI`；`noMeiryoUI` 改字体重启后全界面跟随
+  - 系统字体适配已迁移到 `FollowSystemFont` 开关 + `src/system_font.rs`（见顶部 v0.5.3 说明），默认关闭保持 Slint 原始默认字体
   - 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`（0=Dark / 1=Light / 失败 Light）注入 `Theme.dark`，主循环每2秒热更新主题
   - 软件渲染（`SLINT_BACKEND` 含 software/-sw/sw、RDP 会话）自动将 `Theme.enable-shadows = false`
 - **键盘焦点模式**：`Theme.keyboard-focus-mode` 全局默认 `false`；非修饰键 KeyPress 置 `true`，鼠标/触控按下置 `false`；FocusRing 仅在键盘模式且控件聚焦时显示

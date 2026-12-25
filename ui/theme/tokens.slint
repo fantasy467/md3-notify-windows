@@ -1,7 +1,7 @@
 // MD3E 确定性设计 Token（TonalSpot Spec2025，seed #6750A4，contrast 0.0）。
 // 所有颜色、ShapeScale、TypeScale、Spacing、StateLayer、Elevation、FocusRing 与 Motion
 // 都集中在此；业务页面与组件禁止写死数值或字体名。
-// 字体族由 Rust 读取 HKCU\Control Panel\Desktop\WindowMetrics\MessageFont 后注入；
+// 字体族由 Rust 启动时按「跟随系统界面字体」开关解析一次并注入 Theme.font-family，各 Window 通过 default-font-family 继承；
 // keyboard-focus-mode 仅在非修饰键 KeyPress 时置 true，鼠标/触控点击置 false。
 export global Theme {
     // 系统主题与输入模式（Rust 注入）
@@ -9,7 +9,6 @@ export global Theme {
     in-out property <bool> keyboard-focus-mode: false;
     in-out property <bool> enable-shadows: true;
     in-out property <string> font-family: "";
-    in-out property <int> font-weight-offset: 0;
 
     // ── Color tokens（Light / Dark）───────────────────────────────────────
     out property <color> primary: dark ? #D0BCFF : #65558F;
@@ -235,10 +234,10 @@ export global Theme {
     out property <color> floating-shadow-hover-color: dark ? #00000066 : #0000001F;
 
     // ── 桌面紧凑行内输入框 / 下拉块 ────────────────────────────────────────
-    out property <length> field-height: 36px;
+    out property <length> field-height: 32px;
     out property <length> field-radius: 8px;
     out property <length> field-width: 220px;
-    out property <length> field-font-size: 13px;
+    out property <length> field-font-size: 12.5px;
 
     // ── FocusRing ─────────────────────────────────────────────────────────
     out property <length> focus-ring-width: 3px;

@@ -122,6 +122,7 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_adb_device_labels(slint::ModelRc::new(slint::VecModel::from(Vec::<SharedString>::new())));
     window.set_adb_device_index(-1);
     window.set_adb_loading(false);
+    window.set_adb_device_count(0);
     window.set_adb_status(SharedString::from("点击刷新读取已连接设备"));
 
     window.set_no_audio(st.no_audio);
@@ -146,6 +147,8 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_pause_other_notifications(cfg.pause_other_notifications);
     window.set_mute_notification_sounds(cfg.mute_notification_sounds);
     window.set_autostart_enabled(autostart);
+    window.set_follow_system_font(cfg.follow_system_font);
+    window.set_system_font_option_visible(cfg!(windows));
     window.set_card_position_index(index_of(&CARD_POSITIONS, &cfg.card_position));
     window.set_card_width_text(cfg.card_width_px.clamp(280, 640).to_string().into());
     window.set_corner_radius_text(cfg.corner_radius.to_string().into());
@@ -221,6 +224,7 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.auto_open_scrcpy = window.get_auto_open_scrcpy();
     cfg.allow_multi_scrcpy = window.get_allow_multi_scrcpy();
     cfg.autostart = window.get_autostart_enabled();
+    cfg.follow_system_font = window.get_follow_system_font();
     cfg.scrcpy_exe_path = text(window.get_scrcpy_exe_path()).trim().to_string();
     cfg.adb_path = text(window.get_adb_path()).trim().to_string();
     cfg.toggle_hotkey = text(window.get_toggle_hotkey()).trim().to_string();

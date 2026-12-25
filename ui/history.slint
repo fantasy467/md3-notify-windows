@@ -21,6 +21,7 @@ export struct HistoryEntry {
 // 3-slot ListItem（单 56 / 双 72 / 三 88，pad 10 16，gap 12）；
 // 分组外角 12 / 内角 4（hover/focus 过渡 12）；左侧图标区分类型，右侧仅 36x36 Copy IconButton。
 export component HistoryWindow inherits Window {
+    default-font-family: Theme.font-family;
     title: "通知历史";
     min-width: 360px;
     min-height: 320px;
@@ -110,9 +111,8 @@ export component HistoryWindow inherits Window {
                     height: 40px;
                     text <=> root.search-text;
                     color: Theme.on-surface;
-                    font-family: Theme.font-family;
-                    font-size: Theme.field-font-size;
-                    font-weight: Math.max(100, Math.min(900, Theme.type-body-medium-weight + Theme.font-weight-offset));
+                                        font-size: Theme.field-font-size;
+                    font-weight: Theme.type-body-medium-weight;
                     letter-spacing: Theme.type-body-medium-letter-spacing;
                     line-height-factor: Theme.type-body-medium-line-height-factor;
                     selection-foreground-color: Theme.on-primary;

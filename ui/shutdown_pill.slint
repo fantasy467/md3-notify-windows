@@ -10,6 +10,7 @@ import { MdText } from "components/typography.slint";
 // 等宽数字 label-large，右侧取消 28x28 IconButton；四周 8px 透明阴影留白。
 // 动画：弹出 opacity 0->1 + y +12->0（260ms）；关闭 opacity 1->0 + y 0->+12（180ms）。
 export component ShutdownPillWindow inherits Window {
+    default-font-family: Theme.font-family;
     title: "MD3 Notify 关机倒计时";
     width: 276px;
     height: 56px;
