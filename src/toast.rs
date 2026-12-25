@@ -25,6 +25,11 @@ const SWAP_MS: u64 = 110;
 const SLOT_COUNT: usize = 8;
 const MAX_CARD_HEIGHT_LOGICAL: f32 = 100.0;
 const ENTER_OFFSET: f32 = 32.0;
+/// 底部对齐时在最终卡片下方预留的入场滑行跑道（逻辑像素）：与 ENTER_OFFSET 等宽，
+/// 保证第一张/每张新卡从 target_y + 32 起步时整张卡片（含圆角）仍在窗口内，不被窗口下沿裁切。
+const BOTTOM_ENTER_RUNWAY: f32 = ENTER_OFFSET;
+/// 卡片间有效间距上限（逻辑像素）；旧配置里的 8/10px 自动收紧到 6px，无需改配置。
+const MAX_CARD_GAP: f32 = 6.0;
 const EXIT_LIFT: f32 = 14.0;
 const Y_STIFFNESS: f32 = 12.0;
 const OPACITY_STIFFNESS: f32 = 16.0;
@@ -430,6 +435,10 @@ impl ToastManager {
         // 初始化新槽位初始态（current_y = target_y + 32、current_opacity = 0）并显示窗口，
         // 随后在窗口已显示状态下立即启动 16ms 显式动画 Timer
         relayout(&mut st, &settings);
+        if let Some(rt) = st.runtime.as_ref() {
+            // 先让窗口提交初始态（current_y = target_y + 32、opacity = 0）一帧，再启动 16ms 显式缓动
+            rt.win.window().request_redraw();
+        }
         ensure_house_timer(self, &mut st);
         ensure_anim_if_needed(self, &mut st, &settings);
     }
@@ -786,7 +795,7 @@ struct CardPlan {
 fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale: f32) -> CardPlan {
     let visual_w = settings.visual_width_px.clamp(280.0, 640.0);
     let win_w = visual_w + MARGIN * 2.0;
-    let gap = settings.toast_gap_px.max(0) as f32;
+    let gap = (settings.toast_gap_px.max(0) as f32).min(MAX_CARD_GAP);
     let max_cards = settings.max_stacked_toasts.clamp(1, SLOT_COUNT) as f32;
     // 预留退场过渡中的额外槽位（最多 8 个固定槽位），窗口高度在显示期间保持固定
     let reserve_cards = (max_cards + 2.0).min(SLOT_COUNT as f32);
@@ -799,9 +808,10 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
     let wr = work.right as f32 / scale;
     let wb = work.bottom as f32 / scale;
     let work_h = (wb - wt).max(160.0);
-    let reserve_h = (MARGIN * 2.0 + reserve_cards * MAX_CARD_HEIGHT_LOGICAL + (reserve_cards - 1.0) * gap)
+    // 顶部留 MARGIN（阴影），底部留 BOTTOM_ENTER_RUNWAY（阴影 + 从下往上入场滑行跑道）
+    let reserve_h = (MARGIN + BOTTOM_ENTER_RUNWAY + reserve_cards * MAX_CARD_HEIGHT_LOGICAL + (reserve_cards - 1.0) * gap)
         .min(work_h)
-        .max(MARGIN * 2.0 + MAX_CARD_HEIGHT_LOGICAL);
+        .max(MARGIN + BOTTOM_ENTER_RUNWAY + MAX_CARD_HEIGHT_LOGICAL);
     let edge = settings.edge_offset_px.max(0) as f32;
 
     let x_raw = if anchor_left { wl + edge - MARGIN } else { wr - edge - visual_w - MARGIN };
@@ -843,7 +853,7 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
         } else {
             order.sort_by_key(|&i| std::cmp::Reverse(st.items[i].seq));
         }
-        let mut cursor = reserve_h - MARGIN;
+        let mut cursor = reserve_h - BOTTOM_ENTER_RUNWAY;
         for i in order {
             let it = &st.items[i];
             let y = cursor - it.height_log;
