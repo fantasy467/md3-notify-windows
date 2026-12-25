@@ -1,4 +1,4 @@
-name: Build Windows Installer
+name: Release Rust Windows Installers (Full + Slim)
 
 on:
   push:
@@ -7,110 +7,218 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version number (without leading v, e.g. 1.10)'
-        required: false
-        default: '1.20'
+        description: 'Version without leading v (artifact-only dry run, e.g. 0.5.5)'
+        required: true
+        default: '0.5.5'
 
 permissions:
   contents: write
 
 jobs:
-  build-installer:
+  build-release:
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Determine version
+      - name: Resolve version
         id: ver
         shell: pwsh
         run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ github.event.inputs.version }}") {
-            $v = "${{ github.event.inputs.version }}".TrimStart('v')
-          } elseif ("${{ github.ref }}" -like "refs/tags/v*") {
-            $v = "${{ github.ref_name }}".TrimStart('v')
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = $env:GITHUB_REF_NAME.TrimStart('v')
           } else {
-            $v = "1.10"
+            $v = "${{ inputs.version }}".TrimStart('v')
           }
-          echo "version=$v" >> $env:GITHUB_OUTPUT
-          echo "tag=v$v" >> $env:GITHUB_OUTPUT
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version '$v' (expected x.y.z)" }
+          $cargoToml = Get-Content -Raw -Encoding UTF8 Cargo.toml
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Cannot read package version from Cargo.toml' }
+          $cargoVer = $Matches[1]
+          if ($cargoVer -ne $v) { throw "Version mismatch: release=$v, Cargo.toml=$cargoVer. Bump Cargo.toml/Cargo.lock first." }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Building MD3 Notify (Rust) v$v"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { throw 'cargo build --release --locked failed' }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\md3-notify.exe dist\md3-notify.exe
+          Get-Item dist\md3-notify.exe | Format-Table Name,Length
 
       - name: Ensure Inno Setup is installed
         shell: pwsh
         run: |
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          $ErrorActionPreference = 'Stop'
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          if (-not (Test-Path $iscc)) {
-            throw "ISCC.exe not found after installation"
-          }
-          $langDir = "C:\Program Files (x86)\Inno Setup 6\Languages"
-          $zhIsl = Join-Path $langDir "ChineseSimplified.isl"
+          if (-not (Test-Path $iscc)) { throw 'ISCC.exe not found after installation' }
+          $langDir = 'C:\Program Files (x86)\Inno Setup 6\Languages'
+          $zhIsl = Join-Path $langDir 'ChineseSimplified.isl'
           if (-not (Test-Path $zhIsl)) {
             New-Item -ItemType Directory -Force -Path $langDir | Out-Null
-            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" -OutFile $zhIsl -UseBasicParsing
+            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl' -OutFile $zhIsl -UseBasicParsing
           }
           if (-not (Test-Path $zhIsl) -or (Get-Item $zhIsl).Length -lt 1000) {
-            throw "ChineseSimplified.isl missing or invalid"
+            throw 'ChineseSimplified.isl missing or invalid'
           }
-          echo "ISCC=$iscc" >> $env:GITHUB_ENV
-
-      - name: Fetch Material Symbols Rounded font (official)
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path fonts | Out-Null
-          $symPath = "fonts\MaterialSymbolsRounded.ttf"
-          if (-not (Test-Path $symPath)) {
-            try {
-              Invoke-WebRequest -Uri "https://raw.githubusercontent.com/google/material-design-icons/master/variablefont/MaterialSymbolsRounded%5BFILL%2CGRAD%2Copsz%2Cwght%5D.ttf" -OutFile $symPath -UseBasicParsing
-            } catch {
-              Write-Warning "Material Symbols download skipped: $_"
-            }
-          }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Fetch latest scrcpy (win64 portable)
+        id: scrcpy
         shell: pwsh
         run: |
-          if (-not (Test-Path "scrcpy\scrcpy.exe")) {
-            try {
-              $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Genymobile/scrcpy/releases/latest" -Headers @{ "User-Agent" = "md3-notify-windows-ci" }
-              $asset = $rel.assets | Where-Object { $_.name -match '^scrcpy-win64-.*\.zip$' } | Select-Object -First 1
-              if ($asset) {
-                $zipFile = Join-Path $env:RUNNER_TEMP "scrcpy-win64.zip"
-                $extractDir = Join-Path $env:RUNNER_TEMP "scrcpy-extract"
-                if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
-                Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipFile -UseBasicParsing
-                Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force
-                $srcDir = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
-                if ($srcDir -and (Test-Path (Join-Path $srcDir.FullName "scrcpy.exe"))) {
-                  New-Item -ItemType Directory -Force -Path "scrcpy" | Out-Null
-                  Copy-Item -Path (Join-Path $srcDir.FullName "*") -Destination "scrcpy" -Recurse -Force
-                  Write-Host "Bundled $($asset.name) into scrcpy\"
-                }
-              }
-            } catch {
-              Write-Warning "scrcpy download skipped: $_"
-            }
+          $ErrorActionPreference = 'Stop'
+          $headers = @{
+            'User-Agent' = 'md3-notify-windows-ci'
+            'Authorization' = "Bearer $env:GITHUB_TOKEN"
+            'Accept' = 'application/vnd.github+json'
+          }
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Genymobile/scrcpy/releases/latest' -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match '^scrcpy-win64-.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "No scrcpy win64 zip asset found in release $($rel.tag_name)" }
+          $zip = Join-Path $env:RUNNER_TEMP 'scrcpy-win64.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'scrcpy-extract'
+          Remove-Item -Recurse -Force $zip, $extract -ErrorAction SilentlyContinue
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+          $exe = Get-ChildItem -LiteralPath $extract -Recurse -Filter 'scrcpy.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'scrcpy.exe not found in downloaded archive' }
+          $srcDir = Split-Path -Parent $exe.FullName
+          if (-not (Test-Path (Join-Path $srcDir 'scrcpy-server'))) { throw 'scrcpy-server not found next to scrcpy.exe' }
+          if (Test-Path 'scrcpy') { Remove-Item -Recurse -Force 'scrcpy' }
+          New-Item -ItemType Directory -Force -Path 'scrcpy' | Out-Null
+          Copy-Item -Path (Join-Path $srcDir '*') -Destination 'scrcpy' -Recurse -Force
+          "version=$($rel.tag_name)" >> $env:GITHUB_OUTPUT
+          Write-Host "Bundled scrcpy $($rel.tag_name) ($($asset.name))"
+
+      - name: Fetch latest Syncthing (windows-amd64)
+        id: syncthing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{
+            'User-Agent' = 'md3-notify-windows-ci'
+            'Authorization' = "Bearer $env:GITHUB_TOKEN"
+            'Accept' = 'application/vnd.github+json'
+          }
+          $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/syncthing/syncthing/releases/latest' -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match '^syncthing-windows-amd64-.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "No Syncthing windows-amd64 zip asset found in release $($rel.tag_name)" }
+          $zip = Join-Path $env:RUNNER_TEMP 'syncthing-win64.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'syncthing-extract'
+          Remove-Item -Recurse -Force $zip, $extract -ErrorAction SilentlyContinue
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+          $exe = Get-ChildItem -LiteralPath $extract -Recurse -Filter 'syncthing.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'syncthing.exe not found in downloaded archive' }
+          $srcDir = Split-Path -Parent $exe.FullName
+          if (Test-Path 'syncthing') { Remove-Item -Recurse -Force 'syncthing' }
+          New-Item -ItemType Directory -Force -Path 'syncthing' | Out-Null
+          Copy-Item -LiteralPath $exe.FullName -Destination 'syncthing\syncthing.exe' -Force
+          foreach ($name in @('LICENSE.txt', 'AUTHORS.txt', 'README.txt')) {
+            $p = Join-Path $srcDir $name
+            if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination (Join-Path 'syncthing' $name) -Force }
+          }
+          if (-not (Test-Path 'syncthing\LICENSE.txt')) { throw 'Syncthing LICENSE.txt not found in archive' }
+          & .\syncthing\syncthing.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "syncthing.exe --version exited with $LASTEXITCODE" }
+          "version=$($rel.tag_name)" >> $env:GITHUB_OUTPUT
+          Write-Host "Bundled Syncthing $($rel.tag_name) ($($asset.name))"
+
+      - name: Build Full and Slim installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ steps.ver.outputs.version }}"
+          & $env:ISCC "/DMyAppVersion=$ver" "/DMyAppEdition=Full" "/DIncludeBundledTools=1" "/Odist" "installer.rust.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Full installer build failed ($LASTEXITCODE)" }
+          & $env:ISCC "/DMyAppVersion=$ver" "/DMyAppEdition=Slim" "/DIncludeBundledTools=0" "/Odist" "installer.rust.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Slim installer build failed ($LASTEXITCODE)" }
+          Get-ChildItem dist | Format-Table Name,Length
+
+      - name: Smoke-test installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ steps.ver.outputs.version }}"
+          $full = (Resolve-Path "dist\MD3Notify-Rust-Full-Setup-v$ver.exe").Path
+          $slim = (Resolve-Path "dist\MD3Notify-Rust-Slim-Setup-v$ver.exe").Path
+          $testDir = Join-Path $env:RUNNER_TEMP 'md3-installer-test'
+          Remove-Item -Recurse -Force $testDir -ErrorAction SilentlyContinue
+
+          $p = Start-Process -FilePath $full -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$testDir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Full installer exit code $($p.ExitCode)" }
+          foreach ($rel in @('md3-notify.exe', 'app_icon.ico', 'scrcpy\scrcpy.exe', 'scrcpy\scrcpy-server', 'syncthing.exe', 'licenses\Syncthing-LICENSE.txt')) {
+            if (-not (Test-Path (Join-Path $testDir $rel))) { throw "Full install missing $rel" }
           }
 
-      - name: Build installer (.exe)
+          # Slim over Full must remove bundled third-party tools and keep the app
+          $p = Start-Process -FilePath $slim -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$testDir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Slim installer exit code $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $testDir 'md3-notify.exe'))) { throw 'Slim install missing md3-notify.exe' }
+          foreach ($rel in @('scrcpy\scrcpy.exe', 'syncthing.exe')) {
+            if (Test-Path (Join-Path $testDir $rel)) { throw "Slim install over Full still contains $rel" }
+          }
+
+          $unins = Join-Path $testDir 'unins000.exe'
+          if (Test-Path $unins) {
+            $up = Start-Process -FilePath $unins -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+            if ($up.ExitCode -ne 0) { throw "Uninstaller exit code $($up.ExitCode)" }
+          }
+          Write-Host 'Installer smoke tests passed: Full contents OK, Slim cleanup OK.'
+
+      - name: Generate checksums and release notes
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          & "$env:ISCC" "/DMyAppVersion=${{ steps.ver.outputs.version }}" "/Odist" "installer.iss"
-          Get-ChildItem dist
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ steps.ver.outputs.version }}"
+          $files = Get-ChildItem "dist\MD3Notify-Rust-*-Setup-v$ver.exe" | Sort-Object Name
+          if ($files.Count -ne 2) { throw "Expected 2 installer exes, found $($files.Count)" }
+          $lines = foreach ($f in $files) {
+            '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash.ToLower(), $f.Name
+          }
+          [IO.File]::WriteAllLines('dist\SHA256SUMS.txt', $lines, [Text.UTF8Encoding]::new($false))
+          $notes = Get-Content -Raw -Encoding UTF8 '.github\release-notes-rust.md'
+          $notes = $notes.Replace('__VERSION__', $ver).Replace('__SCRCPY_VERSION__', "${{ steps.scrcpy.outputs.version }}").Replace('__SYNCTHING_VERSION__', "${{ steps.syncthing.outputs.version }}")
+          [IO.File]::WriteAllText('dist\release-notes.md', $notes, [Text.UTF8Encoding]::new($false))
+          Get-Content 'dist\SHA256SUMS.txt'
 
-      - name: Upload installer as workflow artifact
+      - name: Upload installers artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MD3Notify-Setup-v${{ steps.ver.outputs.version }}
-          path: dist/MD3Notify-Setup-v*.exe
+          name: MD3Notify-Rust-Installers-v${{ steps.ver.outputs.version }}
+          path: |
+            dist/MD3Notify-Rust-Full-Setup-v*.exe
+            dist/MD3Notify-Rust-Slim-Setup-v*.exe
+            dist/SHA256SUMS.txt
+            dist/release-notes.md
 
-      - name: Attach installer to GitHub Release
+      - name: Publish public GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          files: dist/MD3Notify-Setup-v*.exe
-          generate_release_notes: false
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: MD3 Notify (Rust) v${{ steps.ver.outputs.version }}
+          body_path: dist/release-notes.md
+          files: |
+            dist/MD3Notify-Rust-Full-Setup-v${{ steps.ver.outputs.version }}.exe
+            dist/MD3Notify-Rust-Slim-Setup-v${{ steps.ver.outputs.version }}.exe
+            dist/SHA256SUMS.txt
+          draft: false
+          prerelease: false
+          make_latest: 'true'
