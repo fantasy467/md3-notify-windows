@@ -1,0 +1,101 @@
+import { Theme } from "../theme/tokens.slint";
+
+// MD3 下拉选择器：点击后在 PopupWindow 中展示选项，自动关闭并回调 selected(index)
+export component MdSelect inherits Rectangle {
+    in property <[string]> options: [];
+    in-out property <int> current-index: 0;
+    in property <bool> enabled: true;
+    in property <string> placeholder: "请选择";
+    callback selected(int);
+
+    height: 42px;
+    border-radius: Theme.shape-sm;
+    background: root.enabled ? Theme.surface-container-lowest : Theme.surface-container-high;
+    border-width: 1px;
+    border-color: touch.has-hover && root.enabled ? Theme.primary : Theme.outline-variant;
+    opacity: root.enabled ? 1.0 : 0.72;
+
+    Text {
+        x: Theme.space-md;
+        y: 0;
+        width: parent.width - 42px;
+        height: parent.height;
+        text: root.current-index >= 0 && root.current-index < root.options.length ? root.options[root.current-index] : root.placeholder;
+        color: root.current-index >= 0 && root.current-index < root.options.length ? Theme.on-surface : Theme.on-surface-variant;
+        font-size: Theme.font-body-large;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Text {
+        x: parent.width - 32px;
+        y: 0;
+        width: 20px;
+        height: parent.height;
+        text: "▾";
+        color: Theme.on-surface-variant;
+        font-size: Theme.font-title-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { popup.show(); }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: Math.min(Math.max(root.options.length, 1), 8) * 40px + 8px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: Theme.surface-container-high;
+            border-radius: Theme.shape-md;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            drop-shadow-blur: 12px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: Theme.shadow;
+
+            VerticalLayout {
+                padding: 4px;
+                spacing: 0px;
+
+                for opt[idx] in root.options : Rectangle {
+                    height: 40px;
+                    border-radius: Theme.shape-sm;
+                    background: idx == root.current-index ? Theme.secondary-container
+                        : opt-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover)
+                        : transparent;
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-md;
+                        padding-right: Theme.space-md;
+                        alignment: start;
+
+                        Text {
+                            text: opt;
+                            color: idx == root.current-index ? Theme.on-secondary-container : Theme.on-surface;
+                            font-size: Theme.font-body-medium;
+                            font-weight: idx == root.current-index ? 600 : 400;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    opt-touch := TouchArea {
+                        clicked => {
+                            root.current-index = idx;
+                            popup.close();
+                            root.selected(idx);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

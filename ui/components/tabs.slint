@@ -1,0 +1,51 @@
+import { Theme } from "../theme/tokens.slint";
+
+// MD3 标签页栏：等宽标签 + 选中指示条 + StateLayer
+export component MdTabBar inherits Rectangle {
+    in property <[string]> tabs: [];
+    in-out property <int> current: 0;
+    callback selected(int);
+
+    height: 48px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: Theme.space-xs;
+        alignment: start;
+
+        for title[idx] in root.tabs : Rectangle {
+            height: 44px;
+            horizontal-stretch: 1;
+            border-radius: Theme.shape-full;
+            background: idx == root.current ? Theme.secondary-container
+                : tab-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover)
+                : transparent;
+
+            Text {
+                text: title;
+                color: idx == root.current ? Theme.on-secondary-container : Theme.on-surface-variant;
+                font-size: Theme.font-label-large;
+                font-weight: idx == root.current ? 700 : 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if idx == root.current : Rectangle {
+                x: parent.width * 0.24;
+                width: parent.width * 0.52;
+                height: 3px;
+                y: parent.height - 4px;
+                border-radius: Theme.shape-full;
+                background: Theme.primary;
+            }
+
+            tab-touch := TouchArea {
+                clicked => {
+                    root.current = idx;
+                    root.selected(idx);
+                }
+            }
+        }
+    }
+}

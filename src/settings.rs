@@ -1,0 +1,238 @@
+//! 5 标签页 MD3 设置窗口的配置 ↔ Slint 字段映射。
+//! 窗口本身只在点击托盘「设置」时由 `main.rs` 按需创建，本模块不持有任何 UI 实例。
+
+use crate::config::AppConfig;
+use crate::scrcpy::ScrcpyArgsState;
+use crate::settings_ui::SettingsWindow;
+use crate::toast::ToastSettings;
+use slint::SharedString;
+
+const CARD_POSITIONS: [&str; 3] = ["BottomRight", "TopRight", "TopCenter"];
+const RENDER_DRIVERS: [&str; 8] = [
+    "", "direct3d", "opengl", "opengles2", "opengles", "angle", "vulkan", "software",
+];
+const VIDEO_CODECS: [&str; 4] = ["", "h264", "h265", "av1"];
+const AUDIO_SOURCES: [&str; 2] = ["", "mic"];
+const ORIENTATIONS: [&str; 5] = ["", "0", "90", "180", "270"];
+const INPUT_MODES: [&str; 4] = ["", "uhid", "aoa", "disabled"];
+const SHORTCUT_MODS: [&str; 4] = ["", "lalt", "lctrl", "lsuper"];
+
+fn index_of(options: &[&str], value: &str) -> i32 {
+    let trimmed = value.trim();
+    options
+        .iter()
+        .position(|opt| opt.eq_ignore_ascii_case(trimmed))
+        .unwrap_or(0) as i32
+}
+
+fn option_at(options: &[&'static str], index: i32) -> &'static str {
+    if index < 0 {
+        return options[0];
+    }
+    options
+        .get(index as usize)
+        .copied()
+        .unwrap_or(options[0])
+}
+
+fn parse_u64_or(text: &str, fallback: u64, min: u64) -> u64 {
+    match text.trim().parse::<u64>() {
+        Ok(v) if v >= min => v,
+        _ => fallback,
+    }
+}
+
+fn parse_i32_or(text: &str, fallback: i32, min: i32) -> i32 {
+    match text.trim().parse::<i32>() {
+        Ok(v) if v >= min => v,
+        _ => fallback,
+    }
+}
+
+pub fn toast_settings_from_config(cfg: &AppConfig) -> ToastSettings {
+    ToastSettings {
+        card_position: cfg.card_position.clone(),
+        top_offset_px: cfg.top_offset_px,
+        edge_offset_px: cfg.edge_offset_px,
+        toast_gap_px: cfg.toast_gap_px,
+        corner_radius: cfg.corner_radius,
+        max_stacked_toasts: cfg.max_stacked_toasts,
+    }
+}
+
+/// 打开设置窗口时把当前配置灌入 Slint 属性（一次性、按需）。
+pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig) {
+    let st = ScrcpyArgsState::parse(&cfg.scrcpy_args);
+
+    window.set_current_tab(0);
+    window.set_primary_serial(SharedString::from(cfg.scrcpy_serial.as_str()));
+    window.set_phone_scrcpy_enabled(cfg.phone_scrcpy_enabled);
+    window.set_auto_open_scrcpy(cfg.auto_open_scrcpy);
+    window.set_turn_screen_off(st.turn_screen_off);
+    window.set_stay_awake(st.stay_awake);
+    window.set_power_off_on_close(st.power_off_on_close);
+    window.set_scrcpy_always_on_top(st.always_on_top);
+    window.set_window_borderless(st.borderless);
+    window.set_fullscreen(st.fullscreen);
+    window.set_disable_screensaver(st.disable_screensaver);
+    window.set_show_touches(st.show_touches);
+    window.set_window_height_text(SharedString::from(st.window_height.as_str()));
+    window.set_window_title_text(SharedString::from(st.window_title.as_str()));
+    window.set_scrcpy_exe_path(SharedString::from(cfg.scrcpy_exe_path.as_str()));
+    window.set_toggle_hotkey(SharedString::from(cfg.toggle_hotkey.as_str()));
+
+    window.set_no_audio(st.no_audio);
+    window.set_audio_dup(st.audio_dup);
+    window.set_no_clipboard_autosync(st.no_clipboard_autosync);
+    window.set_no_control(st.no_control);
+    window.set_no_mouse_hover(st.no_mouse_hover);
+    window.set_no_power_on(st.no_power_on);
+    window.set_max_size_text(SharedString::from(st.max_size.as_str()));
+    window.set_max_fps_text(SharedString::from(st.max_fps.as_str()));
+    window.set_video_bit_rate(SharedString::from(st.video_bit_rate.as_str()));
+    window.set_render_driver_index(index_of(&RENDER_DRIVERS, &st.render_driver));
+    window.set_video_codec_index(index_of(&VIDEO_CODECS, &st.video_codec));
+    window.set_audio_source_index(index_of(&AUDIO_SOURCES, &st.audio_source));
+    window.set_orientation_index(index_of(&ORIENTATIONS, &st.orientation));
+    window.set_keyboard_mode_index(index_of(&INPUT_MODES, &st.keyboard_mode));
+    window.set_mouse_mode_index(index_of(&INPUT_MODES, &st.mouse_mode));
+    window.set_shortcut_mod_index(index_of(&SHORTCUT_MODS, &st.shortcut_mod));
+    window.set_extra_args(SharedString::from(st.extra_args.as_str()));
+
+    window.set_card_position_index(index_of(&CARD_POSITIONS, &cfg.card_position));
+    window.set_corner_radius_text(cfg.corner_radius.to_string().into());
+    window.set_top_offset_text(cfg.top_offset_px.to_string().into());
+    window.set_edge_offset_text(cfg.edge_offset_px.to_string().into());
+    window.set_clip_display_ms_text(cfg.clip_display_ms.to_string().into());
+    window.set_notif_display_ms_text(cfg.notif_display_ms.to_string().into());
+    window.set_max_stacked_text(cfg.max_stacked_toasts.to_string().into());
+    window.set_toast_gap_text(cfg.toast_gap_px.to_string().into());
+    window.set_history_max_items_text(cfg.history_max_items.to_string().into());
+    window.set_notif_sound_enabled(cfg.notif_sound_enabled);
+    window.set_clip_sound_enabled(cfg.clip_sound_enabled);
+    window.set_notif_sound_file(SharedString::from(cfg.notif_sound_file.as_str()));
+
+    window.set_watched_apps_text(SharedString::from(cfg.watched_apps.join("\n")));
+    window.set_sync_trayzor_folder(SharedString::from(cfg.sync_trayzor_folder.as_str()));
+    window.set_telegram_exe_path(SharedString::from(cfg.telegram_exe_path.as_str()));
+    window.set_syncthing_exe_path(SharedString::from(cfg.syncthing_exe_path.as_str()));
+    window.set_syncthing_web_url(SharedString::from(cfg.syncthing_web_url.as_str()));
+    window.set_auto_start_syncthing(cfg.auto_start_syncthing);
+
+    window.set_device_id(SharedString::from(cfg.device_id.as_str()));
+    window.set_device_label(SharedString::from(cfg.device_label.as_str()));
+    window.set_send_success_ms_text(cfg.send_success_ms.to_string().into());
+
+    // KDE Connect 设备列表：不随窗口创建加载，等用户切换到该标签页时才异步懒加载
+    window.set_kde_device_labels(slint::ModelRc::new(slint::VecModel::from(Vec::<SharedString>::new())));
+    window.set_kde_device_index(-1);
+    window.set_kde_loading(false);
+    window.set_kde_status(SharedString::from("切换到本页时自动懒加载设备列表"));
+}
+
+/// 从设置窗口读取全部字段 → 新配置（保留 `extra`、WatchFolders 等未在界面展示的字段）。
+pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
+    let mut cfg = base.clone();
+    let text = |s: SharedString| s.to_string();
+
+    cfg.scrcpy_serial = text(window.get_primary_serial()).trim().to_string();
+    cfg.phone_scrcpy_enabled = window.get_phone_scrcpy_enabled();
+    cfg.auto_open_scrcpy = window.get_auto_open_scrcpy();
+    cfg.scrcpy_exe_path = text(window.get_scrcpy_exe_path()).trim().to_string();
+    cfg.toggle_hotkey = text(window.get_toggle_hotkey()).trim().to_string();
+
+    let mut st = ScrcpyArgsState::parse(&cfg.scrcpy_args);
+    st.turn_screen_off = window.get_turn_screen_off();
+    st.stay_awake = window.get_stay_awake();
+    st.power_off_on_close = window.get_power_off_on_close();
+    st.always_on_top = window.get_scrcpy_always_on_top();
+    st.borderless = window.get_window_borderless();
+    st.fullscreen = window.get_fullscreen();
+    st.disable_screensaver = window.get_disable_screensaver();
+    st.show_touches = window.get_show_touches();
+    st.window_height = text(window.get_window_height_text()).trim().to_string();
+    st.window_title = text(window.get_window_title_text()).trim().to_string();
+    st.no_audio = window.get_no_audio();
+    st.audio_dup = window.get_audio_dup();
+    st.no_clipboard_autosync = window.get_no_clipboard_autosync();
+    st.no_control = window.get_no_control();
+    st.no_mouse_hover = window.get_no_mouse_hover();
+    st.no_power_on = window.get_no_power_on();
+    st.max_size = text(window.get_max_size_text()).trim().to_string();
+    st.max_fps = text(window.get_max_fps_text()).trim().to_string();
+    st.video_bit_rate = text(window.get_video_bit_rate()).trim().to_string();
+    st.render_driver = option_at(&RENDER_DRIVERS, window.get_render_driver_index()).to_string();
+    st.video_codec = option_at(&VIDEO_CODECS, window.get_video_codec_index()).to_string();
+    st.audio_source = option_at(&AUDIO_SOURCES, window.get_audio_source_index()).to_string();
+    st.orientation = option_at(&ORIENTATIONS, window.get_orientation_index()).to_string();
+    st.keyboard_mode = option_at(&INPUT_MODES, window.get_keyboard_mode_index()).to_string();
+    st.mouse_mode = option_at(&INPUT_MODES, window.get_mouse_mode_index()).to_string();
+    st.shortcut_mod = option_at(&SHORTCUT_MODS, window.get_shortcut_mod_index()).to_string();
+    st.extra_args = text(window.get_extra_args()).trim().to_string();
+    cfg.scrcpy_args = st.to_args();
+
+    cfg.card_position = option_at(&CARD_POSITIONS, window.get_card_position_index()).to_string();
+    cfg.corner_radius = parse_i32_or(&text(window.get_corner_radius_text()), base.corner_radius, 0);
+    cfg.top_offset_px = parse_i32_or(&text(window.get_top_offset_text()), base.top_offset_px, 0);
+    cfg.edge_offset_px = parse_i32_or(&text(window.get_edge_offset_text()), base.edge_offset_px, 0);
+    cfg.clip_display_ms = parse_u64_or(
+        &text(window.get_clip_display_ms_text()),
+        base.clip_display_ms,
+        300,
+    );
+    cfg.notif_display_ms = parse_u64_or(
+        &text(window.get_notif_display_ms_text()),
+        base.notif_display_ms,
+        300,
+    );
+    cfg.max_stacked_toasts = parse_u64_or(
+        &text(window.get_max_stacked_text()),
+        base.max_stacked_toasts as u64,
+        1,
+    ) as usize;
+    cfg.toast_gap_px = parse_i32_or(&text(window.get_toast_gap_text()), base.toast_gap_px, 0);
+    cfg.history_max_items = parse_u64_or(
+        &text(window.get_history_max_items_text()),
+        base.history_max_items as u64,
+        1,
+    ) as usize;
+    cfg.notif_sound_enabled = window.get_notif_sound_enabled();
+    cfg.clip_sound_enabled = window.get_clip_sound_enabled();
+    cfg.notif_sound_file = text(window.get_notif_sound_file()).trim().to_string();
+
+    let watched: Vec<String> = text(window.get_watched_apps_text())
+        .lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect();
+    cfg.watched_apps = if watched.is_empty() {
+        vec!["KDE Connect".to_string()]
+    } else {
+        watched
+    };
+    cfg.sync_trayzor_folder = text(window.get_sync_trayzor_folder()).trim().to_string();
+    cfg.telegram_exe_path = text(window.get_telegram_exe_path()).trim().to_string();
+    cfg.syncthing_exe_path = text(window.get_syncthing_exe_path()).trim().to_string();
+    let web_url = text(window.get_syncthing_web_url()).trim().to_string();
+    cfg.syncthing_web_url = if web_url.is_empty() {
+        "http://127.0.0.1:8384".to_string()
+    } else {
+        web_url
+    };
+    cfg.auto_start_syncthing = window.get_auto_start_syncthing();
+
+    cfg.device_id = text(window.get_device_id()).trim().to_string();
+    let label = text(window.get_device_label()).trim().to_string();
+    cfg.device_label = if label.is_empty() {
+        "My Phone".to_string()
+    } else {
+        label
+    };
+    cfg.send_success_ms = parse_u64_or(
+        &text(window.get_send_success_ms_text()),
+        base.send_success_ms,
+        300,
+    );
+
+    cfg
+}

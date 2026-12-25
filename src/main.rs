@@ -7,6 +7,9 @@ mod history;
 mod msg_window;
 mod notif_watch;
 mod scrcpy;
+mod send_to_phone;
+mod settings;
+mod shutdown;
 mod sunshine;
 mod syncthing;
 mod toast;
@@ -16,17 +19,24 @@ use clipboard_watch::ClipboardWatchHandle;
 use config::AppConfig;
 use folder_watch::FolderWatchHandle;
 use history::HistoryStore;
+use history_ui::{HistoryEntry, HistoryWindow};
 use notif_watch::NotifWatchHandle;
 use scrcpy::{HotkeyHandle, ScrcpyController, ToggleOutcome};
-use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use send_to_phone::KdeDevice;
+use settings_ui::SettingsWindow;
+use shutdown::ShutdownManager;
+use slint::{
+    CloseRequestResponse, ComponentHandle, ModelRc, PhysicalPosition, SharedString, Timer,
+    TimerMode, VecModel,
+};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use sunshine::ServiceAction;
 use syncthing::SyncthingManager;
-use toast::{ToastManager, ToastSettings};
-use history_ui::{HistoryEntry, HistoryWindow};
+use toast::ToastManager;
 use tray_icon::menu::MenuEvent;
 
 mod toast_ui {
@@ -35,6 +45,14 @@ mod toast_ui {
 
 mod history_ui {
     include!(concat!(env!("OUT_DIR"), "/history_ui.rs"));
+}
+
+mod settings_ui {
+    include!(concat!(env!("OUT_DIR"), "/settings_ui.rs"));
+}
+
+mod shutdown_pill_ui {
+    include!(concat!(env!("OUT_DIR"), "/shutdown_pill_ui.rs"));
 }
 
 fn app_base_dir() -> PathBuf {
@@ -232,6 +250,268 @@ fn open_history_window(
     *guard = Some(window);
 }
 
+// ───────────────────────── 设置窗口 KDE 设备懒加载 ─────────────────────────
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum SettingsAction {
+    #[default]
+    None,
+    Apply,
+    Save,
+    Cancel,
+}
+
+#[derive(Default)]
+struct KdeDeviceState {
+    devices: Vec<KdeDevice>,
+    loading: bool,
+    loaded: bool,
+    generation: u64,
+    rx: Option<Receiver<(u64, Result<Vec<KdeDevice>, String>)>>,
+}
+
+fn reset_kde_state(state: &Rc<RefCell<KdeDeviceState>>) {
+    let mut st = state.borrow_mut();
+    st.generation = st.generation.wrapping_add(1);
+    st.devices.clear();
+    st.loading = false;
+    st.loaded = false;
+    st.rx = None;
+}
+
+/// 异步懒加载 KDE Connect 设备列表（只在切到 KDE Connect 标签页或点击刷新时触发）
+fn start_kde_load(
+    state: &Rc<RefCell<KdeDeviceState>>,
+    weak: &slint::Weak<SettingsWindow>,
+    force: bool,
+) {
+    {
+        let mut st = state.borrow_mut();
+        if st.loading || (!force && st.loaded) {
+            return;
+        }
+        st.generation = st.generation.wrapping_add(1);
+        st.loading = true;
+        st.loaded = false;
+        st.rx = None;
+        let generation = st.generation;
+        let (tx, rx) = mpsc::channel::<(u64, Result<Vec<KdeDevice>, String>)>();
+        st.rx = Some(rx);
+        drop(st);
+        if let Some(win) = weak.upgrade() {
+            win.set_kde_loading(true);
+            win.set_kde_status(SharedString::from("正在加载 KDE Connect 设备…"));
+            win.set_kde_device_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+            win.set_kde_device_index(-1);
+        }
+        let spawn_result = std::thread::Builder::new()
+            .name("kde-devices".to_string())
+            .spawn(move || {
+                let result = send_to_phone::list_kde_devices();
+                let _ = tx.send((generation, result));
+            });
+        if spawn_result.is_err() {
+            if let Some(win) = weak.upgrade() {
+                win.set_kde_loading(false);
+                win.set_kde_status(SharedString::from("无法启动设备加载线程"));
+            }
+            let mut st = state.borrow_mut();
+            st.loading = false;
+            st.rx = None;
+            return;
+        }
+    }
+}
+
+fn poll_kde_load(state: &Rc<RefCell<KdeDeviceState>>, window: Option<&SettingsWindow>) {
+    let Some(window) = window else {
+        return;
+    };
+    let incoming = {
+        let st = state.borrow();
+        st.rx.as_ref().and_then(|rx| rx.try_recv().ok())
+    };
+    let Some((generation, result)) = incoming else {
+        return;
+    };
+    let mut st = state.borrow_mut();
+    if generation != st.generation {
+        return;
+    }
+    st.rx = None;
+    st.loading = false;
+    st.loaded = true;
+    match result {
+        Ok(devices) => {
+            st.devices = devices;
+            let labels: Vec<SharedString> = st
+                .devices
+                .iter()
+                .map(|dev| SharedString::from(dev.name.as_str()))
+                .collect();
+            let current_id = window.get_device_id().to_string();
+            let selected = st
+                .devices
+                .iter()
+                .position(|dev| dev.id.eq_ignore_ascii_case(current_id.trim()))
+                .map(|idx| idx as i32)
+                .unwrap_or(-1);
+            let count = st.devices.len();
+            drop(st);
+            window.set_kde_device_labels(ModelRc::new(VecModel::from(labels)));
+            window.set_kde_device_index(selected);
+            window.set_kde_loading(false);
+            window.set_kde_status(SharedString::from(if count == 0 {
+                "未发现已配对且在线的设备，可手动填写 DeviceId 或点击「刷新设备」".to_string()
+            } else {
+                format!("已异步加载{count}台在线设备")
+            }));
+        }
+        Err(err) => {
+            drop(st);
+            window.set_kde_device_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+            window.set_kde_device_index(-1);
+            window.set_kde_loading(false);
+            window.set_kde_status(SharedString::from(err));
+        }
+    }
+}
+
+fn center_settings_window(window: &SettingsWindow) {
+    let work = toast::screen_work_area();
+    let scale = window.window().scale_factor().max(0.5);
+    let w = (900.0 * scale).round() as i32;
+    let h = (700.0 * scale).round() as i32;
+    let max_x = (work.right - w).max(work.left);
+    let max_y = (work.bottom - h).max(work.top);
+    let x = (work.left + (work.right - work.left - w) / 2).clamp(work.left, max_x);
+    let y = (work.top + (work.bottom - work.top - h) / 2).clamp(work.top, max_y);
+    window.window().set_position(PhysicalPosition::new(x, y));
+}
+
+/// 按需创建设置窗口（仅点击托盘「设置」时调用）；关闭后由 poll_timer 释放引用。
+#[allow(clippy::too_many_arguments)]
+fn open_settings_window(
+    slot: &Rc<RefCell<Option<SettingsWindow>>>,
+    close_flag: &Rc<Cell<bool>>,
+    action: &Rc<Cell<SettingsAction>>,
+    kde_state: &Rc<RefCell<KdeDeviceState>>,
+    cfg: &Rc<RefCell<AppConfig>>,
+    toasts: &Rc<ToastManager>,
+) {
+    let mut guard = slot.borrow_mut();
+    if let Some(window) = guard.as_ref() {
+        let _ = window.show();
+        return;
+    }
+    let window = match SettingsWindow::new() {
+        Ok(window) => window,
+        Err(err) => {
+            drop(guard);
+            toasts.show("设置窗口", &format!("创建失败：{err}"), "设置", 2600);
+            return;
+        }
+    };
+    settings::populate_window(&window, &cfg.borrow());
+    reset_kde_state(kde_state);
+
+    // 底部按钮：取消 / 应用 / 保存
+    {
+        let action = Rc::clone(action);
+        window.on_cancel_clicked(move || action.set(SettingsAction::Cancel));
+    }
+    {
+        let action = Rc::clone(action);
+        window.on_apply_clicked(move || action.set(SettingsAction::Apply));
+    }
+    {
+        let action = Rc::clone(action);
+        window.on_save_clicked(move || action.set(SettingsAction::Save));
+    }
+
+    let weak = window.as_weak();
+
+    // 切换到 KDE Connect 标签页时才异步懒加载设备
+    {
+        let kde_state = Rc::clone(kde_state);
+        let weak = weak.clone();
+        window.on_tab_changed(move |idx| {
+            if idx == 4 {
+                start_kde_load(&kde_state, &weak, false);
+            }
+        });
+    }
+    {
+        let kde_state = Rc::clone(kde_state);
+        let weak = weak.clone();
+        window.on_kde_refresh(move || {
+            start_kde_load(&kde_state, &weak, true);
+        });
+    }
+    {
+        let kde_state = Rc::clone(kde_state);
+        let weak = weak.clone();
+        window.on_kde_device_picked(move |idx| {
+            let devices = kde_state.borrow().devices.clone();
+            let Some(dev) = devices.get(idx.max(0) as usize) else {
+                return;
+            };
+            if let Some(win) = weak.upgrade() {
+                win.set_device_id(SharedString::from(dev.id.as_str()));
+                win.set_device_label(SharedString::from(dev.name.as_str()));
+            }
+        });
+    }
+
+    // 原生标题栏关闭按钮：拦截并交由 poll_timer 销毁窗口
+    {
+        let close_flag = Rc::clone(close_flag);
+        let weak = weak.clone();
+        window.window().on_close_requested(move || {
+            close_flag.set(true);
+            if let Some(win) = weak.upgrade() {
+                let _ = win.hide();
+            }
+            CloseRequestResponse::HideWindow
+        });
+    }
+
+    center_settings_window(&window);
+    if window.show().is_ok() {
+        *guard = Some(window);
+    }
+}
+
+/// 保存配置并热应用（历史窗口保持打开；热键 / 监听列表提示下次启动生效）。
+#[allow(clippy::too_many_arguments)]
+fn apply_settings_change(
+    window: &SettingsWindow,
+    base_dir: &Path,
+    cfg: &Rc<RefCell<AppConfig>>,
+    history: &Rc<RefCell<HistoryStore>>,
+    toasts: &Rc<ToastManager>,
+    syncthing: &Rc<RefCell<SyncthingManager>>,
+    history_window: &Rc<RefCell<Option<HistoryWindow>>>,
+) -> Result<AppConfig, String> {
+    let new_cfg = {
+        let base = cfg.borrow();
+        settings::read_config(window, &base)
+    };
+    new_cfg
+        .save(base_dir)
+        .map_err(|e| format!("写入 md3_config.json 失败：{e}"))?;
+
+    history.borrow_mut().set_max_items(new_cfg.history_max_items);
+    toasts.update_settings(settings::toast_settings_from_config(&new_cfg));
+    syncthing.borrow_mut().set_paths(
+        new_cfg.syncthing_exe_path.clone(),
+        new_cfg.syncthing_web_url.clone(),
+    );
+    *cfg.borrow_mut() = new_cfg.clone();
+    refresh_open_history(history_window, history);
+    Ok(new_cfg)
+}
+
 fn apply_scrcpy_toggle(
     scrcpy_ctrl: &mut ScrcpyController,
     app_tray: &mut tray::AppTray,
@@ -281,41 +561,108 @@ fn play_alert_sound(sound_file: &str, base_dir: &std::path::Path) {
 #[cfg(not(windows))]
 fn play_alert_sound(_sound_file: &str, _base_dir: &std::path::Path) {}
 
+// ───────────────────────── 发送到手机 CLI 模式 ─────────────────────────
+
+fn parse_send_mode_args(args: &[String]) -> Option<Vec<String>> {
+    let first = args.first()?;
+    let mut files: Vec<String> = Vec::new();
+    if first == "--send" {
+        files.extend(args[1..].iter().cloned());
+    } else if let Some(rest) = first.strip_prefix("--send=") {
+        if !rest.trim().is_empty() {
+            files.push(rest.to_string());
+        }
+        files.extend(args[1..].iter().cloned());
+    } else {
+        return None;
+    }
+    Some(
+        files
+            .into_iter()
+            .filter(|f| !f.trim().is_empty())
+            .collect(),
+    )
+}
+
+fn run_send_cli_mode(
+    base_dir: &Path,
+    cfg: AppConfig,
+    files: Vec<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let toasts = ToastManager::new(settings::toast_settings_from_config(&cfg));
+    let hold_ms = match send_to_phone::send_files(&files, &cfg.device_id, &cfg.device_label) {
+        Ok(report) => {
+            if let Some((id, name)) = report.auto_device {
+                let mut updated = cfg.clone();
+                updated.device_id = id;
+                updated.device_label = name;
+                let _ = updated.save(base_dir);
+            }
+            let duration = cfg.send_success_ms.max(800);
+            toasts.show_with_colors(
+                &report.title,
+                &report.body,
+                "已发送",
+                duration,
+                Some(slint::Color::from_rgb_u8(0x14, 0x6C, 0x2E)),
+                Some(slint::Color::from_rgb_u8(0xC8, 0xF7, 0xCE)),
+            );
+            duration + 300
+        }
+        Err(err) => {
+            let duration = 3200u64;
+            toasts.show_with_colors(
+                "发送到手机失败",
+                &err,
+                "失败",
+                duration,
+                Some(slint::Color::from_rgb_u8(0xB3, 0x26, 0x1E)),
+                Some(slint::Color::from_rgb_u8(0xF9, 0xDE, 0xDC)),
+            );
+            duration + 300
+        }
+    };
+    Timer::single_shot(Duration::from_millis(hold_ms), || {
+        let _ = slint::quit_event_loop();
+    });
+    let _ = slint::run_event_loop_until_quit();
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let base_dir = app_base_dir();
-    let cfg = AppConfig::load_or_default(&base_dir);
+    let initial_cfg = AppConfig::load_or_default(&base_dir);
+
+    // 命令行模式：md3-notify.exe --send <file>（右键「发送到手机」快捷方式无黑框调用）
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(files) = parse_send_mode_args(&cli_args) {
+        return run_send_cli_mode(&base_dir, initial_cfg, files);
+    }
+
+    let cfg = Rc::new(RefCell::new(initial_cfg));
+    let startup = cfg.borrow().clone();
     let history = Rc::new(RefCell::new(HistoryStore::new(
         &base_dir,
-        cfg.history_max_items,
+        startup.history_max_items,
     )));
 
     // 通知卡片栈：sonner 式层叠 + floating-ui 式贴边钳制（纯 Slint 窗口，无 WebView）
-    let toasts = Rc::new(ToastManager::new(ToastSettings {
-        card_position: cfg.card_position.clone(),
-        top_offset_px: cfg.top_offset_px,
-        edge_offset_px: cfg.edge_offset_px,
-        toast_gap_px: cfg.toast_gap_px,
-        corner_radius: cfg.corner_radius,
-        max_stacked_toasts: cfg.max_stacked_toasts,
-    }));
+    let toasts = Rc::new(ToastManager::new(settings::toast_settings_from_config(&startup)));
 
     let mut app_tray = tray::build_tray()?;
     app_tray.set_sunshine_state(sunshine::query_service_state());
 
-    // 启动提示（不预热历史窗口）
+    // 启动提示（不预热历史 / 设置窗口）
     toasts.show(
         "MD3 Notify (Rust)",
-        &format!(
-            "已启动 · 历史上限{}条（无预热）",
-            cfg.history_max_items
-        ),
+        &format!("已启动 · 历史上限{}条（无预热）", startup.history_max_items),
         "就绪",
-        cfg.clip_display_ms.max(1500),
+        startup.clip_display_ms.max(1500),
     );
 
     // 文件夹监控（ReadDirectoryChangesW）
-    let mut watcher_opt = if cfg.watch_folders_enabled {
-        FolderWatchHandle::start(&cfg.watch_folders, cfg.watch_folders_include_subdirs)
+    let mut watcher_opt = if startup.watch_folders_enabled {
+        FolderWatchHandle::start(&startup.watch_folders, startup.watch_folders_include_subdirs)
             .ok()
             .flatten()
     } else {
@@ -332,7 +679,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // 全局热键（RegisterHotKey，默认 Alt+.）
-    let hotkey_opt = match HotkeyHandle::start(&cfg.toggle_hotkey) {
+    let hotkey_opt = match HotkeyHandle::start(&startup.toggle_hotkey) {
         Ok(handle) => Some(handle),
         Err(err) => {
             toasts.show("全局热键未注册", &err, "热键", 2600);
@@ -341,15 +688,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // WinRT 通知监听（后台线程 → channel → 主线程 poll_timer）
-    let notif_handle = NotifWatchHandle::start(cfg.watched_apps.clone());
+    let notif_handle = NotifWatchHandle::start(startup.watched_apps.clone());
 
     // Syncthing 轻量化托管（静默拉起/关闭本地现有 syncthing.exe）
     let syncthing = Rc::new(RefCell::new(SyncthingManager::new(
         base_dir.clone(),
-        cfg.syncthing_exe_path.clone(),
-        cfg.syncthing_web_url.clone(),
+        startup.syncthing_exe_path.clone(),
+        startup.syncthing_web_url.clone(),
     )));
-    if cfg.auto_start_syncthing {
+    if startup.auto_start_syncthing {
         if let Err(err) = syncthing.borrow_mut().start() {
             toasts.show("Syncthing 自动启动失败", &err, "Syncthing", 2800);
         }
@@ -361,10 +708,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let history_close = Rc::new(Cell::new(false));
     let self_copied: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
+    // 按需设置窗口（首次点击托盘「设置」才创建，关闭后销毁；KDE 设备列表再延迟到切页加载）
+    let settings_window: Rc<RefCell<Option<SettingsWindow>>> = Rc::new(RefCell::new(None));
+    let settings_close = Rc::new(Cell::new(false));
+    let settings_action = Rc::new(Cell::new(SettingsAction::None));
+    let kde_state: Rc<RefCell<KdeDeviceState>> = Rc::new(RefCell::new(KdeDeviceState::default()));
+
+    // 定时关机与倒计时悬浮胶囊（按需创建；退出 / 重启清理）
+    let shutdown_mgr = Rc::new(RefCell::new(ShutdownManager::default()));
+    let shutdown_main = Rc::clone(&shutdown_mgr);
+
     let mut scrcpy_ctrl = ScrcpyController::new();
 
     let open_cfg_id = app_tray.open_config.id().clone();
     let open_hist_id = app_tray.open_history.id().clone();
+    let open_settings_id = app_tray.open_settings.id().clone();
     let toggle_id = app_tray.toggle_scrcpy.id().clone();
     let syncthing_toggle_id = app_tray.syncthing_toggle.id().clone();
     let syncthing_console_id = app_tray.syncthing_console.id().clone();
@@ -372,6 +730,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sunshine_start_id = app_tray.sunshine_start.id().clone();
     let sunshine_stop_id = app_tray.sunshine_stop.id().clone();
     let sunshine_restart_id = app_tray.sunshine_restart.id().clone();
+    let shutdown_1m_id = app_tray.shutdown_1m.id().clone();
+    let shutdown_5m_id = app_tray.shutdown_5m.id().clone();
+    let shutdown_15m_id = app_tray.shutdown_15m.id().clone();
+    let shutdown_30m_id = app_tray.shutdown_30m.id().clone();
+    let shutdown_1h_id = app_tray.shutdown_1h.id().clone();
+    let shutdown_2h_id = app_tray.shutdown_2h.id().clone();
+    let shutdown_now_id = app_tray.shutdown_now.id().clone();
+    let shutdown_cancel_id = app_tray.shutdown_cancel.id().clone();
     let quit_id = app_tray.quit.id().clone();
     let cfg_path = AppConfig::config_path(&base_dir);
 
@@ -381,14 +747,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let poll_history_close = Rc::clone(&history_close);
     let poll_self_copied = Rc::clone(&self_copied);
     let poll_toasts = Rc::clone(&toasts);
+    let poll_cfg = Rc::clone(&cfg);
+    let poll_syncthing = Rc::clone(&syncthing);
+    let poll_settings_window = Rc::clone(&settings_window);
+    let poll_settings_close = Rc::clone(&settings_close);
+    let poll_settings_action = Rc::clone(&settings_action);
+    let poll_kde_state = Rc::clone(&kde_state);
+    let poll_shutdown = Rc::clone(&shutdown_mgr);
+    let poll_base_dir = base_dir.clone();
     let mut sunshine_ticks: u32 = 0;
     let mut last_sunshine_state: Option<sunshine::ServiceState> = None;
+    let mut last_shutdown_secs: Option<u64> = None;
 
     poll_timer.start(
         TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
-            // 0. 历史窗口关闭后释放引用（无预热、关闭即销毁）
+            // 0. 设置窗口动作（取消 / 应用 / 保存）
+            let pending_action = poll_settings_action.replace(SettingsAction::None);
+            match pending_action {
+                SettingsAction::Cancel => {
+                    poll_settings_close.set(true);
+                }
+                SettingsAction::Apply | SettingsAction::Save => {
+                    let guard = poll_settings_window.borrow();
+                    if let Some(window) = guard.as_ref() {
+                        match apply_settings_change(
+                            window,
+                            &poll_base_dir,
+                            &poll_cfg,
+                            &poll_history,
+                            &poll_toasts,
+                            &poll_syncthing,
+                            &poll_history_window,
+                        ) {
+                            Ok(_) => {
+                                if pending_action == SettingsAction::Save {
+                                    poll_toasts.show(
+                                        "设置已保存",
+                                        "配置已写入 md3_config.json",
+                                        "设置",
+                                        1800,
+                                    );
+                                    poll_settings_close.set(true);
+                                } else {
+                                    poll_toasts.show(
+                                        "设置已应用",
+                                        "配置已保存并立即生效；全局热键与监听应用列表将在下次启动生效",
+                                        "设置",
+                                        2200,
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                poll_toasts.show("保存设置失败", &err, "设置", 3000);
+                            }
+                        }
+                    }
+                }
+                SettingsAction::None => {}
+            }
+
+            // 0.1 历史窗口关闭后释放引用（无预热、关闭即销毁）
             if poll_history_close.replace(false) {
                 if let Some(win) = poll_history_window.borrow_mut().take() {
                     let _ = win.hide();
@@ -396,10 +816,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
 
+            // 0.2 KDE 设备懒加载结果轮询（只在设置窗口存在时）
+            {
+                let guard = poll_settings_window.borrow();
+                if let Some(win) = guard.as_ref() {
+                    poll_kde_load(&poll_kde_state, Some(win));
+                }
+            }
+
             // 1. 处理托盘菜单事件
             while let Ok(ev) = MenuEvent::receiver().try_recv() {
                 if ev.id == quit_id {
-                    syncthing.borrow_mut().shutdown();
+                    poll_shutdown.borrow_mut().cleanup();
+                    poll_syncthing.borrow_mut().shutdown();
                     let _ = slint::quit_event_loop();
                     continue;
                 } else if ev.id == open_cfg_id {
@@ -412,10 +841,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &poll_history_close,
                         &poll_toasts,
                     );
+                } else if ev.id == open_settings_id {
+                    open_settings_window(
+                        &poll_settings_window,
+                        &poll_settings_close,
+                        &poll_settings_action,
+                        &poll_kde_state,
+                        &poll_cfg,
+                        &poll_toasts,
+                    );
                 } else if ev.id == toggle_id {
                     apply_scrcpy_toggle(&mut scrcpy_ctrl, &mut app_tray, &poll_toasts);
                 } else if ev.id == syncthing_toggle_id {
-                    match syncthing.borrow_mut().toggle() {
+                    match poll_syncthing.borrow_mut().toggle() {
                         Ok(true) => poll_toasts.show(
                             "Syncthing 已启动",
                             "已静默拉起本地 syncthing.exe（--no-browser --no-console）",
@@ -431,7 +869,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Err(err) => poll_toasts.show("Syncthing", &err, "Syncthing", 2800),
                     }
                 } else if ev.id == syncthing_console_id {
-                    let web_url = syncthing.borrow().web_url().to_string();
+                    let web_url = poll_syncthing.borrow().web_url().to_string();
                     if let Err(err) = syncthing::open_web_console(&web_url) {
                         poll_toasts.show(
                             "Syncthing 控制台",
@@ -468,6 +906,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             2400,
                         );
                     }
+                } else if ev.id == shutdown_1m_id
+                    || ev.id == shutdown_5m_id
+                    || ev.id == shutdown_15m_id
+                    || ev.id == shutdown_30m_id
+                    || ev.id == shutdown_1h_id
+                    || ev.id == shutdown_2h_id
+                {
+                    let secs = if ev.id == shutdown_1m_id {
+                        60
+                    } else if ev.id == shutdown_5m_id {
+                        300
+                    } else if ev.id == shutdown_15m_id {
+                        900
+                    } else if ev.id == shutdown_30m_id {
+                        1800
+                    } else if ev.id == shutdown_1h_id {
+                        3600
+                    } else {
+                        7200
+                    };
+                    match poll_shutdown.borrow_mut().start(secs) {
+                        Ok(()) => poll_toasts.show(
+                            "定时关机已启动",
+                            &format!("将在{}后关机，可拖动悬浮胶囊或取消", shutdown::format_clock(secs)),
+                            "关机",
+                            2000,
+                        ),
+                        Err(err) => poll_toasts.show("定时关机", &err, "关机", 2800),
+                    }
+                } else if ev.id == shutdown_now_id {
+                    if poll_shutdown.borrow_mut().confirm_and_shutdown_now() {
+                        poll_toasts.show("正在关机", "已确认立即关机", "关机", 1800);
+                    }
+                } else if ev.id == shutdown_cancel_id {
+                    poll_shutdown.borrow_mut().cancel();
+                    last_shutdown_secs = None;
+                    app_tray.set_shutdown_countdown(None);
+                    poll_toasts.show("已取消定时关机", "倒计时与悬浮胶囊已清理", "关机", 1600);
                 }
             }
 
@@ -489,7 +965,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if suppressed {
                         continue;
                     }
-                    let preview = preview_text(&text, 120);
+                    let (preview, sound_enabled, sound_file, display_ms) = {
+                        let cfg_now = poll_cfg.borrow();
+                        (
+                            preview_text(&text, 120),
+                            cfg_now.clip_sound_enabled,
+                            cfg_now.notif_sound_file.clone(),
+                            cfg_now.clip_display_ms,
+                        )
+                    };
                     poll_history.borrow_mut().push_with(
                         "clip",
                         "剪贴板",
@@ -499,10 +983,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         None,
                     );
                     refresh_open_history(&poll_history_window, &poll_history);
-                    if cfg.clip_sound_enabled {
-                        play_alert_sound(&cfg.notif_sound_file, &base_dir);
+                    if sound_enabled {
+                        play_alert_sound(&sound_file, &poll_base_dir);
                     }
-                    poll_toasts.show("剪贴板已更新", &preview, "剪贴板", cfg.clip_display_ms);
+                    poll_toasts.show("剪贴板已更新", &preview, "剪贴板", display_ms);
                 }
             }
 
@@ -514,6 +998,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     ev.body.clone()
                 };
+                let (sound_enabled, sound_file, display_ms) = {
+                    let cfg_now = poll_cfg.borrow();
+                    (
+                        cfg_now.notif_sound_enabled,
+                        cfg_now.notif_sound_file.clone(),
+                        cfg_now.notif_display_ms,
+                    )
+                };
                 poll_history.borrow_mut().push_with(
                     "notif",
                     &ev.app,
@@ -523,11 +1015,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     None,
                 );
                 refresh_open_history(&poll_history_window, &poll_history);
-                if cfg.notif_sound_enabled {
-                    play_alert_sound(&cfg.notif_sound_file, &base_dir);
+                if sound_enabled {
+                    play_alert_sound(&sound_file, &poll_base_dir);
                 }
                 let body = if preview.is_empty() { &ev.app } else { &preview };
-                poll_toasts.show(&ev.title, body, "通知", cfg.notif_display_ms);
+                poll_toasts.show(&ev.title, body, "通知", display_ms);
             }
 
             // 5. 文件夹新增文件通知
@@ -543,6 +1035,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .to_string();
+                    let display_ms = poll_cfg.borrow().clip_display_ms.max(1800);
                     poll_history.borrow_mut().push(
                         "folder",
                         &name,
@@ -550,16 +1043,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Some(path.to_string_lossy().to_string()),
                     );
                     refresh_open_history(&poll_history_window, &poll_history);
-                    poll_toasts.show(
-                        &format!("新文件：{name}"),
-                        &parent,
-                        "文件",
-                        cfg.clip_display_ms.max(1800),
-                    );
+                    poll_toasts.show(&format!("新文件：{name}"), &parent, "文件", display_ms);
                 }
             }
 
-            // 6. 定期刷新 `Sunshine ▸` 服务状态文字（运行中 / 已停止 …）
+            // 6. 定时关机倒计时 tick（更新胶囊文字、最后 60 秒提醒、同步托盘菜单倒计时）
+            {
+                let notif_ms = poll_cfg.borrow().notif_display_ms;
+                let remaining = poll_shutdown.borrow_mut().tick(&poll_toasts, notif_ms);
+                if remaining != last_shutdown_secs {
+                    last_shutdown_secs = remaining;
+                    app_tray.set_shutdown_countdown(remaining);
+                }
+            }
+
+            // 7. 定期刷新 `Sunshine ▸` 服务状态文字（运行中 / 已停止 …）
             sunshine_ticks = sunshine_ticks.wrapping_add(1);
             if last_sunshine_state.is_none() || sunshine_ticks % 8 == 0 {
                 let state = sunshine::query_service_state();
@@ -568,11 +1066,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app_tray.set_sunshine_state(state);
                 }
             }
+
+            // 8. 设置窗口关闭后释放引用（无预热、关闭即销毁）并重置设备懒加载状态
+            if poll_settings_close.replace(false) {
+                if let Some(win) = poll_settings_window.borrow_mut().take() {
+                    let _ = win.hide();
+                    drop(win);
+                }
+                reset_kde_state(&poll_kde_state);
+            }
         },
     );
 
     slint::run_event_loop_until_quit()?;
-    // 主程序退出时优雅关闭由本程序拉起的 syncthing.exe
+    // 主程序退出时清理定时关机倒计时 / 悬浮胶囊，并优雅关闭由本程序拉起的 syncthing.exe
+    shutdown_main.borrow_mut().cleanup();
     syncthing_main.borrow_mut().shutdown();
     Ok(())
 }

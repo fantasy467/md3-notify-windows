@@ -8,7 +8,7 @@
 //!   把卡片坐标钳制在工作区内，保证任务栏、多屏、不同 DPI 下都不被裁切。
 
 use crate::toast_ui::ToastWindow;
-use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
+use slint::{Color, ComponentHandle, PhysicalPosition, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -33,11 +33,11 @@ pub struct ToastSettings {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct WorkArea {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
+pub(crate) struct WorkArea {
+    pub(crate) left: i32,
+    pub(crate) top: i32,
+    pub(crate) right: i32,
+    pub(crate) bottom: i32,
 }
 
 struct ToastEntry {
@@ -68,7 +68,7 @@ struct StackState {
 pub struct ToastManager {
     state: Rc<RefCell<StackState>>,
     timer: Rc<Timer>,
-    settings: Rc<ToastSettings>,
+    settings: Rc<RefCell<ToastSettings>>,
     timer_running: Rc<Cell<bool>>,
 }
 
@@ -89,9 +89,27 @@ impl ToastManager {
         Self {
             state,
             timer,
-            settings: Rc::new(settings),
+            settings: Rc::new(RefCell::new(settings)),
             timer_running,
         }
+    }
+
+    /// 设置窗口点击「应用」后热更新卡片栈布局与上限
+    pub fn update_settings(&self, new_settings: ToastSettings) {
+        let radius = new_settings.corner_radius as f32;
+        let max_cards = new_settings.max_stacked_toasts.max(1);
+        {
+            let mut st = self.state.borrow_mut();
+            while st.entries.len() > max_cards {
+                if let Some(old) = st.entries.pop() {
+                    let _ = old.win.hide();
+                }
+            }
+            for entry in &st.entries {
+                entry.win.set_card_radius(radius);
+            }
+        }
+        *self.settings.borrow_mut() = new_settings;
     }
 
     /// 当前是否有卡片正在显示（调试 / 退出清理用）
@@ -102,6 +120,20 @@ impl ToastManager {
 
     /// 弹出一张 MD3 卡片；`duration_ms` 为自动消失时长（悬停时会暂停计时）。
     pub fn show(&self, title: &str, body: &str, badge: &str, duration_ms: u64) {
+        self.show_with_colors(title, body, badge, duration_ms, None, None);
+    }
+
+    /// 可指定强调色与容器色的 MD3 卡片（发送成功绿色卡片、关机提醒等）。
+    pub fn show_with_colors(
+        &self,
+        title: &str,
+        body: &str,
+        badge: &str,
+        duration_ms: u64,
+        accent: Option<Color>,
+        container: Option<Color>,
+    ) {
+        let settings = self.settings.borrow().clone();
         let win = match ToastWindow::new() {
             Ok(win) => win,
             Err(_) => return,
@@ -109,7 +141,13 @@ impl ToastManager {
         win.set_toast_title(title.into());
         win.set_toast_body(body.into());
         win.set_badge_text(badge.into());
-        win.set_card_radius(self.settings.corner_radius as f32);
+        if let Some(accent) = accent {
+            win.set_accent(accent);
+        }
+        if let Some(container) = container {
+            win.set_container(container);
+        }
+        win.set_card_radius(settings.corner_radius as f32);
         win.set_stack_scale(1.0);
 
         let dismiss_requested = Rc::new(Cell::new(false));
@@ -147,7 +185,7 @@ impl ToastManager {
             );
 
             // 超出上限时移除最早的卡片
-            let max_cards = self.settings.max_stacked_toasts.max(1);
+            let max_cards = settings.max_stacked_toasts.max(1);
             while st.entries.len() > max_cards {
                 if let Some(old) = st.entries.pop() {
                     let _ = old.win.hide();
@@ -156,7 +194,7 @@ impl ToastManager {
 
             // 新卡片先摆到目标位置再 show，避免先在默认位置闪一下；
             // 已有卡片的 cur 位置保持不变，由后续 tick 平滑过渡到新目标
-            apply_layout(&mut st, &self.settings, true);
+            apply_layout(&mut st, &settings, true);
             if let Some(entry) = st.entries.first_mut() {
                 let _ = entry.win.show();
                 entry.shown = true;
@@ -183,10 +221,11 @@ impl ToastManager {
 
 fn tick(
     state: &Rc<RefCell<StackState>>,
-    settings: &Rc<ToastSettings>,
+    settings: &Rc<RefCell<ToastSettings>>,
     timer: &Rc<Timer>,
     timer_running: &Rc<Cell<bool>>,
 ) {
+    let settings = settings.borrow();
     let mut st = state.borrow_mut();
 
     // 1. 移除已点击关闭 / 倒计时结束的卡片
@@ -234,7 +273,7 @@ fn tick(
     let paused = st.expanded || st.hover_grace_ticks > 0;
 
     // 3. 计算目标布局并平滑移动窗口
-    apply_layout(&mut st, settings, true);
+    apply_layout(&mut st, &settings, true);
 
     // 4. 未暂停时推进倒计时
     if !paused {
@@ -376,7 +415,7 @@ fn pointer_over_stack(st: &StackState, cx: i32, cy: i32) -> bool {
 }
 
 #[cfg(windows)]
-fn cursor_position() -> Option<(i32, i32)> {
+pub(crate) fn cursor_position() -> Option<(i32, i32)> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
     let mut pt = POINT::default();
@@ -385,14 +424,14 @@ fn cursor_position() -> Option<(i32, i32)> {
 }
 
 #[cfg(not(windows))]
-fn cursor_position() -> Option<(i32, i32)> {
+pub(crate) fn cursor_position() -> Option<(i32, i32)> {
     None
 }
 
 /// 当前鼠标所在显示器（MONITOR_DEFAULTTONEAREST，退回主屏）的可用工作区 `rcWork`，
 /// 避开任务栏与停靠的 AppBar；失败时退回 `SPI_GETWORKAREA`。
 #[cfg(windows)]
-fn screen_work_area() -> WorkArea {
+pub(crate) fn screen_work_area() -> WorkArea {
     use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -450,7 +489,7 @@ fn screen_work_area() -> WorkArea {
 }
 
 #[cfg(not(windows))]
-fn screen_work_area() -> WorkArea {
+pub(crate) fn screen_work_area() -> WorkArea {
     WorkArea {
         left: 0,
         top: 0,

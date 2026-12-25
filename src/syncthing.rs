@@ -39,6 +39,17 @@ impl SyncthingManager {
         &self.web_url
     }
 
+    /// 设置窗口「应用」后更新路径与 Web 地址（不打断已拉起的子进程）
+    pub fn set_paths(&mut self, exe_path_setting: String, web_url: String) {
+        self.exe_path_setting = exe_path_setting;
+        let trimmed = web_url.trim();
+        self.web_url = if trimmed.is_empty() {
+            "http://127.0.0.1:8384".to_string()
+        } else {
+            trimmed.to_string()
+        };
+    }
+
     fn refresh(&mut self) {
         let exited = match self.child.as_mut() {
             Some(child) => match child.try_wait() {

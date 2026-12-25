@@ -1,0 +1,59 @@
+import { Theme } from "../theme/tokens.slint";
+
+// MD3 多行输入框（监听应用列表等）
+export component MdTextArea inherits VerticalLayout {
+    in property <string> label: "";
+    in-out property <string> text: "";
+    in property <string> placeholder: "";
+    in property <string> hint: "";
+    in property <bool> enabled: true;
+    callback edited(string);
+
+    spacing: Theme.space-xs;
+
+    if root.label != "" : Text {
+        text: root.label;
+        color: Theme.on-surface-variant;
+        font-size: Theme.font-label-medium;
+        overflow: elide;
+    }
+
+    Rectangle {
+        height: 116px;
+        border-radius: Theme.shape-sm;
+        background: root.enabled ? Theme.surface-container-lowest : Theme.surface-container-high;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Theme.primary : Theme.outline-variant;
+        opacity: root.enabled ? 1.0 : 0.72;
+
+        input := TextInput {
+            x: Theme.space-md;
+            y: Theme.space-sm;
+            width: parent.width - 2 * Theme.space-md;
+            height: parent.height - 2 * Theme.space-sm;
+            text <=> root.text;
+            single-line: false;
+            wrap: word-wrap;
+            enabled: root.enabled;
+            color: Theme.on-surface;
+            font-size: Theme.font-body-large;
+            edited => { root.edited(root.text); }
+        }
+
+        if root.text == "" && root.placeholder != "" && !input.has-focus : Text {
+            text: root.placeholder;
+            x: Theme.space-md;
+            y: Theme.space-sm;
+            width: parent.width - 2 * Theme.space-md;
+            color: Theme.on-surface-variant.with-alpha(0.72);
+            font-size: Theme.font-body-large;
+        }
+    }
+
+    if root.hint != "" : Text {
+        text: root.hint;
+        color: Theme.on-surface-variant.with-alpha(0.82);
+        font-size: Theme.font-label-small;
+        wrap: word-wrap;
+    }
+}

@@ -1,9 +1,12 @@
+import { Theme } from "theme/tokens.slint";
+
 export component ToastWindow inherits Window {
     in property <string> toast-title: "MD3 Notify";
     in property <string> toast-body: "";
     in property <string> badge-text: "通知";
-    in property <color> accent: #6750A4;
-    in property <length> card-radius: 20px;
+    in property <color> accent: Theme.primary;
+    in property <color> container: Theme.surface-container-low;
+    in property <length> card-radius: Theme.shape-xl;
     /// 堆叠层级：0 = 最前（1.0），越靠后的卡片越小（sonner 式层叠缩进）
     in property <float> stack-scale: 1.0;
 
@@ -23,14 +26,14 @@ export component ToastWindow inherits Window {
         width: root.width - 24px;
         height: root.height - 24px;
         border-radius: root.card-radius;
-        background: #F3EDF7;
+        background: root.container;
         border-width: 1px;
-        border-color: #E7E0EC;
+        border-color: Theme.outline-variant;
         drop-shadow-blur: 14px;
         drop-shadow-offset-y: 4px;
-        drop-shadow-color: #00000024;
+        drop-shadow-color: Theme.shadow;
         transform-scale: root.stack-scale;
-        animate transform-scale { duration: 180ms; easing: ease-out; }
+        animate transform-scale { duration: Theme.motion-medium; easing: ease-out; }
 
         HorizontalLayout {
             padding-left: 14px;
@@ -43,13 +46,13 @@ export component ToastWindow inherits Window {
             Rectangle {
                 width: 40px;
                 height: 40px;
-                border-radius: 20px;
+                border-radius: Theme.shape-full;
                 background: root.accent.with-alpha(0.14);
 
                 Text {
                     text: root.badge-text;
                     color: root.accent;
-                    font-size: 11px;
+                    font-size: Theme.font-label-small;
                     font-weight: 600;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -63,16 +66,16 @@ export component ToastWindow inherits Window {
 
                 Text {
                     text: root.toast-title;
-                    color: #1D1B20;
-                    font-size: 14px;
+                    color: Theme.on-surface;
+                    font-size: Theme.font-title-small;
                     font-weight: 600;
                     overflow: elide;
                 }
 
                 Text {
                     text: root.toast-body;
-                    color: #49454F;
-                    font-size: 12px;
+                    color: Theme.on-surface-variant;
+                    font-size: Theme.font-body-small;
                     overflow: elide;
                     wrap: word-wrap;
                 }
@@ -81,12 +84,12 @@ export component ToastWindow inherits Window {
             Rectangle {
                 width: 24px;
                 height: 24px;
-                border-radius: 12px;
-                background: close-touch.has-hover ? #1D1B2014 : transparent;
+                border-radius: Theme.shape-full;
+                background: close-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
 
                 Text {
                     text: "×";
-                    color: #49454F;
+                    color: Theme.on-surface-variant;
                     font-size: 16px;
                     horizontal-alignment: center;
                     vertical-alignment: center;

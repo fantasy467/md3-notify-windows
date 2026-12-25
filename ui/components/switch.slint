@@ -1,0 +1,42 @@
+import { Theme } from "../theme/tokens.slint";
+
+// MD3 开关（StateLayer + 滑块位移动画）
+export component MdSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: 52px;
+    height: 32px;
+    border-radius: Theme.shape-full;
+    background: root.checked ? Theme.primary : Theme.surface-container-highest;
+    border-width: root.checked ? 0px : 2px;
+    border-color: Theme.outline;
+    opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+
+    thumb := Rectangle {
+        width: root.checked ? 24px : 16px;
+        height: root.checked ? 24px : 16px;
+        border-radius: self.width / 2;
+        x: root.checked ? root.width - self.width - 4px : 8px;
+        y: (root.height - self.height) / 2;
+        background: root.checked ? Theme.on-primary : Theme.outline;
+        animate x, width, height { duration: Theme.motion-fast; easing: ease-out; }
+    }
+
+    state := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    Rectangle {
+        border-radius: Theme.shape-full;
+        background: !root.enabled ? transparent
+            : state.pressed ? Theme.on-surface.with-alpha(Theme.state-pressed)
+            : state.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover)
+            : transparent;
+    }
+}

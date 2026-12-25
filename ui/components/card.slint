@@ -1,0 +1,22 @@
+import { Theme } from "../theme/tokens.slint";
+
+// MD3 通用卡片容器（圆角 / 描边 / 表面色由 Token 统一控制）
+export component MdCard inherits Rectangle {
+    in property <bool> interactive: false;
+    in property <bool> selected: false;
+    callback clicked();
+
+    background: root.selected ? Theme.secondary-container
+        : root.interactive && touch.has-hover ? Theme.surface-container-high
+        : Theme.surface-container-low;
+    border-radius: Theme.shape-xl;
+    border-width: 1px;
+    border-color: Theme.outline-variant;
+
+    touch := TouchArea {
+        enabled: root.interactive;
+        clicked => { root.clicked(); }
+    }
+
+    @children
+}

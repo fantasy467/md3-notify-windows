@@ -115,7 +115,6 @@ impl AppConfig {
         cfg
     }
 
-    #[allow(dead_code)]
     pub fn save(&self, base_dir: &Path) -> std::io::Result<()> {
         let path = Self::config_path(base_dir);
         let json = serde_json::to_string_pretty(self)

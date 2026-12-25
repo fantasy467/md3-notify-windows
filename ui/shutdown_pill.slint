@@ -1,0 +1,106 @@
+import { Theme } from "theme/tokens.slint";
+
+// 定时关机倒计时悬浮胶囊：无边框、置顶、可拖动（拖动由 Rust 端按全局鼠标位置移动窗口）、含取消按钮
+export component ShutdownPillWindow inherits Window {
+    title: "MD3 Notify 关机倒计时";
+    width: 360px;
+    height: 96px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    in-out property <string> countdown-text: "将在 05:00 后关机";
+    callback cancel-clicked();
+    callback drag-start();
+
+    Rectangle {
+        x: 12px;
+        y: 12px;
+        width: root.width - 24px;
+        height: root.height - 24px;
+        border-radius: 36px;
+        background: Theme.inverse-surface;
+        border-width: 1px;
+        border-color: Theme.outline.with-alpha(0.45);
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: Theme.shadow;
+
+        // 整张胶囊可拖动（取消按钮的 TouchArea 在更上层，不会触发拖动）
+        drag-touch := TouchArea {
+            z: -1;
+            mouse-cursor: move;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    root.drag-start();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.space-lg;
+            padding-right: 10px;
+            spacing: 10px;
+            alignment: center;
+
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.error.with-alpha(0.26);
+
+                Text {
+                    text: "关";
+                    color: #FFDAD6;
+                    font-size: Theme.font-title-small;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: "定时关机";
+                    color: Theme.inverse-on-surface.with-alpha(0.68);
+                    font-size: Theme.font-label-small;
+                }
+
+                Text {
+                    text: root.countdown-text;
+                    color: Theme.inverse-on-surface;
+                    font-size: 15px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+            }
+
+            Rectangle {
+                width: 64px;
+                height: 36px;
+                border-radius: Theme.shape-full;
+                background: cancel-touch.pressed ? Theme.error.with-alpha(0.48)
+                    : cancel-touch.has-hover ? Theme.error.with-alpha(0.36)
+                    : Theme.error.with-alpha(0.22);
+                border-width: 1px;
+                border-color: Theme.error.with-alpha(0.65);
+
+                Text {
+                    text: "取消";
+                    color: #FFDAD6;
+                    font-size: Theme.font-label-large;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                cancel-touch := TouchArea {
+                    clicked => { root.cancel-clicked(); }
+                }
+            }
+        }
+    }
+}

@@ -338,6 +338,200 @@ mod imp {
     }
 }
 
+
+/// scrcpy 命令行参数的解析 / 重建状态，供 5 标签页设置窗口对齐 `--render-driver`、
+/// `--video-bit-rate` 等参数使用（与 PowerShell 版参数顺序保持一致）。
+#[derive(Debug, Clone, Default)]
+pub struct ScrcpyArgsState {
+    pub turn_screen_off: bool,
+    pub stay_awake: bool,
+    pub power_off_on_close: bool,
+    pub always_on_top: bool,
+    pub borderless: bool,
+    pub fullscreen: bool,
+    pub disable_screensaver: bool,
+    pub show_touches: bool,
+    pub no_audio: bool,
+    pub audio_dup: bool,
+    pub no_clipboard_autosync: bool,
+    pub no_control: bool,
+    pub no_mouse_hover: bool,
+    pub no_power_on: bool,
+    pub window_height: String,
+    pub window_title: String,
+    pub max_size: String,
+    pub max_fps: String,
+    pub video_bit_rate: String,
+    pub render_driver: String,
+    pub video_codec: String,
+    pub audio_source: String,
+    pub orientation: String,
+    pub keyboard_mode: String,
+    pub mouse_mode: String,
+    pub shortcut_mod: String,
+    pub extra_args: String,
+}
+
+fn tokenize_args(input: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut has_token = false;
+    for ch in input.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                has_token = true;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if has_token {
+                    tokens.push(std::mem::take(&mut current));
+                    has_token = false;
+                }
+            }
+            c => {
+                current.push(c);
+                has_token = true;
+            }
+        }
+    }
+    if has_token {
+        tokens.push(current);
+    }
+    tokens
+}
+
+impl ScrcpyArgsState {
+    pub fn parse(input: &str) -> Self {
+        let mut state = Self::default();
+        let mut extra: Vec<String> = Vec::new();
+        for token in tokenize_args(input) {
+            let recognized = match token.as_str() {
+                "--turn-screen-off" => { state.turn_screen_off = true; true }
+                "--stay-awake" => { state.stay_awake = true; true }
+                "--power-off-on-close" => { state.power_off_on_close = true; true }
+                "--always-on-top" => { state.always_on_top = true; true }
+                "--window-borderless" => { state.borderless = true; true }
+                "--fullscreen" => { state.fullscreen = true; true }
+                "--disable-screensaver" => { state.disable_screensaver = true; true }
+                "--show-touches" => { state.show_touches = true; true }
+                "--no-audio" => { state.no_audio = true; true }
+                "--audio-dup" => { state.audio_dup = true; true }
+                "--no-clipboard-autosync" => { state.no_clipboard_autosync = true; true }
+                "--no-control" => { state.no_control = true; true }
+                "--no-mouse-hover" => { state.no_mouse_hover = true; true }
+                "--no-power-on" => { state.no_power_on = true; true }
+                _ => false,
+            };
+            if recognized {
+                continue;
+            }
+            let mut matched = true;
+            if let Some(v) = token.strip_prefix("--window-height=") {
+                state.window_height = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--window-title=") {
+                state.window_title = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--max-size=") {
+                state.max_size = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--max-fps=") {
+                state.max_fps = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--video-bit-rate=") {
+                state.video_bit_rate = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--render-driver=") {
+                state.render_driver = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--video-codec=") {
+                state.video_codec = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--audio-source=") {
+                state.audio_source = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--display-orientation=") {
+                state.orientation = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--keyboard=") {
+                state.keyboard_mode = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--mouse=") {
+                state.mouse_mode = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--shortcut-mod=") {
+                state.shortcut_mod = v.to_string();
+            } else {
+                matched = false;
+            }
+            if !matched {
+                if token.contains(' ') {
+                    extra.push(format!("\"{}\"", token.replace('"', "")));
+                } else {
+                    extra.push(token);
+                }
+            }
+        }
+        state.extra_args = extra.join(" ").trim().to_string();
+        state
+    }
+
+    pub fn to_args(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let flags = [
+            (self.turn_screen_off, "--turn-screen-off"),
+            (self.stay_awake, "--stay-awake"),
+            (self.power_off_on_close, "--power-off-on-close"),
+            (self.always_on_top, "--always-on-top"),
+            (self.borderless, "--window-borderless"),
+            (self.fullscreen, "--fullscreen"),
+            (self.disable_screensaver, "--disable-screensaver"),
+            (self.show_touches, "--show-touches"),
+            (self.no_audio, "--no-audio"),
+            (self.audio_dup, "--audio-dup"),
+            (self.no_clipboard_autosync, "--no-clipboard-autosync"),
+            (self.no_control, "--no-control"),
+            (self.no_mouse_hover, "--no-mouse-hover"),
+            (self.no_power_on, "--no-power-on"),
+        ];
+        for (enabled, flag) in flags {
+            if enabled {
+                parts.push(flag.to_string());
+            }
+        }
+
+        fn push_number(parts: &mut Vec<String>, flag: &str, value: &str, min: u32, max_digits: usize) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() && trimmed.len() <= max_digits && trimmed.chars().all(|c| c.is_ascii_digit()) {
+                if let Ok(num) = trimmed.parse::<u32>() {
+                    if num >= min {
+                        parts.push(format!("{flag}={num}"));
+                    }
+                }
+            }
+        }
+
+        push_number(&mut parts, "--window-height", &self.window_height, 200, 5);
+        let title = self.window_title.trim().trim_matches('"').replace('"', "");
+        if !title.is_empty() {
+            parts.push(format!("--window-title=\"{title}\""));
+        }
+        push_number(&mut parts, "--max-size", &self.max_size, 1, 5);
+        push_number(&mut parts, "--max-fps", &self.max_fps, 1, 4);
+
+        fn push_value(parts: &mut Vec<String>, flag: &str, value: &str) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                parts.push(format!("{flag}={trimmed}"));
+            }
+        }
+        push_value(&mut parts, "--video-bit-rate", &self.video_bit_rate);
+        push_value(&mut parts, "--render-driver", &self.render_driver);
+        push_value(&mut parts, "--audio-source", &self.audio_source);
+        push_value(&mut parts, "--video-codec", &self.video_codec);
+        push_value(&mut parts, "--display-orientation", &self.orientation);
+        push_value(&mut parts, "--keyboard", &self.keyboard_mode);
+        push_value(&mut parts, "--mouse", &self.mouse_mode);
+        push_value(&mut parts, "--shortcut-mod", &self.shortcut_mod);
+
+        let extra = self.extra_args.trim();
+        if !extra.is_empty() {
+            parts.push(extra.to_string());
+        }
+        parts.join(" ")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,6 +541,27 @@ mod tests {
         let (mods, vk) = parse_hotkey("Alt+.").unwrap();
         assert_eq!(mods, MOD_ALT | MOD_NOREPEAT);
         assert_eq!(vk, 0xBE);
+    }
+
+    #[test]
+    fn scrcpy_args_roundtrip_with_render_driver_and_bitrate() {
+        let raw = "--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080 --video-bit-rate=15M --render-driver=angle --video-codec=h265 --window-title=\"My Phone\" --custom-flag";
+        let state = ScrcpyArgsState::parse(raw);
+        assert!(state.turn_screen_off);
+        assert!(state.no_audio);
+        assert_eq!(state.window_height, "1080");
+        assert_eq!(state.video_bit_rate, "15M");
+        assert_eq!(state.render_driver, "angle");
+        assert_eq!(state.video_codec, "h265");
+        assert_eq!(state.window_title, "My Phone");
+        assert_eq!(state.extra_args, "--custom-flag");
+        let rebuilt = state.to_args();
+        let reparsed = ScrcpyArgsState::parse(&rebuilt);
+        assert!(reparsed.turn_screen_off);
+        assert_eq!(reparsed.render_driver, "angle");
+        assert_eq!(reparsed.video_bit_rate, "15M");
+        assert_eq!(reparsed.window_title, "My Phone");
+        assert_eq!(reparsed.extra_args, "--custom-flag");
     }
 
     #[test]

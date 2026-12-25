@@ -96,6 +96,19 @@ impl HistoryStore {
         &self.items
     }
 
+    /// 设置窗口应用新上限后立即裁剪并落盘
+    pub fn set_max_items(&mut self, max_items: usize) {
+        let max_items = max_items.max(1);
+        if self.max_items == max_items {
+            return;
+        }
+        self.max_items = max_items;
+        if self.items.len() > max_items {
+            self.items.truncate(max_items);
+            self.flush();
+        }
+    }
+
     /// 先写临时文件再替换，避免写入中途崩溃留下半截 JSON
     pub fn flush(&self) {
         let Ok(json) = serde_json::to_string_pretty(&self.items) else {

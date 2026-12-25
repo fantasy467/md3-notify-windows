@@ -1,0 +1,72 @@
+import { Theme } from "../theme/tokens.slint";
+
+// MD3 单行输入框（标签 / 占位 / 后缀单位提示）
+export component MdTextField inherits VerticalLayout {
+    in property <string> label: "";
+    in-out property <string> text: "";
+    in property <string> placeholder: "";
+    in property <string> suffix: "";
+    in property <string> hint: "";
+    in property <bool> enabled: true;
+    callback edited(string);
+
+    spacing: Theme.space-xs;
+
+    if root.label != "" : Text {
+        text: root.label;
+        color: Theme.on-surface-variant;
+        font-size: Theme.font-label-medium;
+        overflow: elide;
+    }
+
+    Rectangle {
+        height: 42px;
+        border-radius: Theme.shape-sm;
+        background: root.enabled ? Theme.surface-container-lowest : Theme.surface-container-high;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Theme.primary : Theme.outline-variant;
+        opacity: root.enabled ? 1.0 : 0.72;
+
+        HorizontalLayout {
+            padding-left: Theme.space-md;
+            padding-right: Theme.space-md;
+            spacing: Theme.space-sm;
+            alignment: center;
+
+            input := TextInput {
+                text <=> root.text;
+                enabled: root.enabled;
+                color: Theme.on-surface;
+                font-size: Theme.font-body-large;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                edited => { root.edited(root.text); }
+            }
+
+            if root.suffix != "" : Text {
+                text: root.suffix;
+                color: Theme.on-surface-variant;
+                font-size: Theme.font-label-medium;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.text == "" && root.placeholder != "" && !input.has-focus : Text {
+            text: root.placeholder;
+            x: Theme.space-md;
+            width: parent.width - 2 * Theme.space-md;
+            height: parent.height;
+            vertical-alignment: center;
+            color: Theme.on-surface-variant.with-alpha(0.72);
+            font-size: Theme.font-body-large;
+            overflow: elide;
+        }
+    }
+
+    if root.hint != "" : Text {
+        text: root.hint;
+        color: Theme.on-surface-variant.with-alpha(0.82);
+        font-size: Theme.font-label-small;
+        wrap: word-wrap;
+    }
+}

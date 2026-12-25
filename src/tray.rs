@@ -1,3 +1,4 @@
+use crate::shutdown::format_clock;
 use crate::sunshine::ServiceState;
 use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -9,6 +10,7 @@ pub struct AppTray {
     scrcpy_hidden: bool,
     pub toggle_scrcpy: MenuItem,
     pub open_history: MenuItem,
+    pub open_settings: MenuItem,
     pub open_config: MenuItem,
     /// 轻量 `Syncthing ▸` 子菜单（不重写 Syncthing 协议，只托管本地 syncthing.exe）
     pub _syncthing_menu: Submenu,
@@ -21,6 +23,17 @@ pub struct AppTray {
     pub sunshine_start: MenuItem,
     pub sunshine_stop: MenuItem,
     pub sunshine_restart: MenuItem,
+    /// `系统 ▸` 组：包含 `定时关机 ▸` 与退出
+    pub _system_menu: Submenu,
+    pub shutdown_menu: Submenu,
+    pub shutdown_1m: MenuItem,
+    pub shutdown_5m: MenuItem,
+    pub shutdown_15m: MenuItem,
+    pub shutdown_30m: MenuItem,
+    pub shutdown_1h: MenuItem,
+    pub shutdown_2h: MenuItem,
+    pub shutdown_now: MenuItem,
+    pub shutdown_cancel: MenuItem,
     pub quit: MenuItem,
 }
 
@@ -40,6 +53,7 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     let menu = Menu::new();
     let toggle_scrcpy = MenuItem::new("显示 / 隐藏投屏", true, None);
     let open_history = MenuItem::new("通知历史（按需加载）", true, None);
+    let open_settings = MenuItem::new("设置", true, None);
     let open_config = MenuItem::new("打开配置文件", true, None);
     let quit = MenuItem::new("退出", true, None);
 
@@ -67,15 +81,42 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     sunshine_menu.append(&sunshine_stop)?;
     sunshine_menu.append(&sunshine_restart)?;
 
+    // 系统组 → 定时关机子菜单
+    let shutdown_menu = Submenu::new("定时关机", true);
+    let shutdown_1m = MenuItem::new("1 分钟", true, None);
+    let shutdown_5m = MenuItem::new("5 分钟", true, None);
+    let shutdown_15m = MenuItem::new("15 分钟", true, None);
+    let shutdown_30m = MenuItem::new("30 分钟", true, None);
+    let shutdown_1h = MenuItem::new("1 小时", true, None);
+    let shutdown_2h = MenuItem::new("2 小时", true, None);
+    let shutdown_now = MenuItem::new("立即关机（需确认）", true, None);
+    let shutdown_cancel = MenuItem::new("取消关机", true, None);
+    shutdown_cancel.set_enabled(false);
+    shutdown_menu.append(&shutdown_1m)?;
+    shutdown_menu.append(&shutdown_5m)?;
+    shutdown_menu.append(&shutdown_15m)?;
+    shutdown_menu.append(&shutdown_30m)?;
+    shutdown_menu.append(&shutdown_1h)?;
+    shutdown_menu.append(&shutdown_2h)?;
+    shutdown_menu.append(&PredefinedMenuItem::separator())?;
+    shutdown_menu.append(&shutdown_now)?;
+    shutdown_menu.append(&shutdown_cancel)?;
+
+    let system_menu = Submenu::new("系统", true);
+    system_menu.append(&shutdown_menu)?;
+    system_menu.append(&PredefinedMenuItem::separator())?;
+    system_menu.append(&quit)?;
+
     menu.append(&toggle_scrcpy)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&open_history)?;
+    menu.append(&open_settings)?;
     menu.append(&open_config)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&syncthing_menu)?;
     menu.append(&sunshine_menu)?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&quit)?;
+    menu.append(&system_menu)?;
 
     let tray = TrayIconBuilder::new()
         .with_tooltip("MD3 Notify (Rust)")
@@ -90,6 +131,7 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
         scrcpy_hidden: false,
         toggle_scrcpy,
         open_history,
+        open_settings,
         open_config,
         _syncthing_menu: syncthing_menu,
         syncthing_toggle,
@@ -100,6 +142,16 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
         sunshine_start,
         sunshine_stop,
         sunshine_restart,
+        _system_menu: system_menu,
+        shutdown_menu,
+        shutdown_1m,
+        shutdown_5m,
+        shutdown_15m,
+        shutdown_30m,
+        shutdown_1h,
+        shutdown_2h,
+        shutdown_now,
+        shutdown_cancel,
         quit,
     })
 }
@@ -124,5 +176,24 @@ impl AppTray {
     pub fn set_sunshine_state(&self, state: ServiceState) {
         self.sunshine_status
             .set_text(format!("Sunshine 服务：{}", state.label()));
+    }
+
+    /// 同步 `系统` / `定时关机` 菜单标题的实时倒计时（None 表示无进行中的倒计时）
+    pub fn set_shutdown_countdown(&self, remaining_secs: Option<u64>) {
+        match remaining_secs {
+            Some(secs) => {
+                let clock = format_clock(secs);
+                self.shutdown_menu
+                    .set_text(format!("定时关机（剩余{clock}）"));
+                self._system_menu
+                    .set_text(format!("系统（关机倒计时{clock}）"));
+                self.shutdown_cancel.set_enabled(true);
+            }
+            None => {
+                self.shutdown_menu.set_text("定时关机");
+                self._system_menu.set_text("系统");
+                self.shutdown_cancel.set_enabled(false);
+            }
+        }
     }
 }

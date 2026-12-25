@@ -1,0 +1,51 @@
+import { Theme } from "../theme/tokens.slint";
+
+// MD3 通用按钮：primary（填充）/ tonal（次级填充）/ text（描边文字）
+export component MdButton inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> primary: false;
+    in property <bool> tonal: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 40px;
+    min-width: 72px;
+    border-radius: Theme.shape-full;
+    background: !root.enabled ? Theme.on-surface.with-alpha(Theme.state-pressed)
+        : root.primary ? Theme.primary
+        : root.tonal ? Theme.secondary-container
+        : transparent;
+    border-width: root.primary || root.tonal ? 0px : 1px;
+    border-color: Theme.outline;
+    opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+
+    HorizontalLayout {
+        padding-left: Theme.space-xl;
+        padding-right: Theme.space-xl;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.primary ? Theme.on-primary
+                : root.tonal ? Theme.on-secondary-container
+                : Theme.primary;
+            font-size: Theme.font-label-large;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    state := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        border-radius: root.border-radius;
+        background: !root.enabled ? transparent
+            : state.pressed ? Theme.on-surface.with-alpha(Theme.state-pressed)
+            : state.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover)
+            : transparent;
+    }
+}

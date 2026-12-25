@@ -1,4 +1,6 @@
 import { ListView } from "std-widgets.slint";
+import { Theme } from "theme/tokens.slint";
+import { MdCard } from "components/card.slint";
 
 export struct HistoryEntry {
     kind: string,
@@ -12,18 +14,18 @@ export component HistoryWindow inherits Window {
     title: "通知历史";
     width: 460px;
     height: 620px;
-    background: #F7F2FA;
+    background: Theme.surface-container-low;
 
     in property <[HistoryEntry]> items;
     callback item-clicked(int);
     callback closed();
 
     VerticalLayout {
-        padding: 18px;
-        spacing: 12px;
+        padding: Theme.space-xl;
+        spacing: Theme.space-md;
 
         HorizontalLayout {
-            spacing: 12px;
+            spacing: Theme.space-md;
 
             VerticalLayout {
                 spacing: 2px;
@@ -31,15 +33,15 @@ export component HistoryWindow inherits Window {
 
                 Text {
                     text: "通知历史";
-                    color: #1D1B20;
-                    font-size: 20px;
+                    color: Theme.on-surface;
+                    font-size: Theme.font-title-large;
                     font-weight: 600;
                 }
 
                 Text {
                     text: root.items.length == 0 ? "暂无历史记录" : "共\{root.items.length}条 · 点击条目复制正文或定位文件";
-                    color: #49454F;
-                    font-size: 12px;
+                    color: Theme.on-surface-variant;
+                    font-size: Theme.font-body-small;
                     overflow: elide;
                 }
             }
@@ -47,12 +49,12 @@ export component HistoryWindow inherits Window {
             Rectangle {
                 width: 36px;
                 height: 36px;
-                border-radius: 18px;
-                background: close-touch.has-hover ? #E7E0EC : transparent;
+                border-radius: Theme.shape-full;
+                background: close-touch.has-hover ? Theme.surface-container-high : transparent;
 
                 Text {
                     text: "×";
-                    color: #49454F;
+                    color: Theme.on-surface-variant;
                     font-size: 18px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -64,17 +66,13 @@ export component HistoryWindow inherits Window {
             }
         }
 
-        if root.items.length == 0 : Rectangle {
+        if root.items.length == 0 : MdCard {
             vertical-stretch: 1;
-            border-radius: 20px;
-            background: #FFFFFF;
-            border-width: 1px;
-            border-color: #E7E0EC;
 
             Text {
                 text: "还没有通知、剪贴板或文件记录";
-                color: #79747E;
-                font-size: 14px;
+                color: Theme.on-surface-variant;
+                font-size: Theme.font-body-large;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -83,12 +81,10 @@ export component HistoryWindow inherits Window {
         if root.items.length > 0 : ListView {
             vertical-stretch: 1;
 
-            for item[idx] in root.items : Rectangle {
+            for item[idx] in root.items : MdCard {
                 height: 96px;
-                border-radius: 18px;
-                background: item-touch.has-hover ? #EEE8F3 : #FFFFFF;
-                border-width: 1px;
-                border-color: #E7E0EC;
+                interactive: true;
+                clicked => { root.item-clicked(idx); }
 
                 HorizontalLayout {
                     padding-left: 14px;
@@ -106,15 +102,15 @@ export component HistoryWindow inherits Window {
 
                             Text {
                                 text: item.kind;
-                                color: #6750A4;
-                                font-size: 11px;
+                                color: Theme.primary;
+                                font-size: Theme.font-label-small;
                                 font-weight: 600;
                             }
 
                             Text {
                                 text: item.meta;
-                                color: #79747E;
-                                font-size: 11px;
+                                color: Theme.outline;
+                                font-size: Theme.font-label-small;
                                 overflow: elide;
                                 horizontal-stretch: 1;
                             }
@@ -122,16 +118,16 @@ export component HistoryWindow inherits Window {
 
                         Text {
                             text: item.title;
-                            color: #1D1B20;
-                            font-size: 14px;
+                            color: Theme.on-surface;
+                            font-size: Theme.font-title-small;
                             font-weight: 600;
                             overflow: elide;
                         }
 
                         Text {
                             text: item.summary;
-                            color: #49454F;
-                            font-size: 12px;
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.font-body-small;
                             overflow: elide;
                             wrap: word-wrap;
                         }
@@ -139,14 +135,10 @@ export component HistoryWindow inherits Window {
 
                     Text {
                         text: item.action-hint;
-                        color: #6750A4;
-                        font-size: 11px;
+                        color: Theme.primary;
+                        font-size: Theme.font-label-small;
                         vertical-alignment: center;
                     }
-                }
-
-                item-touch := TouchArea {
-                    clicked => { root.item-clicked(idx); }
                 }
             }
         }

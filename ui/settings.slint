@@ -1,0 +1,798 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme/tokens.slint";
+import { MdButton } from "components/button.slint";
+import { MdCard } from "components/card.slint";
+import { MdTextField } from "components/text_field.slint";
+import { MdTextArea } from "components/text_area.slint";
+import { MdSwitch } from "components/switch.slint";
+import { MdTabBar } from "components/tabs.slint";
+import { MdSelect } from "components/select.slint";
+
+component SettingsSwitchRow inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <bool> checked;
+    callback toggled(bool);
+
+    height: 34px;
+    spacing: Theme.space-md;
+    alignment: center;
+
+    Text {
+        text: root.label;
+        color: Theme.on-surface;
+        font-size: Theme.font-body-medium;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+
+    MdSwitch {
+        checked <=> root.checked;
+        toggled(v) => { root.toggled(v); }
+    }
+}
+
+component FieldLabel inherits Text {
+    color: Theme.on-surface-variant;
+    font-size: Theme.font-label-medium;
+    overflow: elide;
+}
+
+export component SettingsWindow inherits Window {
+    title: "MD3 Notify 设置";
+    width: 900px;
+    height: 700px;
+    background: Theme.surface;
+
+    // ── 当前标签页 ─────────────────────────────────────────────────────────
+    in-out property <int> current-tab: 0;
+
+    // ── 投屏 ───────────────────────────────────────────────────────────────
+    in-out property <string> primary-serial: "";
+    in-out property <bool> phone-scrcpy-enabled: true;
+    in-out property <bool> auto-open-scrcpy: true;
+    in-out property <bool> turn-screen-off: false;
+    in-out property <bool> stay-awake: false;
+    in-out property <bool> power-off-on-close: false;
+    in-out property <bool> scrcpy-always-on-top: false;
+    in-out property <bool> window-borderless: false;
+    in-out property <bool> fullscreen: false;
+    in-out property <bool> disable-screensaver: false;
+    in-out property <bool> show-touches: false;
+    in-out property <string> window-height-text: "";
+    in-out property <string> window-title-text: "";
+    in-out property <string> scrcpy-exe-path: "";
+    in-out property <string> toggle-hotkey: "";
+
+    // ── 画质与控制 ─────────────────────────────────────────────────────────
+    in-out property <bool> no-audio: false;
+    in-out property <bool> audio-dup: false;
+    in-out property <bool> no-clipboard-autosync: false;
+    in-out property <bool> no-control: false;
+    in-out property <bool> no-mouse-hover: false;
+    in-out property <bool> no-power-on: false;
+    in-out property <string> max-size-text: "";
+    in-out property <string> max-fps-text: "";
+    in-out property <string> video-bit-rate: "";
+    in-out property <int> render-driver-index: 0;
+    in-out property <int> video-codec-index: 0;
+    in-out property <int> audio-source-index: 0;
+    in-out property <int> orientation-index: 0;
+    in-out property <int> keyboard-mode-index: 0;
+    in-out property <int> mouse-mode-index: 0;
+    in-out property <int> shortcut-mod-index: 0;
+    in-out property <string> extra-args: "";
+
+    // ── 通知卡片 ───────────────────────────────────────────────────────────
+    in-out property <int> card-position-index: 0;
+    in-out property <string> corner-radius-text: "20";
+    in-out property <string> top-offset-text: "42";
+    in-out property <string> edge-offset-text: "6";
+    in-out property <string> clip-display-ms-text: "1500";
+    in-out property <string> notif-display-ms-text: "3000";
+    in-out property <string> max-stacked-text: "5";
+    in-out property <string> toast-gap-text: "10";
+    in-out property <string> history-max-items-text: "50";
+    in-out property <bool> notif-sound-enabled: true;
+    in-out property <bool> clip-sound-enabled: false;
+    in-out property <string> notif-sound-file: "";
+
+    // ── 应用与跳转 ─────────────────────────────────────────────────────────
+    in-out property <string> watched-apps-text: "";
+    in-out property <string> sync-trayzor-folder: "";
+    in-out property <string> telegram-exe-path: "";
+    in-out property <string> syncthing-exe-path: "";
+    in-out property <string> syncthing-web-url: "";
+    in-out property <bool> auto-start-syncthing: false;
+
+    // ── KDE Connect ────────────────────────────────────────────────────────
+    in-out property <string> device-id: "";
+    in-out property <string> device-label: "My Phone";
+    in-out property <string> send-success-ms-text: "2600";
+    in property <[string]> kde-device-labels: [];
+    in-out property <int> kde-device-index: -1;
+    in property <bool> kde-loading: false;
+    in property <string> kde-status: "切换到本页时自动懒加载设备列表";
+
+    callback apply-clicked();
+    callback save-clicked();
+    callback cancel-clicked();
+    callback tab-changed(int);
+    callback kde-device-picked(int);
+    callback kde-refresh();
+
+    private property <[string]> render-driver-options: [
+        "默认（自动）",
+        "Direct3D (direct3d)",
+        "OpenGL (opengl)",
+        "OpenGL ES 2 (opengles2)",
+        "OpenGL ES (opengles)",
+        "ANGLE (angle)",
+        "Vulkan (vulkan)",
+        "软件渲染 (software)",
+    ];
+    private property <[string]> video-codec-options: [
+        "默认",
+        "H.264 (h264)",
+        "H.265 (h265)",
+        "AV1 (av1)",
+    ];
+    private property <[string]> audio-source-options: [
+        "默认（设备输出）",
+        "麦克风 (mic)",
+    ];
+    private property <[string]> orientation-options: [
+        "自动",
+        "0° (0)",
+        "90° (90)",
+        "180° (180)",
+        "270° (270)",
+    ];
+    private property <[string]> input-mode-options: [
+        "默认 (sdk)",
+        "UHID (uhid)",
+        "AOA (aoa，仅 USB)",
+        "禁用 (disabled)",
+    ];
+    private property <[string]> shortcut-mod-options: [
+        "默认 (lalt,lsuper)",
+        "左 Alt (lalt)",
+        "左 Ctrl (lctrl)",
+        "左 Win (lsuper)",
+    ];
+    private property <[string]> card-position-options: [
+        "右下角 (BottomRight)",
+        "右上角 (TopRight)",
+        "上方居中 (TopCenter)",
+    ];
+
+    VerticalLayout {
+        padding: Theme.space-xl;
+        spacing: Theme.space-md;
+
+        // 标题栏
+        HorizontalLayout {
+            spacing: Theme.space-md;
+            alignment: center;
+
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: "MD3 Notify 设置";
+                    color: Theme.on-surface;
+                    font-size: Theme.font-title-large;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "更改保存在程序目录 md3_config.json · 仅点击托盘「设置」时按需创建窗口";
+                    color: Theme.on-surface-variant;
+                    font-size: Theme.font-body-small;
+                    overflow: elide;
+                }
+            }
+
+            MdButton {
+                label: "关闭";
+                clicked => { root.cancel-clicked(); }
+            }
+        }
+
+        MdTabBar {
+            tabs: ["投屏", "画质与控制", "通知卡片", "应用与跳转", "KDE Connect"];
+            current <=> root.current-tab;
+            selected(idx) => { root.tab-changed(idx); }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-stretch: 1;
+
+            // ═══════════════════════════════════════════════════════════════
+            // 0 · 投屏
+            // ═══════════════════════════════════════════════════════════════
+            if root.current-tab == 0 : VerticalLayout {
+                padding-right: Theme.space-sm;
+                spacing: Theme.space-md;
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-md;
+
+                        MdTextField {
+                            label: "主力机（默认投屏与手机通知跳转只打开该设备）";
+                            text <=> root.primary-serial;
+                            placeholder: "留空打开全部已连接设备；填写 ScrcpySerial";
+                        }
+
+                        SettingsSwitchRow {
+                            label: "启用 scrcpy 投屏集成";
+                            checked <=> root.phone-scrcpy-enabled;
+                        }
+
+                        SettingsSwitchRow {
+                            label: "连接时自动投屏（设了主力机则只开主力机）";
+                            checked <=> root.auto-open-scrcpy;
+                        }
+                    }
+                }
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: 2px;
+
+                        SettingsSwitchRow {
+                            label: "启动后熄灭手机屏幕 (--turn-screen-off)";
+                            checked <=> root.turn-screen-off;
+                        }
+                        SettingsSwitchRow {
+                            label: "投屏期间保持不锁屏 (--stay-awake)";
+                            checked <=> root.stay-awake;
+                        }
+                        SettingsSwitchRow {
+                            label: "关闭窗口时锁屏手机 (--power-off-on-close)";
+                            checked <=> root.power-off-on-close;
+                        }
+                        SettingsSwitchRow {
+                            label: "投屏窗口置顶 (--always-on-top)";
+                            checked <=> root.scrcpy-always-on-top;
+                        }
+                        SettingsSwitchRow {
+                            label: "无边框窗口 (--window-borderless，按 Alt+F4 关闭)";
+                            checked <=> root.window-borderless;
+                        }
+                        SettingsSwitchRow {
+                            label: "全屏启动 (--fullscreen)";
+                            checked <=> root.fullscreen;
+                        }
+                        SettingsSwitchRow {
+                            label: "禁用电脑屏保 (--disable-screensaver)";
+                            checked <=> root.disable-screensaver;
+                        }
+                        SettingsSwitchRow {
+                            label: "显示触摸圆点 (--show-touches)";
+                            checked <=> root.show-touches;
+                        }
+                    }
+                }
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-md;
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+
+                            MdTextField {
+                                label: "窗口高度 (px，如 1080)";
+                                text <=> root.window-height-text;
+                                placeholder: "1080";
+                                horizontal-stretch: 1;
+                            }
+
+                            MdTextField {
+                                label: "自定义窗口标题 (留空默认)";
+                                text <=> root.window-title-text;
+                                horizontal-stretch: 1;
+                            }
+                        }
+
+                        MdTextField {
+                            label: "自定义 scrcpy.exe 路径 (留空优先使用内置 scrcpy\\)";
+                            text <=> root.scrcpy-exe-path;
+                            placeholder: "例如 C:\\tools\\scrcpy.exe";
+                        }
+
+                        MdTextField {
+                            label: "显隐投屏全局快捷键 (如 Alt+. / Ctrl+Shift+M，留空禁用)";
+                            text <=> root.toggle-hotkey;
+                            placeholder: "Alt+.";
+                            hint: "修改热键后需重启程序生效";
+                        }
+                    }
+                }
+            }
+
+            // ═══════════════════════════════════════════════════════════════
+            // 1 · 画质与控制
+            // ═══════════════════════════════════════════════════════════════
+            if root.current-tab == 1 : VerticalLayout {
+                padding-right: Theme.space-sm;
+                spacing: Theme.space-md;
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: 2px;
+
+                        SettingsSwitchRow {
+                            label: "不转发手机音频 (--no-audio)";
+                            checked <=> root.no-audio;
+                        }
+                        SettingsSwitchRow {
+                            label: "音频复制：手机与电脑同时出声 (--audio-dup)";
+                            checked <=> root.audio-dup;
+                        }
+                        SettingsSwitchRow {
+                            label: "关闭自带剪贴板同步 (--no-clipboard-autosync)";
+                            checked <=> root.no-clipboard-autosync;
+                        }
+                        SettingsSwitchRow {
+                            label: "只读观看模式 (--no-control)";
+                            checked <=> root.no-control;
+                        }
+                        SettingsSwitchRow {
+                            label: "禁用鼠标悬停事件 (--no-mouse-hover)";
+                            checked <=> root.no-mouse-hover;
+                        }
+                        SettingsSwitchRow {
+                            label: "启动时不唤醒手机 (--no-power-on)";
+                            checked <=> root.no-power-on;
+                        }
+                    }
+                }
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-md;
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+
+                            MdTextField {
+                                label: "最高分辨率 (--max-size)";
+                                text <=> root.max-size-text;
+                                placeholder: "例如 1600";
+                                suffix: "px";
+                                horizontal-stretch: 1;
+                            }
+
+                            MdTextField {
+                                label: "最高帧率 (--max-fps)";
+                                text <=> root.max-fps-text;
+                                placeholder: "例如 60";
+                                suffix: "fps";
+                                horizontal-stretch: 1;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+                            alignment: start;
+
+                            MdTextField {
+                                label: "视频码率 (--video-bit-rate)";
+                                text <=> root.video-bit-rate;
+                                placeholder: "例如 15M";
+                                hint: "单位提示：8M / 12M / 15M（数字 + M/G/k，默认由 scrcpy 决定）";
+                                horizontal-stretch: 1;
+                            }
+
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                horizontal-stretch: 1;
+
+                                FieldLabel { text: "渲染驱动 (--render-driver)"; }
+                                MdSelect {
+                                    options: root.render-driver-options;
+                                    current-index <=> root.render-driver-index;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+                            alignment: start;
+
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                horizontal-stretch: 1;
+
+                                FieldLabel { text: "视频编码 (--video-codec)"; }
+                                MdSelect {
+                                    options: root.video-codec-options;
+                                    current-index <=> root.video-codec-index;
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                horizontal-stretch: 1;
+
+                                FieldLabel { text: "音频来源 (--audio-source)"; }
+                                MdSelect {
+                                    options: root.audio-source-options;
+                                    current-index <=> root.audio-source-index;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+                            alignment: start;
+
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                horizontal-stretch: 1;
+
+                                FieldLabel { text: "画面旋转 (--display-orientation)"; }
+                                MdSelect {
+                                    options: root.orientation-options;
+                                    current-index <=> root.orientation-index;
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                horizontal-stretch: 1;
+
+                                FieldLabel { text: "键盘模式 (--keyboard)"; }
+                                MdSelect {
+                                    options: root.input-mode-options;
+                                    current-index <=> root.keyboard-mode-index;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+                            alignment: start;
+
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                horizontal-stretch: 1;
+
+                                FieldLabel { text: "鼠标模式 (--mouse)"; }
+                                MdSelect {
+                                    options: root.input-mode-options;
+                                    current-index <=> root.mouse-mode-index;
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                horizontal-stretch: 1;
+
+                                FieldLabel { text: "快捷键修饰键 (--shortcut-mod)"; }
+                                MdSelect {
+                                    options: root.shortcut-mod-options;
+                                    current-index <=> root.shortcut-mod-index;
+                                }
+                            }
+                        }
+
+                        MdTextField {
+                            label: "附加参数（自由扩展，追加到 scrcpy 命令行末尾）";
+                            text <=> root.extra-args;
+                            placeholder: "例如 --no-window --power-on";
+                        }
+                    }
+                }
+            }
+
+            // ═══════════════════════════════════════════════════════════════
+            // 2 · 通知卡片
+            // ═══════════════════════════════════════════════════════════════
+            if root.current-tab == 2 : VerticalLayout {
+                padding-right: Theme.space-sm;
+                spacing: Theme.space-md;
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-md;
+
+                        VerticalLayout {
+                            spacing: Theme.space-xs;
+
+                            FieldLabel { text: "弹窗位置 (CardPosition)"; }
+                            MdSelect {
+                                options: root.card-position-options;
+                                current-index <=> root.card-position-index;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+
+                            MdTextField {
+                                label: "圆角 (px)";
+                                text <=> root.corner-radius-text;
+                                suffix: "px";
+                                horizontal-stretch: 1;
+                            }
+
+                            MdTextField {
+                                label: "顶部偏移";
+                                text <=> root.top-offset-text;
+                                suffix: "px";
+                                horizontal-stretch: 1;
+                            }
+
+                            MdTextField {
+                                label: "边缘偏移";
+                                text <=> root.edge-offset-text;
+                                suffix: "px";
+                                horizontal-stretch: 1;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+
+                            MdTextField {
+                                label: "剪贴板通知停留 (ms)";
+                                text <=> root.clip-display-ms-text;
+                                suffix: "ms";
+                                horizontal-stretch: 1;
+                            }
+
+                            MdTextField {
+                                label: "其它通知停留 (ms)";
+                                text <=> root.notif-display-ms-text;
+                                suffix: "ms";
+                                horizontal-stretch: 1;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+
+                            MdTextField {
+                                label: "最大堆叠数";
+                                text <=> root.max-stacked-text;
+                                suffix: "条";
+                                horizontal-stretch: 1;
+                            }
+
+                            MdTextField {
+                                label: "卡片间距 (px)";
+                                text <=> root.toast-gap-text;
+                                suffix: "px";
+                                horizontal-stretch: 1;
+                            }
+
+                            MdTextField {
+                                label: "历史记录上限 (HistoryMaxItems)";
+                                text <=> root.history-max-items-text;
+                                suffix: "条";
+                                hint: "默认 50 条，无启动预热";
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                }
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-sm;
+
+                        SettingsSwitchRow {
+                            label: "其它通知播放提示音";
+                            checked <=> root.notif-sound-enabled;
+                        }
+
+                        SettingsSwitchRow {
+                            label: "剪贴板更新播放提示音";
+                            checked <=> root.clip-sound-enabled;
+                        }
+
+                        MdTextField {
+                            label: "提示音文件 (NotifSoundFile，相对程序目录或完整路径，留空系统默认)";
+                            text <=> root.notif-sound-file;
+                            placeholder: "pixel_warm_soft.wav";
+                        }
+                    }
+                }
+            }
+
+            // ═══════════════════════════════════════════════════════════════
+            // 3 · 应用与跳转
+            // ═══════════════════════════════════════════════════════════════
+            if root.current-tab == 3 : VerticalLayout {
+                padding-right: Theme.space-sm;
+                spacing: Theme.space-md;
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-md;
+
+                        MdTextArea {
+                            label: "监听并自动分组的应用（每行一个 Windows 通知显示名，留空等同于 KDE Connect）";
+                            text <=> root.watched-apps-text;
+                            placeholder: "KDE Connect\nAyuGram\nTelegram\nSyncTrayzor";
+                            hint: "修改监听列表后需重启程序生效";
+                        }
+                    }
+                }
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-md;
+
+                        MdTextField {
+                            label: "SyncTrayzor 点击打开目录 (SyncTrayzorFolder，留空打开软件)";
+                            text <=> root.sync-trayzor-folder;
+                            placeholder: "例如 E:\\截图";
+                        }
+
+                        MdTextField {
+                            label: "Telegram / AyuGram 路径 (TelegramExePath，留空自动查找)";
+                            text <=> root.telegram-exe-path;
+                            placeholder: "例如 C:\\Program Files\\Telegram Desktop\\Telegram.exe";
+                        }
+                    }
+                }
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-md;
+
+                        Text {
+                            text: "Syncthing 轻量化托管";
+                            color: Theme.on-surface;
+                            font-size: Theme.font-title-small;
+                            font-weight: 700;
+                        }
+
+                        MdTextField {
+                            label: "SyncthingExePath（本地现有 syncthing.exe，留空按程序目录 → PATH → 常见安装位置查找）";
+                            text <=> root.syncthing-exe-path;
+                            placeholder: "例如 C:\\Program Files\\Syncthing\\syncthing.exe";
+                        }
+
+                        MdTextField {
+                            label: "SyncthingWebUrl（Web 控制台地址）";
+                            text <=> root.syncthing-web-url;
+                            placeholder: "http://127.0.0.1:8384";
+                        }
+
+                        SettingsSwitchRow {
+                            label: "启动时自动静默拉起 Syncthing (AutoStartSyncthing)";
+                            checked <=> root.auto-start-syncthing;
+                        }
+                    }
+                }
+            }
+
+            // ═══════════════════════════════════════════════════════════════
+            // 4 · KDE Connect（设备列表切换到此页时才异步懒加载）
+            // ═══════════════════════════════════════════════════════════════
+            if root.current-tab == 4 : VerticalLayout {
+                padding-right: Theme.space-sm;
+                spacing: Theme.space-md;
+
+                MdCard {
+                    VerticalLayout {
+                        padding: Theme.space-lg;
+                        spacing: Theme.space-md;
+
+                        VerticalLayout {
+                            spacing: Theme.space-xs;
+
+                            FieldLabel { text: "已配对且在线的设备（切换到本页时异步懒加载）"; }
+                            MdSelect {
+                                options: root.kde-device-labels;
+                                current-index <=> root.kde-device-index;
+                                enabled: !root.kde-loading && root.kde-device-labels.length > 0;
+                                placeholder: root.kde-loading ? "正在加载设备…" : "请选择设备或手动填写 DeviceId";
+                                selected(idx) => { root.kde-device-picked(idx); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-md;
+                            alignment: center;
+
+                            Text {
+                                text: root.kde-status;
+                                color: Theme.on-surface-variant;
+                                font-size: Theme.font-body-small;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+
+                            MdButton {
+                                label: root.kde-loading ? "加载中…" : "刷新设备";
+                                enabled: !root.kde-loading;
+                                clicked => { root.kde-refresh(); }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.outline-variant;
+                        }
+
+                        MdTextField {
+                            label: "默认设备 ID (DeviceId，用于右键发送到手机)";
+                            text <=> root.device-id;
+                            placeholder: "选择上方设备后自动填入，也可手动填写";
+                        }
+
+                        MdTextField {
+                            label: "显示设备名 (DeviceLabel)";
+                            text <=> root.device-label;
+                            placeholder: "My Phone";
+                        }
+
+                        MdTextField {
+                            label: "发送成功卡片停留时长 (SendSuccessMs，毫秒)";
+                            text <=> root.send-success-ms-text;
+                            suffix: "ms";
+                            placeholder: "2600";
+                        }
+
+                        Text {
+                            text: "右键任意文件 → 发送到 → 发送到手机：快捷方式会以无黑框方式调用 md3-notify.exe --send，成功时弹出 MD3 绿色卡片。";
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.font-body-small;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 底部操作栏
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: center;
+
+            Text {
+                text: "「应用」保存并立即生效但不关闭窗口；「保存」保存后关闭。";
+                color: Theme.on-surface-variant;
+                font-size: Theme.font-body-small;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+
+            MdButton {
+                label: "取消";
+                clicked => { root.cancel-clicked(); }
+            }
+
+            MdButton {
+                label: "应用";
+                tonal: true;
+                clicked => { root.apply-clicked(); }
+            }
+
+            MdButton {
+                label: "保存";
+                primary: true;
+                clicked => { root.save-clicked(); }
+            }
+        }
+    }
+}
