@@ -71,7 +71,24 @@ jobs:
           $zhIsl = Join-Path $langDir 'ChineseSimplified.isl'
           if (-not (Test-Path $zhIsl)) {
             New-Item -ItemType Directory -Force -Path $langDir | Out-Null
-            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl' -OutFile $zhIsl -UseBasicParsing
+            $urls = @(
+              'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl',
+              'https://cdn.jsdelivr.net/gh/jrsoftware/issrc@main/Files/Languages/ChineseSimplified.isl',
+              'https://github.com/jrsoftware/issrc/raw/main/Files/Languages/ChineseSimplified.isl'
+            )
+            $ok = $false
+            foreach ($u in $urls) {
+              for ($try = 1; $try -le 2 -and -not $ok; $try++) {
+                try {
+                  Invoke-WebRequest -Uri $u -OutFile $zhIsl -UseBasicParsing -TimeoutSec 30
+                  if ((Test-Path $zhIsl) -and (Get-Item $zhIsl).Length -gt 1000) { $ok = $true; break }
+                } catch {
+                  Write-Host "Download failed ($u, try $try): $($_.Exception.Message)"
+                  Start-Sleep -Seconds 2
+                }
+              }
+              if ($ok) { break }
+            }
           }
           if (-not (Test-Path $zhIsl) -or (Get-Item $zhIsl).Length -lt 1000) {
             throw 'ChineseSimplified.isl missing or invalid'
