@@ -1,8 +1,8 @@
 import { Theme } from "../theme/tokens.slint";
 import { MdText } from "typography.slint";
-import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E TextArea：min-h 88、pad 10/12、radius 12、body-medium，边框状态同 TextField
+// MD3E 多行 TextArea：无边框纯色块 field-bg、radius 8、body-medium(13px)、
+// 常态无边框；Focus 1.5px primary 描边；错误态 1.5px error 描边。
 export component MdTextArea inherits VerticalLayout {
     in-out property <string> text: "";
     in property <string> placeholder: "";
@@ -16,13 +16,12 @@ export component MdTextArea inherits VerticalLayout {
     field-box := Rectangle {
         horizontal-stretch: 1;
         height: 88px;
-        border-radius: Theme.input-radius;
-        background: root.enabled ? Theme.surface-container-highest : Theme.on-surface.with-alpha(Theme.disabled-container);
-        border-width: field-box.focused || root.invalid ? 2px : 1px;
+        border-radius: Theme.field-radius;
+        background: root.enabled ? Theme.field-bg : Theme.on-surface.with-alpha(Theme.disabled-container);
+        border-width: field-box.focused || root.invalid ? 1.5px : 0px;
         border-color: root.invalid ? Theme.error
             : field-box.focused ? Theme.primary
-            : field-touch.has-hover && root.enabled ? Theme.on-surface-variant
-            : Theme.outline-variant;
+            : transparent;
         clip: false;
 
         property <bool> focused: input.has-focus;
@@ -47,8 +46,8 @@ export component MdTextArea inherits VerticalLayout {
             height: field-box.height;
             padding-top: 10px;
             padding-bottom: 10px;
-            padding-left: Theme.space-md;
-            padding-right: Theme.space-md;
+            padding-left: 12px;
+            padding-right: 12px;
 
             input := TextInput {
                 horizontal-stretch: 1;
@@ -60,7 +59,7 @@ export component MdTextArea inherits VerticalLayout {
                 enabled: root.enabled;
                 color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);
                 font-family: Theme.font-family;
-                font-size: Theme.type-body-medium-size;
+                font-size: Theme.field-font-size;
                 font-weight: Theme.type-body-medium-weight;
                 letter-spacing: Theme.type-body-medium-letter-spacing;
                 line-height-factor: Theme.type-body-medium-line-height-factor;
@@ -77,10 +76,10 @@ export component MdTextArea inherits VerticalLayout {
         }
 
         if root.text == "" && root.placeholder != "" && !input.has-focus : MdText {
-            x: Theme.space-md; y: 10px;
-            width: parent.width - 2 * Theme.space-md;
+            x: 12px; y: 10px;
+            width: parent.width - 24px;
             text: root.placeholder;
-            type-size: Theme.type-body-medium-size;
+            type-size: Theme.field-font-size;
             type-line-height-factor: Theme.type-body-medium-line-height-factor;
             type-weight: Theme.type-body-medium-weight;
             type-emph-weight: Theme.type-body-medium-emph-weight;
@@ -101,14 +100,6 @@ export component MdTextArea inherits VerticalLayout {
                     input.focus();
                 }
             }
-        }
-
-        MdFocusRing {
-            active: input.has-focus;
-            ring-radius: Theme.input-radius + Theme.focus-ring-control-radius-add;
-            ring-offset: Theme.focus-ring-control-offset;
-            target-width: field-box.width;
-            target-height: field-box.height;
         }
     }
 

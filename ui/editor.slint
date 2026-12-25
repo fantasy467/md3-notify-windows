@@ -1,0 +1,128 @@
+import { Theme } from "theme/tokens.slint";
+export { Theme }
+import { MdBarButton } from "components/button.slint";
+import { MdText } from "components/typography.slint";
+
+// 按需剪贴板独立编辑窗口（无启动预热、关闭即销毁）
+// 完整多行文本编辑；Ctrl+Enter 保存并复制 / Esc 关闭；底部「取消」「保存并复制」
+export component EditorWindow inherits Window {
+    title: "编辑剪贴板内容";
+    min-width: 520px;
+    min-height: 380px;
+    preferred-width: 680px;
+    preferred-height: 480px;
+    background: Theme.page-bg;
+
+    in-out property <string> edit-text: "";
+    callback cancel-clicked();
+    callback save-clicked();
+
+    init => { text-input.focus(); }
+
+    // 点击窗口空白处退出键盘焦点模式
+    TouchArea {
+        z: -10;
+        x: 0; y: 0;
+        width: parent.width; height: parent.height;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                Theme.keyboard-focus-mode = false;
+            }
+        }
+    }
+
+    FocusScope {
+        x: 0px; y: 0px;
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancel-clicked();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.Return) {
+                root.save-clicked();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 16px;
+            padding-bottom: 16px;
+            spacing: 12px;
+
+            MdText {
+                text: "完整文本（支持多行编辑；Ctrl+Enter 保存并复制，Esc 关闭）";
+                type-size: Theme.type-body-small-size;
+                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                type-weight: Theme.type-body-small-weight;
+                type-emph-weight: Theme.type-body-small-emph-weight;
+                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                color: Theme.on-surface-variant;
+            }
+
+            card := Rectangle {
+                vertical-stretch: 1;
+                horizontal-stretch: 1;
+                background: Theme.card-bg;
+                border-radius: Theme.card-radius;
+
+                VerticalLayout {
+                    padding: 12px;
+
+                    text-input := TextInput {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        text <=> root.edit-text;
+                        single-line: false;
+                        wrap: word-wrap;
+                        horizontal-alignment: left;
+                        color: Theme.on-surface;
+                        font-family: Theme.font-family;
+                        font-size: Theme.type-body-medium-size;
+                        font-weight: Theme.type-body-medium-weight;
+                        letter-spacing: Theme.type-body-medium-letter-spacing;
+                        line-height-factor: Theme.type-body-medium-line-height-factor;
+                        selection-foreground-color: Theme.on-primary;
+                        selection-background-color: Theme.primary;
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                root.cancel-clicked();
+                                return accept;
+                            }
+                            if (event.modifiers.control && event.text == Key.Return) {
+                                root.save-clicked();
+                                return accept;
+                            }
+                            if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
+                                Theme.keyboard-focus-mode = true;
+                            }
+                            return reject;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                cross-axis-alignment: center;
+
+                MdBarButton {
+                    label: "取消";
+                    variant: 0;
+                    clicked => { root.cancel-clicked(); }
+                }
+                MdBarButton {
+                    label: "保存并复制";
+                    variant: 2;
+                    clicked => { root.save-clicked(); }
+                }
+            }
+        }
+    }
+}

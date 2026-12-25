@@ -33,6 +33,11 @@ export global Theme {
     out property <color> surface-container: dark ? #211F26 : #F3EDF7;
     out property <color> surface-container-high: dark ? #2B2930 : #ECE6F0;
     out property <color> surface-container-highest: dark ? #36343B : #E6E0E9;
+    // 有卡片页语义：页面带色底、卡片/分组行纯白（Dark #211F26）、底栏与页面融合
+    out property <color> page-bg: dark ? #141218 : #F2EDF7;
+    out property <color> card-bg: dark ? #211F26 : #FFFFFF;
+    out property <color> toolbar-bg: dark ? #141218 : #F2EDF7;
+    out property <color> field-bg: dark ? #18161C : #F2EDF7;
     out property <color> on-surface: dark ? #E6E0E9 : #1D1B20;
     out property <color> on-surface-variant: dark ? #CAC4D0 : #49454F;
     out property <color> outline: dark ? #938F99 : #79747E;
@@ -218,6 +223,21 @@ export global Theme {
     out property <length> elevation-blur-4: 13.8px;
     out property <length> elevation-blur-5: 20.2px;
     out property <color> elevation-color: dark ? #0000008C : #00000038;
+
+    // ── 悬浮层极轻单层阴影（toast / shutdown_pill / 下拉菜单 / 弹窗）──────────
+    out property <length> floating-shadow-y: 2px;
+    out property <length> floating-shadow-blur: 8px;
+    out property <color> floating-shadow-color: dark ? #00000052 : #00000014;
+    // Toast 悬停阴影档：offset_y 4 / blur 12；Light #0000001F(0.12) / Dark #00000066(0.40)
+    out property <length> floating-shadow-hover-y: 4px;
+    out property <length> floating-shadow-hover-blur: 12px;
+    out property <color> floating-shadow-hover-color: dark ? #00000066 : #0000001F;
+
+    // ── 桌面紧凑行内输入框 / 下拉块 ────────────────────────────────────────
+    out property <length> field-height: 36px;
+    out property <length> field-radius: 8px;
+    out property <length> field-width: 220px;
+    out property <length> field-font-size: 13px;
 
     // ── FocusRing ─────────────────────────────────────────────────────────
     out property <length> focus-ring-width: 3px;

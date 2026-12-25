@@ -4,6 +4,33 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
+## 本轮合并修复与视觉铁律（2026-12-25 实机批测）
+
+### 功能修复
+- **scrcpy 冷启动（`src/scrcpy.rs`、`src/main.rs`）**：`ScrcpySerial` 非空且参数未含 `-s/--serial/-d/-e` 时追加两个独立参数 `["-s", serial]`；`ScrcpyArgs` 按命令行拆分为独立 `.arg()`；`current_dir` 设为 `scrcpy.exe` 所在目录；捕获 `stderr`（边读边缓冲不依赖 EOF），若启动后3秒内非0退出立即弹错误卡片并显示关键报错行（如 `Multiple (2) ADB devices`）；`ScrcpyExePath` 支持去引号与目录路径
+- **KDE Connect（`src/send_to_phone.rs`、`src/main.rs`）**：`--list-devices` 与 `--list-available` 交叉判定在线/离线；解析正则对齐 `^\s*-\s+(.+?):\s+([0-9a-fA-F]{16,}|[0-9A-Za-z_\-]{12,})\b`（兼容中文状态文字与含冒号设备名）；界面清理 `UTF-8 + CREATE_NO_WINDOW` 等开发术语
+- **剪贴板独立编辑窗（`ui/editor.slint`、`src/main.rs`）**：按需创建、关闭即销毁；点击剪贴板卡片或历史剪贴板条目主体打开多行编辑（Ctrl+Enter 保存并复制 / Esc 关闭 / 取消 / 保存并复制）；历史 Copy 按钮仍一键直接复制；关闭后回收工作集
+- **文件夹监控可视化（`ui/settings.slint`、`src/settings.rs`、`src/main.rs`）**：`应用与跳转` 新增 `WatchFoldersEnabled`、`WatchFoldersIncludeSubdirs`、监控目录多行编辑与「＋ 浏览添加…」原生 `IFileOpenDialog` 文件夹选择框；应用/保存后热重建 watcher
+- **托盘右键菜单（`src/tray.rs`、`src/main.rs`）**：一级平铺「打开手机投屏 / 投屏指定设备 ▸（后台异步刷新 `adb devices -l`，显示 `Mi MIX 2 (USB)`、`KB2000 (无线) [主力机]`，无设备显示禁用「未检测到设备」）/ 连接时自动投屏」→ 分隔线 →「查看通知记录 / 通知开关 ▸（暂停剪贴板通知、暂停其它通知、静音提示音，实时生效并持久化）/ 测试其它通知卡片」→ 分隔线 →「设置... / 外部工具 ▸ / 定时关机 ▸ / 系统 ▸（开机自启、打开安装/配置目录、打开配置文件、重启程序、分隔线、清空通知历史）/ 退出」；保留左键直接切投屏
+- **窗口图标（`src/theme.rs`、`src/main.rs`）**：`apply_default_window_icon` 通过 `LoadImageW` 按当前系统尺寸分别加载 `ICON_BIG`/`ICON_SMALL`（优先 EXE 嵌入资源 ID 1，回退 `assets/app_icon.ico`）并 `SendMessageW(WM_SETICON)` 设置；设置/历史/编辑窗口显示与复用后均校准
+
+### 全局视觉铁律（`ui/theme/tokens.slint` 等）
+- Light 有卡片页背景 `#F2EDF7`、卡片/分组项/历史列表项/Toast/Select 下拉/关机胶囊纯白 `#FFFFFF`；Dark 背景 `#141218`、卡片 `#211F26`；底栏背景与页面融合、零顶线
+- 零 1px 外框/分隔线/静止阴影；悬浮层极轻单层阴影：静止 `offset_y 2 / blur 8`（Light `#00000014` / Dark `#00000052`），Toast hover `offset_y 4 / blur 12`（Light `#0000001F` / Dark `#00000066`）
+- 设置分组项独立圆角（单行12 / 首项上12下4 / 中间4 / 末项上4下12），组内 gap 2px、组间 12px；单行 min-height 48（pad 8）、双行 58（pad 9，副说明最多2行 elide）；左右 padding 16、右侧控件贴合同一右缘；滚动区 padding 16/12/16/16
+- 底栏固定 56px，左右 20px，label-small 11/400 提示 + 右侧 34px 高、radius 17、水平 padding 16、gap 8 的「取消（Text）/应用（Tonal）/保存（Filled）」按钮
+- 单行 TextField/Select 无边框圆角块：宽 220、高 36、radius 8、padding 12、字号 13、左对齐垂直居中；常态 `field-bg`（Light `#F2EDF7` / Dark `#18161C`），Focus 1.5px primary，错误 1.5px error
+
+### MD3E 动画（纯 Slint 1.19.1 + Rust）
+- **Toast**：弹出 `opacity 0→1 140ms` + `y +20→0 320ms cubic-bezier(0.27,1.06,0.18,1.0)`；退出 `opacity 1→0 + x 0→+36px 180ms cubic-bezier(0.3,0,0.8,0.15)`，190ms 后销毁；Rust tick 16ms 阻尼插值 `current_y→target_y`；悬停暂停倒计时 + 阴影 150ms + × 120ms 渐显
+- **Switch**：`knob-x 8↔24`（按住 2/22）、`knob-size 16↔24`（按住 28）、轨道/滑块色 4 项过渡（220ms 弹性 + 180ms 色彩）
+- **Tabs**：单一绝对定位指示条，`x/width` 260ms 弹性滑动
+- **Button / History 行**：StateLayer hover 0.08（100ms）、press 0.10（80ms）+ 圆角形变（220ms）；Copy 按钮点击切勾选 `check` + primary 色保持 1200ms 再淡回
+- **Select**：下拉菜单 `opacity 0→1 120ms` + `y -6→0 200ms`
+- **Shutdown Pill**：弹出/关闭 `opacity + y ±12px`（260ms / 180ms）
+- **FocusRing**：仅 `keyboard-focus-mode && has-focus` 显示，opacity 100ms 过渡
+- 动画验证：无头 Slint 1.19.1 软件渲染实际连续帧见 `md3-notify-animations-proof.gif` / `md3-notify-animations-contact-sheet.png`
+
 ## Phase 4 实机首测修复（2026-12-25）
 
 - **标签页布局（`ui/components/tabs.slint`）**：标签栏占满宽度并用 `HorizontalLayout` 等分排列，每个标签内部独立水平居中，修复标题全部重叠在左上角；Primary 指示条按当前标签内容宽度居中跟随
@@ -22,7 +49,7 @@
 - **可执行文件图标（`build.rs`）**：Windows 构建时通过 `embed-resource` 将 `assets/app_icon.ico` 编译进 `md3-notify.exe` 图标资源，任务管理器、Argus 及设置/历史窗口任务栏显示蓝色铃铛图标
 - **托盘左键（`src/tray.rs`、`src/main.rs`）**：`with_menu_on_left_click(false)` 关闭左键弹菜单，监听 `TrayIconEvent::Click(Left, Up)` 直接切换投屏，右键仍弹出托盘菜单
 - **彻底隐藏任务栏按钮（`src/theme.rs`）**：Toast / 关机胶囊显示后按 `SW_HIDE` → 改 `GWL_EXSTYLE`（`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，移除 `WS_EX_APPWINDOW`）→ COM `ITaskbarList::HrInit()+DeleteTab(hwnd)` → `SetWindowPos` → `SW_SHOWNOACTIVATE` 重新显示
-- **通知竖向等距排列（`ui/toast.slint`、`src/toast.rs`）**：取消缩放重叠，固定360px卡片宽、竖向等距排列，悬停暂停倒计时；窗口高度严格等于卡片 `preferred-height` + 上下各15px阴影边距，统一图标/文本内边距布局
+- **通知竖向等距排列（`ui/toast.slint`、`src/toast.rs`）**：取消缩放重叠，固定360px卡片宽、竖向等距排列，悬停暂停倒计时；窗口高度严格等于卡片 `preferred-height` + 上下各16px安全边距（392px 宽窗口），统一图标/文本内边距布局
 - **历史窗口（`ui/history.slint`、`src/main.rs`、`src/config.rs`）**：移除内容区关闭按钮，修复搜索栏图标与占位文字对齐；列表项严格3列（图标 / 弹性文本列 / 右侧固定32px Copy 按钮）；新增 `HistoryWindowX/Y/W/H` 记住窗口位置与大小，下次打开恢复并钳制在工作区内
 - **PixPin 临时文件（`src/folder_watch.rs`）**：忽略「媒体/文档后缀 + `.` + 4–10位字母数字随机后缀」临时文件（如 `foo.png.RSqJxM`），并在事件后延迟250ms确认文件仍存在再入库弹窗
 - **输入框细节（`ui/components/text_field.slint`）**：单行 `TextInput` 高度40px 且垂直居中、左右内边距12px、默认 1px `outline-variant` 边框，聚焦2px primary
@@ -55,7 +82,7 @@
 - **键盘焦点模式**：`Theme.keyboard-focus-mode` 全局默认 `false`；非修饰键 KeyPress 置 `true`，鼠标/触控按下置 `false`；FocusRing 仅在键盘模式且控件聚焦时显示
 - **独立窗口 DWM 圆角（`src/theme.rs` `apply_dwm_round_corners`）**：通过 `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)` 为按需创建的 history / settings 窗口启用 Win11 原生圆角，不在 Slint 根布局画假透明留白
 - **业务页面重写**：
-  - `ui/toast.slint`：360x80 视觉卡 + 15px 阴影留白 = 390x110 窗口（覆盖 hover 态 L3 10.6+3.5=14.1px 阴影外扩）；pad 12/16、gap 12、radius 12、L2 hover L3；36x36 图标容器、title-small 单行、body-small 最多2行；成功/错误色调卡片
+  - `ui/toast.slint`：360px 视觉卡 + 四周16px安全边距 = 392px 宽窗口；纯白/深色 #211F26 无边框，静止 2/8 阴影、hover 4/12 阴影（150ms 过渡）与右上角 × 渐显（120ms）；弹出 opacity 140ms + y 320ms 弹性，退出 opacity + x +36px 180ms，190ms 后销毁
   - `ui/history.slint`：MD3E 搜索框 + 3-slot 分组列表（56/72/88）、外角 12 / 内角 4（hover/focus 过渡 12）、右侧仅 32x32 Copy IconButton；示例折叠保留完整正文操作
   - `ui/settings.slint`：5标签页 MD3E 布局（pad 20、tabs 48、内容上距 16、设置行 min-h 56 + 1px 分隔线、分组 outlined card）
   - `ui/shutdown_pill.slint`：固定高40、radius 9999、pad 0 12 0 16、gap 8、表面容器高 + 1px outline-variant + L2、图标18（预警 tertiary）、等宽 label-large、28x28 取消 IconButton

@@ -3,7 +3,7 @@
 //! - 多张卡片同时存在时固定基准宽360px、按竖向等距排列（间距使用 `ToastGapPx`，默认8px），
 //!   不再使用易错位的缩放重叠；最新卡片按卡片位置停靠在栈的顶部或底部；
 //! - 鼠标悬停在任意卡片区域时暂停所有卡片的自动消失计时，移开后恢复；
-//! - 每张卡片窗口高度严格等于「卡片 preferred-height + 上下各15px阴影边距」；
+//! - 每张卡片窗口高度严格等于「卡片 preferred-height + 上下各16px安全边距」；
 //! - 每次显示卡片前读取当前鼠标所在显示器（退回主屏）的可用工作区（Win32
 //!   `MonitorFromPoint` + `GetMonitorInfoW(rcWork)`，失败时退回 `SPI_GETWORKAREA`），
 //!   把卡片坐标钳制在工作区内，保证任务栏、多屏、不同 DPI 下都不被裁切。
@@ -13,14 +13,14 @@ use crate::toast_ui::ToastWindow;
 use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// 外层窗口宽（逻辑像素）：360px 视觉卡 + 左右各15px阴影留白
-/// 15px = ceil(elevation-blur-3 10.6 + elevation-y-3 3.5 = 14.1)，覆盖 hover 态 L3 阴影外扩
-const WINDOW_W_LOGICAL: f32 = 390.0;
+/// 外层窗口宽（逻辑像素）：360px 视觉卡 + 左右各16px安全边距
+/// ToastWindow 安全边距16px，覆盖 hover 阴影 offset_y 4 + blur 12 外扩
+const WINDOW_W_LOGICAL: f32 = 392.0;
 const VISUAL_W_LOGICAL: f32 = 360.0;
-const SHADOW_MARGIN_LOGICAL: f32 = 15.0;
-const TICK_MS: u64 = 20;
+const SHADOW_MARGIN_LOGICAL: f32 = 16.0;
+const TICK_MS: u64 = 16;
 
 /// 卡片点击动作载荷：保留类型 / 路径 / 完整正文 / 来源应用
 #[derive(Debug, Clone, Default)]
@@ -60,16 +60,24 @@ struct ToastEntry {
     cur_y: f32,
     target_x: f32,
     target_y: f32,
-    /// 当前外层窗口高度（逻辑像素，含上下各15px阴影留白）；显示后从原生窗口尺寸实时校准
+    /// 当前外层窗口高度（逻辑像素，含上下各16px安全边距）；显示后从原生窗口尺寸实时校准
     height_logical: f32,
     applied_hovered: bool,
     applied_pos: Option<(i32, i32)>,
     shown: bool,
 }
 
+struct ExitingToast {
+    win: ToastWindow,
+    /// 190ms 退出动画结束后销毁隐藏
+    due: Instant,
+}
+
 struct StackState {
     /// index 0 = 最新卡片
     entries: Vec<ToastEntry>,
+    /// 正在播放退出动画（opacity + x +36px，180ms）的卡片，190ms 后再隐藏销毁
+    exiting: Vec<ExitingToast>,
     work_area: Option<WorkArea>,
     refresh_ticks: u32,
     next_id: u64,
@@ -89,6 +97,7 @@ impl ToastManager {
     pub fn new(settings: ToastSettings) -> Self {
         let state = Rc::new(RefCell::new(StackState {
             entries: Vec::new(),
+            exiting: Vec::new(),
             work_area: None,
             refresh_ticks: 0,
             next_id: 0,
@@ -121,9 +130,10 @@ impl ToastManager {
         let max_cards = new_settings.max_stacked_toasts.max(1);
         {
             let mut st = self.state.borrow_mut();
+            let now = Instant::now();
             while st.entries.len() > max_cards {
                 if let Some(old) = st.entries.pop() {
-                    let _ = old.win.hide();
+                    begin_exit(old, &mut st.exiting, now);
                 }
             }
             for entry in &mut st.entries {
@@ -228,6 +238,10 @@ impl ToastManager {
         let estimated_height = estimate_toast_window_height(body);
         {
             let mut st = self.state.borrow_mut();
+            let now = Instant::now();
+            // 初始态必须在 show() 前置好：entered=false 表示 opacity0 + y+20px 起点
+            win.set_entered(false);
+            win.set_closing(false);
             // 每次显示新卡片前重新读取可用工作区（贴边钳制 / 多屏切换）
             st.work_area = Some(screen_work_area());
             st.next_id += 1;
@@ -253,29 +267,44 @@ impl ToastManager {
                 },
             );
 
-            // 超出上限时移除最早的卡片
+            // 超出上限时按退出动画移除最早的卡片（不闪灭）
             let max_cards = settings.max_stacked_toasts.max(1);
             while st.entries.len() > max_cards {
                 if let Some(old) = st.entries.pop() {
-                    let _ = old.win.hide();
+                    begin_exit(old, &mut st.exiting, now);
                 }
             }
 
             // 新卡片先摆到目标位置再 show，避免先在默认位置闪一下；
-            // 已有卡片的 cur 位置保持不变，由后续 tick 平滑过渡到新目标
+            // 已有卡片的 cur 位置保持不变，仅走一个阻尼步进，由后续 16ms tick 继续平滑滑行
             apply_layout(&mut st, &settings, true);
+            let mut need_relayout = false;
             if let Some(entry) = st.entries.first_mut() {
                 let _ = entry.win.show();
                 theme::apply_no_activate_tool_window(&entry.win);
                 entry.shown = true;
-                // 窗口高度由 Slint 严格按 card.preferred-height + 30px（上下各15px阴影）计算，显示后读回真实高度校准
+                // show() 后下一帧（16ms）触发到终态：opacity 0->1 140ms + y +20->0 320ms
+                let weak = entry.win.as_weak();
+                Timer::single_shot(Duration::from_millis(16), move || {
+                    if let Some(win) = weak.upgrade() {
+                        win.set_entered(true);
+                    }
+                });
+                // 窗口高度由 Slint 严格按 card.preferred-height + 32px（上下各16px）计算，显示后读回真实高度校准
                 let sf = entry.win.window().scale_factor().max(0.5);
                 let ph = entry.win.window().size().height;
                 if ph >= 60 {
-                    entry.height_logical = ph as f32 / sf;
+                    let actual_h = ph as f32 / sf;
+                    if (actual_h - entry.height_logical).abs() > 0.5 {
+                        entry.height_logical = actual_h;
+                        need_relayout = true;
+                    }
                 }
             }
-            apply_layout(&mut st, &settings, true);
+            // 仅当实际高度与估算不一致时才重排，避免同一帧对已有卡片连续两次阻尼步进
+            if need_relayout {
+                apply_layout(&mut st, &settings, true);
+            }
         }
 
         if !self.timer_running.replace(true) {
@@ -339,6 +368,15 @@ fn icon_for_badge(badge: &str) -> &'static str {
     }
 }
 
+fn begin_exit(entry: ToastEntry, exiting: &mut Vec<ExitingToast>, now: Instant) {
+    // 先让 Slint 播放退出动画（opacity 1->0 + x 0->+36px，180ms），190ms 后再隐藏销毁
+    entry.win.set_closing(true);
+    exiting.push(ExitingToast {
+        win: entry.win,
+        due: now + Duration::from_millis(190),
+    });
+}
+
 fn tick(
     state: &Rc<RefCell<StackState>>,
     settings: &Rc<RefCell<ToastSettings>>,
@@ -347,17 +385,29 @@ fn tick(
 ) {
     let settings = settings.borrow();
     let mut st = state.borrow_mut();
+    let now = Instant::now();
 
-    // 1. 移除已点击关闭 / 倒计时结束的卡片
-    let mut removed: Vec<ToastEntry> = Vec::new();
+    // 0. 回收退出动画已满 190ms 的卡片窗口
+    let mut due_exits: Vec<ExitingToast> = Vec::new();
+    let mut exit_idx = 0usize;
+    while exit_idx < st.exiting.len() {
+        if st.exiting[exit_idx].due <= now {
+            due_exits.push(st.exiting.remove(exit_idx));
+        } else {
+            exit_idx += 1;
+        }
+    }
+
+    // 1. 已点击关闭 / 执行动作的卡片：立即移出布局并启动退出动画（不闪灭）
     let mut idx = 0usize;
     while idx < st.entries.len() {
         if st.entries[idx].action_requested.get() {
             let entry = st.entries.remove(idx);
             st.actions.push(entry.payload.clone());
-            removed.push(entry);
+            begin_exit(entry, &mut st.exiting, now);
         } else if st.entries[idx].dismiss_requested.get() {
-            removed.push(st.entries.remove(idx));
+            let entry = st.entries.remove(idx);
+            begin_exit(entry, &mut st.exiting, now);
         } else {
             idx += 1;
         }
@@ -365,18 +415,21 @@ fn tick(
 
     if st.entries.is_empty() {
         st.work_area = None;
+        let no_exiting = st.exiting.is_empty();
         drop(st);
-        for entry in removed {
-            let _ = entry.win.hide();
+        for exit in due_exits {
+            let _ = exit.win.hide();
         }
-        timer.stop();
-        timer_running.set(false);
-        // 所有通知卡片收空后回收冷工作集（配合按需窗口销毁保持低常驻内存）
-        theme::trim_working_set();
+        if no_exiting {
+            timer.stop();
+            timer_running.set(false);
+            // 所有通知卡片收空后回收冷工作集（配合按需窗口销毁保持低常驻内存）
+            theme::trim_working_set();
+        }
         return;
     }
 
-    // 2. 悬停检测：鼠标位于任意卡片区域 → 暂停计时并抬升阴影层级；移开恢复
+    // 2. 悬停检测：鼠标位于任意卡片区域 → 暂停计时并抬升 hover 阴影档；移开恢复
     st.cursor = cursor_position();
     st.refresh_ticks = st.refresh_ticks.wrapping_add(1);
     if st.refresh_ticks % 50 == 0 {
@@ -393,28 +446,27 @@ fn tick(
         }
     }
 
-    // 3. 竖向等距排列并平滑移动窗口
+    // 3. 竖向等距排列并平滑移动窗口（16ms tick 阻尼插值 current_y -> target_y，不瞬移）
     apply_layout(&mut st, &settings, true);
 
-    // 4. 悬停时暂停倒计时；未悬停时推进倒计时
+    // 4. 悬停时暂停倒计时；未悬停时推进倒计时；到期同样先播放退出动画
     if !hovered {
         let dt = TICK_MS as f64;
-        let mut expired: Vec<ToastEntry> = Vec::new();
         let mut i = 0usize;
         while i < st.entries.len() {
             st.entries[i].remaining_ms -= dt;
             if st.entries[i].remaining_ms <= 0.0 && !st.entries[i].dismiss_requested.get() {
-                expired.push(st.entries.remove(i));
+                let entry = st.entries.remove(i);
+                begin_exit(entry, &mut st.exiting, now);
             } else {
                 i += 1;
             }
         }
-        removed.extend(expired);
     }
 
     drop(st);
-    for entry in removed {
-        let _ = entry.win.hide();
+    for exit in due_exits {
+        let _ = exit.win.hide();
     }
 }
 
@@ -433,7 +485,7 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
         .fold(0.0f32, f32::max)
         .max(0.5);
 
-    // 显示后从原生窗口读回真实高度（严格等于卡片 preferred-height + 上下15px）
+    // 显示后从原生窗口读回真实高度（严格等于卡片 preferred-height + 上下16px）
     for entry in st.entries.iter_mut() {
         if entry.shown {
             let sf = entry.win.window().scale_factor().max(0.5);
@@ -460,7 +512,7 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
     let work_right = work.right as f32;
     let work_bottom = work.bottom as f32;
 
-    // 视觉卡片距工作区边缘 = edge（默认16px），窗口四周有15px透明阴影留白需补偿
+    // 视觉卡片距工作区边缘 = edge（默认16px），窗口四周有16px透明安全边距需补偿
     let base_x = if anchor_left {
         work_left + edge - margin
     } else {

@@ -36,8 +36,10 @@ export component MdButton inherits Rectangle {
         : root.elevated ? Theme.surface-container-low
         : transparent;
 
+    property <length> shape-radius: touch.pressed ? root.button-height / 2 - 4px : root.button-height / 2;
+
     height: root.button-height;
-    border-radius: root.button-height / 2;
+    border-radius: root.shape-radius;
     background: root.container-color;
     border-width: root.outlined ? 1px : 0px;
     border-color: root.enabled ? Theme.outline-variant : Theme.on-surface.with-alpha(Theme.disabled-container);
@@ -54,6 +56,10 @@ export component MdButton inherits Rectangle {
     animate drop-shadow-blur {
         duration: Theme.motion-fast-effects;
         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+    }
+    animate border-radius {
+        duration: 220ms;
+        easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
     }
 
     HorizontalLayout {
@@ -106,9 +112,12 @@ export component MdIconButton inherits Rectangle {
     in property <bool> tonal: false;
     in property <bool> outlined: false;
     in property <bool> enabled: true;
+    /// Copy 点击后 1200ms 勾选态：图标切 check 并使用 primary 色
+    in-out property <bool> checked: false;
     callback clicked();
 
     property <color> content-color: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-content)
+        : root.checked ? Theme.primary
         : root.filled ? Theme.on-primary
         : root.tonal ? Theme.on-secondary-container
         : Theme.on-surface-variant;
@@ -118,9 +127,11 @@ export component MdIconButton inherits Rectangle {
         : root.tonal ? Theme.secondary-container
         : transparent;
 
+    property <length> press-radius: touch.pressed ? root.button-size / 2 - 3px : root.button-size / 2;
+
     width: root.button-size;
     height: root.button-size;
-    border-radius: Theme.shape-full;
+    border-radius: root.press-radius;
     background: root.container-color;
     border-width: root.outlined ? 1px : 0px;
     border-color: root.enabled ? Theme.outline-variant : Theme.on-surface.with-alpha(Theme.disabled-container);
@@ -129,11 +140,15 @@ export component MdIconButton inherits Rectangle {
         duration: Theme.motion-fast-effects;
         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
     }
+    animate border-radius {
+        duration: 220ms;
+        easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+    }
 
     MdIcon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        name: root.icon;
+        name: root.checked ? "check" : root.icon;
         icon-size: root.icon-size;
         icon-color: root.content-color;
     }
@@ -228,6 +243,72 @@ export component MdButtonGroup inherits Rectangle {
                 target-height: seg.height;
             }
         }
+    }
+}
+
+// 底部操作栏 / 弹窗按钮（全局视觉铁律）：高34、radius 17、水平内边距16、无边框
+// variant: 0=Text（取消） 1=Tonal（应用） 2=Filled（保存）
+export component MdBarButton inherits Rectangle {
+    in property <string> label: "";
+    in property <int> variant: 0;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    property <color> fg: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-content)
+        : root.variant == 2 ? Theme.on-primary
+        : root.variant == 1 ? Theme.on-secondary-container
+        : Theme.primary;
+    property <color> bg-color: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-container)
+        : root.variant == 2 ? Theme.primary
+        : root.variant == 1 ? Theme.secondary-container
+        : transparent;
+
+    property <length> shape-radius: touch.pressed ? 13px : 17px;
+
+    height: 34px;
+    border-radius: root.shape-radius;
+    background: root.bg-color;
+    border-width: 0px;
+    clip: false;
+
+    animate border-radius {
+        duration: 220ms;
+        easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        MdText {
+            text: root.label;
+            type-size: Theme.type-label-large-size;
+            type-line-height-factor: Theme.type-label-large-line-height-factor;
+            type-weight: Theme.type-label-large-weight;
+            type-emph-weight: Theme.type-label-large-emph-weight;
+            type-letter-spacing: Theme.type-label-large-letter-spacing;
+            type-emph-letter-spacing: Theme.type-label-large-emph-letter-spacing;
+            color: root.fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := MdStateLayer {
+        enabled: root.enabled;
+        state-color: root.fg;
+        layer-radius: root.border-radius;
+        clicked => { root.clicked(); }
+    }
+
+    MdFocusRing {
+        active: touch.has-focus;
+        ring-radius: 17px + Theme.focus-ring-control-radius-add;
+        ring-offset: Theme.focus-ring-control-offset;
+        target-width: root.width;
+        target-height: root.height;
     }
 }
 

@@ -113,6 +113,9 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig) {
     window.set_notif_sound_file(SharedString::from(cfg.notif_sound_file.as_str()));
 
     window.set_watched_apps_text(SharedString::from(cfg.watched_apps.join("\n")));
+    window.set_watch_folders_enabled(cfg.watch_folders_enabled);
+    window.set_watch_folders_include_subdirs(cfg.watch_folders_include_subdirs);
+    window.set_watch_folders_text(SharedString::from(cfg.watch_folders.join("\n")));
     window.set_sync_trayzor_folder(SharedString::from(cfg.sync_trayzor_folder.as_str()));
     window.set_telegram_exe_path(SharedString::from(cfg.telegram_exe_path.as_str()));
     window.set_syncthing_exe_path(SharedString::from(cfg.syncthing_exe_path.as_str()));
@@ -127,7 +130,7 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig) {
     window.set_kde_device_labels(slint::ModelRc::new(slint::VecModel::from(Vec::<SharedString>::new())));
     window.set_kde_device_index(-1);
     window.set_kde_loading(false);
-    window.set_kde_status(SharedString::from("切换到本页时自动懒加载设备列表"));
+    window.set_kde_status(SharedString::from("切换到本页时自动加载设备列表"));
 }
 
 /// 从设置窗口读取全部字段 → 新配置（保留 `extra`、WatchFolders 等未在界面展示的字段）。
@@ -210,6 +213,16 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     } else {
         watched
     };
+    cfg.watch_folders_enabled = window.get_watch_folders_enabled();
+    cfg.watch_folders_include_subdirs = window.get_watch_folders_include_subdirs();
+    let mut folders: Vec<String> = Vec::new();
+    for line in text(window.get_watch_folders_text()).lines() {
+        let folder = line.trim().trim_matches('"').trim().to_string();
+        if !folder.is_empty() && !folders.iter().any(|f| f.eq_ignore_ascii_case(&folder)) {
+            folders.push(folder);
+        }
+    }
+    cfg.watch_folders = folders;
     cfg.sync_trayzor_folder = text(window.get_sync_trayzor_folder()).trim().to_string();
     cfg.telegram_exe_path = text(window.get_telegram_exe_path()).trim().to_string();
     cfg.syncthing_exe_path = text(window.get_syncthing_exe_path()).trim().to_string();

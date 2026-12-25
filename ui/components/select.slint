@@ -4,8 +4,8 @@ import { MdIcon } from "icon.slint";
 import { MdStateLayer } from "state_layer.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E Select：触发器 h40、radius 12、pad 0 12 0 16、右箭头 20px
-// Popup：surface-container-low、radius 8、padding 4、min-w 112 / max-w 280、单层 L2
+// MD3E Select：触发器 h36、radius 8、无边框纯色块 field-bg、右箭头 20px
+// Popup：card-bg、radius 8、padding 4、min-w 112 / max-w 280、悬浮层极轻阴影
 // MenuItem：h44（副文案 60）、px12、gap12、选中 tertiary-container/on-tertiary-container
 export component MdSelect inherits Rectangle {
     in property <[string]> options: [];
@@ -15,18 +15,23 @@ export component MdSelect inherits Rectangle {
     in property <string> placeholder: "请选择";
     callback selected(int);
 
+    property <bool> popup-open: popup.is-open;
+    in-out property <int> popup-open-count: 0;
+    changed popup-open => {
+        if (self.popup-open) {
+            self.popup-open-count += 1;
+        }
+    }
+
     property <bool> has-value: root.current-index >= 0 && root.current-index < root.options.length;
     property <length> item-height: root.option-secondary.length > 0 ? 60px : 44px;
     property <int> visible-count: Math.min(Math.max(root.options.length, 1), 8);
 
-    height: 40px;
-    border-radius: Theme.input-radius;
-    background: root.enabled ? Theme.surface-container-highest : Theme.on-surface.with-alpha(Theme.disabled-container);
-    border-width: touch.has-focus ? 2px : 1px;
-    border-color: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-container)
-        : touch.has-focus ? Theme.primary
-        : touch.has-hover ? Theme.on-surface-variant
-        : Theme.outline-variant;
+    height: Theme.field-height;
+    border-radius: Theme.field-radius;
+    background: root.enabled ? Theme.field-bg : Theme.on-surface.with-alpha(Theme.disabled-container);
+    border-width: touch.has-focus ? 1.5px : 0px;
+    border-color: touch.has-focus ? Theme.primary : transparent;
 
     animate border-color, background {
         duration: Theme.motion-fast-effects;
@@ -34,13 +39,13 @@ export component MdSelect inherits Rectangle {
     }
 
     MdText {
-        x: 16px; y: 0;
-        width: parent.width - 56px;
+        x: 12px; y: 0;
+        width: parent.width - 44px;
         height: parent.height;
         horizontal-alignment: left;
         vertical-alignment: center;
         text: root.has-value ? root.options[root.current-index] : root.placeholder;
-        type-size: Theme.type-body-medium-size;
+        type-size: Theme.field-font-size;
         type-line-height-factor: Theme.type-body-medium-line-height-factor;
         type-weight: Theme.type-body-medium-weight;
         type-emph-weight: Theme.type-body-medium-emph-weight;
@@ -62,16 +67,8 @@ export component MdSelect inherits Rectangle {
     touch := MdStateLayer {
         enabled: root.enabled;
         state-color: Theme.on-surface;
-        layer-radius: Theme.input-radius;
+        layer-radius: Theme.field-radius;
         clicked => { popup.show(); }
-    }
-
-    MdFocusRing {
-        active: touch.has-focus;
-        ring-radius: Theme.input-radius + Theme.focus-ring-control-radius-add;
-        ring-offset: Theme.focus-ring-control-offset;
-        target-width: root.width;
-        target-height: root.height;
     }
 
     popup := PopupWindow {
@@ -82,12 +79,32 @@ export component MdSelect inherits Rectangle {
         close-policy: close-on-click-outside;
 
         menu-bg := Rectangle {
-            background: Theme.surface-container-low;
+            property <bool> opened: false;
+            property <int> generation: root.popup-open-count;
+            changed generation => { menu-bg.opened = false; }
+            opacity: root.popup-open && menu-bg.opened ? 1.0 : 0.0;
+            y: root.popup-open && menu-bg.opened ? 0px : -6px;
+            background: Theme.card-bg;
             border-radius: Theme.menu-radius;
-            drop-shadow-color: Theme.enable-shadows ? Theme.elevation-color : transparent;
-            drop-shadow-blur: Theme.enable-shadows ? Theme.elevation-blur-2 : 0px;
-            drop-shadow-offset-y: Theme.enable-shadows ? Theme.elevation-y-2 : 0px;
+            drop-shadow-color: Theme.enable-shadows ? Theme.floating-shadow-color : transparent;
+            drop-shadow-blur: Theme.enable-shadows ? Theme.floating-shadow-blur : 0px;
+            drop-shadow-offset-y: Theme.enable-shadows ? Theme.floating-shadow-y : 0px;
             drop-shadow-offset-x: 0px;
+
+            animate opacity {
+                duration: 120ms;
+                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+            }
+            animate y {
+                duration: 200ms;
+                easing: Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
+            }
+
+            Timer {
+                interval: 12ms;
+                running: root.popup-open && !menu-bg.opened;
+                triggered => { menu-bg.opened = true; }
+            }
 
             VerticalLayout {
                 padding: Theme.space-xs;

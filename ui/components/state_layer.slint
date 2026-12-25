@@ -26,7 +26,7 @@ export component MdStateLayer inherits TouchArea {
             : root.has-hover ? root.state-color.with-alpha(Theme.state-hover)
             : transparent;
         animate background {
-            duration: Theme.motion-fast-effects;
+            duration: root.pressed ? 80ms : 100ms;
             easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
     }

@@ -34,6 +34,8 @@ pub struct ShutdownManager {
     deadline: Option<Instant>,
     warned_60s: bool,
     pill: Option<PillRuntime>,
+    /// 正在播放关闭动画（180ms）的胶囊，190ms 后隐藏销毁
+    closing_pill: Option<(PillRuntime, Instant)>,
     last_pill_text: String,
     last_pill_warning: bool,
 }
@@ -64,12 +66,19 @@ impl ShutdownManager {
         }
     }
 
-    /// 取消倒计时并销毁胶囊窗口。
+    /// 取消倒计时：播放 180ms 关闭动画后销毁胶囊窗口。
     pub fn cancel(&mut self) {
-        self.cleanup();
+        self.deadline = None;
+        self.warned_60s = false;
+        self.last_pill_text.clear();
+        self.last_pill_warning = false;
+        if let Some(pill) = self.pill.take() {
+            pill.window.set_closing(true);
+            self.closing_pill = Some((pill, Instant::now() + Duration::from_millis(190)));
+        }
     }
 
-    /// 取消倒计时、销毁悬浮胶囊与拖动计时器（应用退出 / 重启清理入口）。
+    /// 取消倒计时、立即销毁悬浮胶囊与拖动计时器（应用退出 / 重启 / 替换倒计时清理入口）。
     pub fn cleanup(&mut self) {
         self.deadline = None;
         self.warned_60s = false;
@@ -79,14 +88,27 @@ impl ShutdownManager {
             let _ = pill.window.hide();
             drop(pill);
         }
+        if let Some((pill, _)) = self.closing_pill.take() {
+            let _ = pill.window.hide();
+            drop(pill);
+        }
     }
 
     /// 主循环 250ms tick：
     /// - 返回 `Some(remaining_secs)` 表示倒计时仍在进行（用于刷新托盘菜单文字）；
     /// - 返回 `None` 表示已取消 / 结束 / 到期（到期时会在此处触发关机）。
     pub fn tick(&mut self, toasts: &ToastManager, notif_display_ms: u64) -> Option<u64> {
-        let deadline = self.deadline?;
         let now = Instant::now();
+        // 回收已播完关闭动画的胶囊窗口
+        if let Some((_, due)) = self.closing_pill.as_ref() {
+            if now >= *due {
+                if let Some((pill, _)) = self.closing_pill.take() {
+                    let _ = pill.window.hide();
+                    drop(pill);
+                }
+            }
+        }
+        let deadline = self.deadline?;
         if now >= deadline {
             self.cleanup();
             execute_shutdown_now();
@@ -102,7 +124,7 @@ impl ShutdownManager {
             .map(|pill| pill.cancel_flag.replace(false))
             .unwrap_or(false);
         if cancelled {
-            self.cleanup();
+            self.cancel();
             return None;
         }
 
@@ -180,6 +202,13 @@ impl PillRuntime {
         position_pill_bottom_center(&window);
         // 位置/尺寸更新后再执行一次置顶 + 无任务栏图标样式校准（幂等）
         theme::apply_no_activate_tool_window(&window);
+        // show() 后下一帧触发弹出动画（opacity 0->1 + y +12->0，260ms）
+        let weak = window.as_weak();
+        Timer::single_shot(Duration::from_millis(16), move || {
+            if let Some(win) = weak.upgrade() {
+                win.set_shown(true);
+            }
+        });
 
         Ok(Self {
             window,

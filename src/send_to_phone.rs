@@ -16,6 +16,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub struct KdeDevice {
     pub name: String,
     pub id: String,
+    /// 由 `--list-devices` 与 `--list-available` 交叉判定的在线状态
+    pub online: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -150,64 +152,144 @@ fn run_kde_cli(cli: &Path, args: &[String]) -> Result<CliOutput, String> {
     })
 }
 
-/// 解析 `kdeconnect-cli --list-available` / `--list-devices` 输出：
-/// 形如 `- Pixel 8: 0123456789abcdef...`（设备名可包含冒号，ID 为末尾 16+ 位十六进制）。
-fn parse_devices(stdout: &str, skip_unreachable: bool) -> Vec<KdeDevice> {
-    let mut devices: Vec<KdeDevice> = Vec::new();
+/// 解析单行 `- 设备名: 设备ID (状态文字)`：对齐中文 Windows 兼容正则
+/// `^\s*-\s+(.+?):\s+([0-9a-fA-F]{16,}|[0-9A-Za-z_\-]{12,})\b`，不依赖英文状态词。
+fn parse_device_line(raw_line: &str) -> Option<(KdeDevice, Option<bool>)> {
+    let line = raw_line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let rest = line.strip_prefix('-')?.trim_start();
+    if rest.is_empty() {
+        return None;
+    }
+    for (colon_idx, ch) in rest.char_indices() {
+        if ch != ':' {
+            continue;
+        }
+        let name = rest[..colon_idx].trim();
+        if name.is_empty() {
+            continue;
+        }
+        let after = rest[colon_idx + 1..].trim_start();
+        let token_len = after
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+            .count();
+        if token_len < 12 {
+            continue;
+        }
+        let id = &after[..token_len];
+        // 第一分支 16+ 位十六进制；第二分支 12+ 位字母数字/下划线/连字符（并集等价于后者）
+        if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            continue;
+        }
+        let tail = after[token_len..].trim().to_ascii_lowercase();
+        let online_hint = if tail.contains("unreachable")
+            || tail.contains("offline")
+            || tail.contains("离线")
+            || tail.contains("不可达")
+            || tail.contains("未连接")
+        {
+            Some(false)
+        } else if tail.contains("reachable")
+            || tail.contains("online")
+            || tail.contains("在线")
+            || tail.contains("connected")
+            || tail.contains("已连接")
+        {
+            Some(true)
+        } else {
+            None
+        };
+        return Some((
+            KdeDevice {
+                name: name.to_string(),
+                id: id.to_ascii_lowercase(),
+                online: false,
+            },
+            online_hint,
+        ));
+    }
+    None
+}
+
+fn parse_devices_with_hints(stdout: &str) -> Vec<(KdeDevice, Option<bool>)> {
+    let mut out: Vec<(KdeDevice, Option<bool>)> = Vec::new();
     for raw_line in stdout.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if skip_unreachable && line.to_ascii_lowercase().contains("unreachable") {
-            continue;
-        }
-        let clean = line.trim_start_matches('-').trim();
-        let Some(colon) = clean.rfind(':') else {
+        let Some(parsed) = parse_device_line(raw_line) else {
             continue;
         };
-        let name = clean[..colon].trim();
-        let rest = clean[colon + 1..].trim();
-        let id: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
-        if name.is_empty() || id.len() < 16 {
-            continue;
-        }
-        let tail = rest[id.len()..].trim();
-        if !tail.is_empty() && !tail.starts_with('(') {
-            continue;
-        }
-        let id_lower = id.to_ascii_lowercase();
-        if !devices.iter().any(|d| d.id.eq_ignore_ascii_case(&id_lower)) {
-            devices.push(KdeDevice {
-                name: name.to_string(),
-                id: id_lower,
-            });
+        if !out.iter().any(|(d, _)| d.id.eq_ignore_ascii_case(&parsed.0.id)) {
+            out.push(parsed);
         }
     }
+    out
+}
+
+#[cfg(test)]
+fn parse_devices(stdout: &str, skip_unreachable: bool) -> Vec<KdeDevice> {
+    let mut devices: Vec<KdeDevice> = Vec::new();
+    for (dev, hint) in parse_devices_with_hints(stdout) {
+        if skip_unreachable && hint == Some(false) {
+            continue;
+        }
+        devices.push(dev);
+    }
     devices
+}
+
+/// 执行 `--list-devices` 与 `--list-available` 并交叉判定每台已配对设备的在线/离线状态。
+fn query_kde_devices(cli: &Path) -> Result<Vec<KdeDevice>, String> {
+    let paired_out = run_kde_cli(cli, &["--list-devices".to_string()])?;
+    let available_out = run_kde_cli(cli, &["--list-available".to_string()]).ok();
+    let available_ids: Vec<String> = available_out
+        .as_ref()
+        .filter(|o| o.success)
+        .map(|o| {
+            parse_devices_with_hints(&o.stdout)
+                .into_iter()
+                .map(|(d, _)| d.id)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut result: Vec<KdeDevice> = Vec::new();
+    if paired_out.success {
+        for (mut dev, hint) in parse_devices_with_hints(&paired_out.stdout) {
+            let in_available = available_ids
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&dev.id));
+            dev.online = in_available || hint.unwrap_or(false);
+            result.push(dev);
+        }
+    }
+    // `--list-devices` 无结果或失败时，用 `--list-available` 的条目兜底
+    if result.is_empty() {
+        if let Some(avail) = available_out.filter(|o| o.success) {
+            for (mut dev, _) in parse_devices_with_hints(&avail.stdout) {
+                dev.online = true;
+                result.push(dev);
+            }
+        }
+    }
+    if result.is_empty() && !paired_out.success {
+        return Err(format!(
+            "kdeconnect-cli --list-devices 失败：{}",
+            paired_out.error_text()
+        ));
+    }
+    // 在线设备优先，其余保持输出顺序
+    result.sort_by_key(|d| if d.online { 0 } else { 1 });
+    Ok(result)
 }
 
 /// 供设置窗口 KDE Connect 标签页在后台线程调用：异步懒加载设备列表。
 pub fn list_kde_devices() -> Result<Vec<KdeDevice>, String> {
     let cli = resolve_kdeconnect_cli().ok_or_else(|| {
-        "未找到 kdeconnect-cli（请安装 KDE Connect，兼容 Store 版 WindowsApps 路径）".to_string()
+        "未找到 kdeconnect-cli，请确认已安装 KDE Connect 并至少启动过一次".to_string()
     })?;
-    let available = run_kde_cli(&cli, &["--list-available".to_string()])?;
-    if !available.success {
-        return Err(format!(
-            "kdeconnect-cli --list-available 失败：{}",
-            available.error_text()
-        ));
-    }
-    let mut devices = parse_devices(&available.stdout, false);
-    if devices.is_empty() {
-        if let Ok(paired) = run_kde_cli(&cli, &["--list-devices".to_string()]) {
-            if paired.success {
-                devices = parse_devices(&paired.stdout, true);
-            }
-        }
-    }
-    Ok(devices)
+    query_kde_devices(&cli)
 }
 
 fn format_file_size(bytes: u64) -> String {
@@ -257,16 +339,12 @@ pub fn send_files(
     }
 
     let cli = resolve_kdeconnect_cli().ok_or_else(|| {
-        "未检测到 KDE Connect：未找到 kdeconnect-cli（兼容 Store 版 WindowsApps 路径）。".to_string()
+        "未检测到 KDE Connect：未找到 kdeconnect-cli，请确认已安装并启动过 KDE Connect。".to_string()
     })?;
-    let list = run_kde_cli(&cli, &["--list-available".to_string()])?;
-    if !list.success {
-        return Err(format!(
-            "未检测到 KDE Connect：{}",
-            list.error_text()
-        ));
-    }
-    let discovered = parse_devices(&list.stdout, false);
+    let discovered: Vec<KdeDevice> = query_kde_devices(&cli)?
+        .into_iter()
+        .filter(|dev| dev.online)
+        .collect();
 
     let configured_id = device_id.trim();
     let configured_label = device_label.trim();
@@ -278,6 +356,7 @@ pub fn send_files(
         {
             KdeDevice {
                 id: found.id.clone(),
+                online: true,
                 name: if configured_label.is_empty() {
                     found.name.clone()
                 } else {
@@ -289,6 +368,7 @@ pub fn send_files(
             auto_device = Some((only.id.clone(), only.name.clone()));
             KdeDevice {
                 id: only.id.clone(),
+                online: true,
                 name: if configured_label.is_empty() {
                     only.name.clone()
                 } else {
@@ -319,6 +399,7 @@ pub fn send_files(
         auto_device = Some((only.id.clone(), only.name.clone()));
         KdeDevice {
             id: only.id.clone(),
+            online: true,
             name: if configured_label.is_empty() {
                 only.name.clone()
             } else {
@@ -383,6 +464,18 @@ mod tests {
         assert_eq!(devices[0].name, "Pixel 8");
         assert_eq!(devices[0].id, "0123456789abcdef0123456789abcdef");
         assert_eq!(devices[1].name, "My: Phone");
+    }
+
+    #[test]
+    fn parses_chinese_windows_and_generic_ids() {
+        let raw = "- 小米手机: a1b2_c3d4-e5f6 (已配对且在线)\r\n- KB2000: 0123456789abcdef0123456789abcdef (离线)\r\n";
+        let hints = parse_devices_with_hints(raw);
+        assert_eq!(hints.len(), 2);
+        assert_eq!(hints[0].0.name, "小米手机");
+        assert_eq!(hints[0].0.id, "a1b2_c3d4-e5f6");
+        assert_eq!(hints[0].1, Some(true));
+        assert_eq!(hints[1].0.name, "KB2000");
+        assert_eq!(hints[1].1, Some(false));
     }
 
     #[test]

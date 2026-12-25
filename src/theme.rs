@@ -193,6 +193,10 @@ pub fn apply_to_settings(win: &crate::settings_ui::SettingsWindow, snap: &ThemeS
     inject_theme!(win.global::<crate::settings_ui::Theme>(), snap);
 }
 
+pub fn apply_to_editor(win: &crate::editor_ui::EditorWindow, snap: &ThemeSnapshot) {
+    inject_theme!(win.global::<crate::editor_ui::Theme>(), snap);
+}
+
 pub fn apply_to_pill(win: &crate::shutdown_pill_ui::ShutdownPillWindow, snap: &ThemeSnapshot) {
     inject_theme!(win.global::<crate::shutdown_pill_ui::Theme>(), snap);
 }
@@ -239,11 +243,13 @@ pub fn apply_dwm_round_corners<H: ComponentHandle>(_handle: &H) -> bool {
 #[cfg(windows)]
 pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        LoadIconW, SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON,
+        GetSystemMetrics, LoadIconW, LoadImageW, SendMessageW, HICON, ICON_BIG, ICON_SMALL,
+        IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, SM_CXICON, SM_CXSMICON, WM_SETICON,
     };
 
     let window_handle = handle.window().window_handle();
@@ -257,22 +263,68 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
                 return false;
             };
             let hinst = HINSTANCE(module.0);
-            let Ok(icon) = (unsafe { LoadIconW(Some(hinst), PCWSTR(1 as *const u16)) }) else {
-                return false;
+            let big_w = unsafe { GetSystemMetrics(SM_CXICON) }.max(32);
+            let small_w = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
+            let icon_file = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|p| p.join("app_icon.ico")))
+                .filter(|p| p.is_file());
+            let load_at = |cx: i32, cy: i32| -> Option<HICON> {
+                unsafe {
+                    // 1. 优先从 EXE 嵌入资源（build.rs embed-resource，资源 ID 1）按指定尺寸加载
+                    if let Ok(handle) = LoadImageW(
+                        Some(hinst),
+                        PCWSTR(1 as *const u16),
+                        IMAGE_ICON,
+                        cx,
+                        cy,
+                        LR_DEFAULTCOLOR,
+                    ) {
+                        return Some(HICON(handle.0));
+                    }
+                    // 2. 嵌入资源失败时回退程序目录 assets 同名 app_icon.ico
+                    if let Some(file) = icon_file.as_ref() {
+                        let wide: Vec<u16> = file
+                            .as_os_str()
+                            .encode_wide()
+                            .chain(std::iter::once(0))
+                            .collect();
+                        if let Ok(handle) = LoadImageW(
+                            None,
+                            PCWSTR(wide.as_ptr()),
+                            IMAGE_ICON,
+                            cx,
+                            cy,
+                            LR_LOADFROMFILE | LR_DEFAULTCOLOR,
+                        ) {
+                            return Some(HICON(handle.0));
+                        }
+                    }
+                    LoadIconW(Some(hinst), PCWSTR(1 as *const u16)).ok()
+                }
             };
+            let big = load_at(big_w, big_w);
+            let small = load_at(small_w, small_w).or_else(|| big);
+            if big.is_none() && small.is_none() {
+                return false;
+            }
             unsafe {
-                SendMessageW(
-                    hwnd,
-                    WM_SETICON,
-                    Some(WPARAM(ICON_BIG as usize)),
-                    Some(LPARAM(icon.0 as isize)),
-                );
-                SendMessageW(
-                    hwnd,
-                    WM_SETICON,
-                    Some(WPARAM(ICON_SMALL as usize)),
-                    Some(LPARAM(icon.0 as isize)),
-                );
+                if let Some(icon) = big {
+                    SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(ICON_BIG as usize)),
+                        Some(LPARAM(icon.0 as isize)),
+                    );
+                }
+                if let Some(icon) = small {
+                    SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(ICON_SMALL as usize)),
+                        Some(LPARAM(icon.0 as isize)),
+                    );
+                }
             }
             true
         }

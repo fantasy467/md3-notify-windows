@@ -4,11 +4,16 @@ import { Theme } from "../theme/tokens.slint";
 export component MdIcon inherits Rectangle {
     in property <string> name: "";
     in property <length> icon-size: 20px;
-    in property <color> icon-color: Theme.on-surface;
+    in-out property <color> icon-color: Theme.on-surface;
 
     width: root.icon-size;
     height: root.icon-size;
     background: transparent;
+
+    animate icon-color {
+        duration: 150ms;
+        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+    }
 
     if root.name == "copy" : Path {
         width: root.width; height: root.height;

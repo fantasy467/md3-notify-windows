@@ -23,6 +23,10 @@ pub struct AppConfig {
     pub notif_sound_enabled: bool,
     pub clip_sound_enabled: bool,
     pub notif_sound_file: String,
+    /// 托盘「通知开关 ▸」实时开关（无需重启，写入配置持久化）
+    pub pause_clipboard_notifications: bool,
+    pub pause_other_notifications: bool,
+    pub mute_notification_sounds: bool,
     pub device_id: String,
     pub device_label: String,
     pub watched_apps: Vec<String>,
@@ -71,6 +75,9 @@ impl Default for AppConfig {
             notif_sound_enabled: true,
             clip_sound_enabled: false,
             notif_sound_file: "pixel_warm_soft.wav".to_string(),
+            pause_clipboard_notifications: false,
+            pause_other_notifications: false,
+            mute_notification_sounds: false,
             device_id: String::new(),
             device_label: "My Phone".to_string(),
             watched_apps: vec![

@@ -1,8 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme/tokens.slint";
 export { Theme }
-import { MdFilledButton, MdTonalButton, MdOutlinedButton } from "components/button.slint";
-import { MdCard } from "components/card.slint";
+import { MdBarButton } from "components/button.slint";
 import { MdTextField } from "components/text_field.slint";
 import { MdTextArea } from "components/text_area.slint";
 import { MdSwitch } from "components/switch.slint";
@@ -10,55 +9,89 @@ import { MdTabBar } from "components/tabs.slint";
 import { MdSelect } from "components/select.slint";
 import { MdText } from "components/typography.slint";
 import { MdLinearProgress } from "components/progress.slint";
+import { MdStateLayer } from "components/state_layer.slint";
 
-// MD3E 设置行：min-h 56，左 title-small + body-small，右对齐控件；行间 1px outline-variant 分隔线
-component SettingRow inherits HorizontalLayout {
+// 全局视觉铁律设置行：独立圆角分组项（无边框/无分隔线/静止无阴影）
+// 单行 min-height 48（pad 8）、双行 min-height 58（pad 9，标题与副说明 gap 2）
+// 左/右 padding 16，文本列 flex-1，与右侧控件 gap 24；副说明 body-small 最多 2 行 elide 防孤行
+// corner: 0=单行四角12；1=首项上12下4；2=中间四角4；3=末项上4下12
+component SettingRow inherits Rectangle {
     in property <string> title;
     in property <string> description: "";
+    in property <int> corner: 0;
 
-    min-height: 56px;
-    padding-top: 10px;
-    padding-bottom: 10px;
-    spacing: Theme.space-lg;
+    property <length> radius-top: root.corner == 0 || root.corner == 1 ? 12px : 4px;
+    property <length> radius-bottom: root.corner == 0 || root.corner == 3 ? 12px : 4px;
 
-    VerticalLayout {
-        horizontal-stretch: 1;
-        alignment: center;
-        spacing: Theme.space-xxs;
+    height: Math.max(root.description != "" ? 58px : 48px, row-layout.preferred-height);
+    background: Theme.card-bg;
+    border-top-left-radius: root.radius-top;
+    border-top-right-radius: root.radius-top;
+    border-bottom-left-radius: root.radius-bottom;
+    border-bottom-right-radius: root.radius-bottom;
+    border-width: 0px;
+    clip: true;
 
-        MdText {
-            text: root.title;
-            type-size: Theme.type-title-small-size;
-            type-line-height-factor: Theme.type-title-small-line-height-factor;
-            type-weight: Theme.type-title-small-weight;
-            type-emph-weight: Theme.type-title-small-emph-weight;
-            type-letter-spacing: Theme.type-title-small-letter-spacing;
-            type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
-            color: Theme.on-surface;
-            wrap: word-wrap;
-        }
-        if root.description != "" : MdText {
-            text: root.description;
-            type-size: Theme.type-body-small-size;
-            type-line-height-factor: Theme.type-body-small-line-height-factor;
-            type-weight: Theme.type-body-small-weight;
-            type-emph-weight: Theme.type-body-small-emph-weight;
-            type-letter-spacing: Theme.type-body-small-letter-spacing;
-            type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
-            color: Theme.on-surface-variant;
-            wrap: word-wrap;
-        }
+    // hover 叠加 0.08 on-surface StateLayer，不画边框/不抢焦点
+    row-state := MdStateLayer {
+        focusable: false;
+        state-color: Theme.on-surface;
+        layer-radius: 0px;
     }
 
-    VerticalLayout {
-        alignment: center;
-        @children
-    }
-}
+    row-layout := HorizontalLayout {
+        z: 1;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: self.preferred-height;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: root.description != "" ? 9px : 8px;
+        padding-bottom: root.description != "" ? 9px : 8px;
+        spacing: 24px;
+        cross-axis-alignment: center;
 
-component RowDivider inherits Rectangle {
-    height: 1px;
-    background: Theme.outline-variant;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 2px;
+
+            MdText {
+                text: root.title;
+                type-size: Theme.type-title-small-size;
+                type-line-height-factor: Theme.type-title-small-line-height-factor;
+                type-weight: Theme.type-title-small-weight;
+                type-emph-weight: Theme.type-title-small-emph-weight;
+                type-letter-spacing: Theme.type-title-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
+                color: Theme.on-surface;
+                horizontal-alignment: left;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+            if root.description != "" : MdText {
+                text: root.description;
+                type-size: Theme.type-body-small-size;
+                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                type-weight: Theme.type-body-small-weight;
+                type-emph-weight: Theme.type-body-small-emph-weight;
+                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                color: Theme.on-surface-variant;
+                horizontal-alignment: left;
+                wrap: word-wrap;
+                overflow: elide;
+                max-lines: 2;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
 }
 
 component SettingsSwitchRow inherits SettingRow {
@@ -72,20 +105,20 @@ component SettingsSwitchRow inherits SettingRow {
 }
 
 component FieldText inherits MdTextField {
-    width: 360px;
+    width: Theme.field-width;
 }
 component AreaText inherits MdTextArea {
-    width: 420px;
+    width: 320px;
 }
 component FieldSelect inherits MdSelect {
-    width: 300px;
+    width: Theme.field-width;
 }
 
 export component SettingsWindow inherits Window {
     title: "MD3 Notify 设置";
     width: 900px;
     height: 700px;
-    background: Theme.surface;
+    background: Theme.page-bg;
 
     // ── 当前标签页 ─────────────────────────────────────────────────────────
     in-out property <int> current-tab: 0;
@@ -142,6 +175,9 @@ export component SettingsWindow inherits Window {
 
     // ── 应用与跳转 ─────────────────────────────────────────────────────────
     in-out property <string> watched-apps-text: "";
+    in-out property <bool> watch-folders-enabled: true;
+    in-out property <bool> watch-folders-include-subdirs: false;
+    in-out property <string> watch-folders-text: "";
     in-out property <string> sync-trayzor-folder: "";
     in-out property <string> telegram-exe-path: "";
     in-out property <string> syncthing-exe-path: "";
@@ -155,7 +191,7 @@ export component SettingsWindow inherits Window {
     in property <[string]> kde-device-labels: [];
     in-out property <int> kde-device-index: -1;
     in property <bool> kde-loading: false;
-    in property <string> kde-status: "切换到本页时自动懒加载设备列表";
+    in property <string> kde-status: "切换到本页时自动加载设备列表";
 
     callback apply-clicked();
     callback save-clicked();
@@ -163,6 +199,7 @@ export component SettingsWindow inherits Window {
     callback tab-changed(int);
     callback kde-device-picked(int);
     callback kde-refresh();
+    callback pick-watch-folder();
 
     private property <[string]> render-driver-options: [
         "默认（自动）",
@@ -222,124 +259,130 @@ export component SettingsWindow inherits Window {
     }
 
     VerticalLayout {
-        padding: Theme.space-xl;
+        padding: 0px;
         spacing: 0px;
 
-        MdTabBar {
-            tabs: ["投屏", "画质与控制", "通知卡片", "应用与跳转", "KDE Connect"];
-            icons: ["cast", "tune", "bell", "folder", "phone"];
-            current <=> root.current-tab;
-            selected(idx) => { root.tab-changed(idx); }
+        // 顶部标签栏：无底部 1px 分隔线
+        Rectangle {
+            height: 48px;
+            horizontal-stretch: 1;
+            background: Theme.page-bg;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 0px;
+
+                MdTabBar {
+                    show-divider: false;
+                    tabs: ["投屏", "画质与控制", "通知卡片", "应用与跳转", "KDE Connect"];
+                    icons: ["cast", "tune", "bell", "folder", "phone"];
+                    current <=> root.current-tab;
+                    selected(idx) => { root.tab-changed(idx); }
+                }
+            }
         }
 
-        VerticalLayout {
-            padding-top: Theme.space-lg;
-            spacing: Theme.space-lg;
+        // 滚动内容区：视口止于底栏上边缘；左右 16、上 12、下 16
+        settings-scroll := ScrollView {
             vertical-stretch: 1;
+            horizontal-stretch: 1;
+            content-width: self.visible-width;
+            content-height: tab-content.preferred-height;
 
-            settings-scroll := ScrollView {
-                vertical-stretch: 1;
-                horizontal-stretch: 1;
-                content-width: self.visible-width;
-                content-height: tab-content.preferred-height;
+            tab-content := VerticalLayout {
+                width: settings-scroll.visible-width;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 12px;
+                padding-bottom: 16px;
+                spacing: 12px;
 
-                tab-content := VerticalLayout {
-                    width: settings-scroll.visible-width;
-                    spacing: 0px;
-
+                // ── 标签页 0：投屏 ────────────────────────────────────────
                 if root.current-tab == 0 : VerticalLayout {
                     horizontal-stretch: 1;
-                    padding-right: Theme.space-sm;
-                    padding-bottom: Theme.space-sm;
-                    spacing: Theme.space-lg;
-                    MdCard {
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingRow {
+                            corner: 1;
                             title: "主力机";
-                            description: "默认投屏与手机通知跳转只打开该设备；留空打开全部已连接设备，填写 ScrcpySerial";
+                            description: "留空打开全部已连接设备，填写序列号限定主力机";
                             FieldText {
                                 text <=> root.primary-serial;
                                 placeholder: "ScrcpySerial";
                             }
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "启用 scrcpy 投屏集成";
                             checked <=> root.phone-scrcpy-enabled;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 3;
                             title: "连接时自动投屏";
                             description: "设置主力机后只打开主力机";
                             checked <=> root.auto-open-scrcpy;
                         }
                     }
 
-                    MdCard {
-
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingsSwitchRow {
+                            corner: 1;
                             title: "启动后熄灭手机屏幕";
                             description: "--turn-screen-off";
                             checked <=> root.turn-screen-off;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "投屏期间保持不锁屏";
                             description: "--stay-awake";
                             checked <=> root.stay-awake;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "关闭窗口时锁屏手机";
                             description: "--power-off-on-close";
                             checked <=> root.power-off-on-close;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "投屏窗口置顶";
                             description: "--always-on-top";
                             checked <=> root.scrcpy-always-on-top;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "无边框窗口";
                             description: "--window-borderless，按 Alt+F4 关闭";
                             checked <=> root.window-borderless;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "全屏启动";
                             description: "--fullscreen";
                             checked <=> root.fullscreen;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "禁用电脑屏保";
                             description: "--disable-screensaver";
                             checked <=> root.disable-screensaver;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 3;
                             title: "显示触摸圆点";
                             description: "--show-touches";
                             checked <=> root.show-touches;
                         }
                     }
 
-                    MdCard {
-
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingRow {
+                            corner: 1;
                             title: "窗口高度";
                             description: "单位 px，例如 1080";
                             FieldText {
@@ -348,16 +391,16 @@ export component SettingsWindow inherits Window {
                                 suffix: "px";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "自定义窗口标题";
                             description: "留空使用 scrcpy 默认标题";
                             FieldText {
                                 text <=> root.window-title-text;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "自定义 scrcpy.exe 路径";
                             description: "留空优先使用内置 scrcpy 目录";
                             FieldText {
@@ -365,8 +408,8 @@ export component SettingsWindow inherits Window {
                                 placeholder: "例如 C:\\tools\\scrcpy.exe";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 3;
                             title: "显隐投屏全局快捷键";
                             description: "如 Alt+. / Ctrl+Shift+M，留空禁用；修改后需重启程序生效";
                             FieldText {
@@ -377,60 +420,55 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
+                // ── 标签页 1：画质与控制 ──────────────────────────────────
                 if root.current-tab == 1 : VerticalLayout {
                     horizontal-stretch: 1;
-                    padding-right: Theme.space-sm;
-                    padding-bottom: Theme.space-sm;
-                    spacing: Theme.space-lg;
-                    MdCard {
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingsSwitchRow {
+                            corner: 1;
                             title: "不转发手机音频";
                             description: "--no-audio";
                             checked <=> root.no-audio;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "音频复制";
                             description: "--audio-dup，手机与电脑同时出声";
                             checked <=> root.audio-dup;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "关闭自带剪贴板同步";
                             description: "--no-clipboard-autosync";
                             checked <=> root.no-clipboard-autosync;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "只读观看模式";
                             description: "--no-control";
                             checked <=> root.no-control;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "禁用鼠标悬停事件";
                             description: "--no-mouse-hover";
                             checked <=> root.no-mouse-hover;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 3;
                             title: "启动时不唤醒手机";
                             description: "--no-power-on";
                             checked <=> root.no-power-on;
                         }
                     }
 
-                    MdCard {
-
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingRow {
+                            corner: 1;
                             title: "最高分辨率";
                             description: "--max-size";
                             FieldText {
@@ -439,8 +477,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "px";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "最高帧率";
                             description: "--max-fps";
                             FieldText {
@@ -449,8 +487,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "fps";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "视频码率";
                             description: "--video-bit-rate；单位提示：8M / 12M / 15M（数字 + M/G/k，默认由 scrcpy 决定）";
                             FieldText {
@@ -458,8 +496,8 @@ export component SettingsWindow inherits Window {
                                 placeholder: "例如 15M";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "渲染驱动";
                             description: "--render-driver";
                             FieldSelect {
@@ -467,8 +505,8 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.render-driver-index;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "视频编码";
                             description: "--video-codec";
                             FieldSelect {
@@ -476,8 +514,8 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.video-codec-index;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "音频来源";
                             description: "--audio-source";
                             FieldSelect {
@@ -485,8 +523,8 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.audio-source-index;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "画面旋转";
                             description: "--display-orientation";
                             FieldSelect {
@@ -494,8 +532,8 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.orientation-index;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "键盘模式";
                             description: "--keyboard";
                             FieldSelect {
@@ -503,8 +541,8 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.keyboard-mode-index;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "鼠标模式";
                             description: "--mouse";
                             FieldSelect {
@@ -512,8 +550,8 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.mouse-mode-index;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "快捷键修饰键";
                             description: "--shortcut-mod";
                             FieldSelect {
@@ -521,8 +559,8 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.shortcut-mod-index;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 3;
                             title: "附加参数";
                             description: "自由扩展，追加到 scrcpy 命令行末尾";
                             FieldText {
@@ -533,17 +571,15 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
+                // ── 标签页 2：通知卡片 ────────────────────────────────────
                 if root.current-tab == 2 : VerticalLayout {
                     horizontal-stretch: 1;
-                    padding-right: Theme.space-sm;
-                    padding-bottom: Theme.space-sm;
-                    spacing: Theme.space-lg;
-                    MdCard {
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingRow {
+                            corner: 1;
                             title: "弹窗位置";
                             description: "CardPosition";
                             FieldSelect {
@@ -551,8 +587,8 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.card-position-index;
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "圆角";
                             description: "卡片圆角，单位 px";
                             FieldText {
@@ -561,8 +597,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "px";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "顶部偏移";
                             description: "顶部对齐时的垂直偏移，单位 px";
                             FieldText {
@@ -571,8 +607,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "px";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "边缘偏移";
                             description: "距工作区边缘的间距，单位 px";
                             FieldText {
@@ -581,8 +617,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "px";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "剪贴板通知停留 (ms)";
                             description: "剪贴板卡片自动消失时长";
                             FieldText {
@@ -591,8 +627,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "ms";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "其它通知停留 (ms)";
                             description: "其它通知卡片自动消失时长";
                             FieldText {
@@ -601,8 +637,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "ms";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "最大堆叠数";
                             description: "同时显示的卡片上限";
                             FieldText {
@@ -611,8 +647,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "条";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "卡片间距 (px)";
                             description: "展开列表时的卡片间距";
                             FieldText {
@@ -621,8 +657,8 @@ export component SettingsWindow inherits Window {
                                 suffix: "px";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 3;
                             title: "历史记录上限 (HistoryMaxItems)";
                             description: "默认50条；无启动预热，仅点击托盘「通知历史」时按需创建窗口";
                             FieldText {
@@ -633,25 +669,22 @@ export component SettingsWindow inherits Window {
                         }
                     }
 
-                    MdCard {
-
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingsSwitchRow {
+                            corner: 1;
                             title: "其它通知播放提示音";
                             description: "NotifSoundEnabled";
                             checked <=> root.notif-sound-enabled;
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 2;
                             title: "剪贴板更新播放提示音";
                             description: "ClipSoundEnabled";
                             checked <=> root.clip-sound-enabled;
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 3;
                             title: "提示音文件";
                             description: "NotifSoundFile：相对程序目录或完整路径，留空使用系统默认提示音";
                             FieldText {
@@ -662,18 +695,15 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
+                // ── 标签页 3：应用与跳转 ──────────────────────────────────
                 if root.current-tab == 3 : VerticalLayout {
                     horizontal-stretch: 1;
-                    padding-right: Theme.space-sm;
-                    padding-bottom: Theme.space-sm;
-                    spacing: Theme.space-lg;
-                    MdCard {
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    spacing: 12px;
 
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingRow {
+                            corner: 0;
                             title: "监听并自动分组的应用";
                             description: "每行一个 Windows 通知显示名，留空等同于 KDE Connect；修改后需重启程序生效";
                             AreaText {
@@ -683,13 +713,47 @@ export component SettingsWindow inherits Window {
                         }
                     }
 
-                    MdCard {
-
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        SettingsSwitchRow {
+                            corner: 1;
+                            title: "启用文件夹监控";
+                            description: "WatchFoldersEnabled：监控目录新增文件时弹出通知";
+                            checked <=> root.watch-folders-enabled;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "包含子文件夹";
+                            description: "WatchFoldersIncludeSubdirs";
+                            checked <=> root.watch-folders-include-subdirs;
+                        }
                         SettingRow {
+                            corner: 3;
+                            title: "监控目录";
+                            description: "每行一个文件夹路径；保存后立即生效";
+                            VerticalLayout {
+                                alignment: center;
+                                cross-axis-alignment: end;
+                                spacing: 8px;
+                                AreaText {
+                                    width: 320px;
+                                    text <=> root.watch-folders-text;
+                                    placeholder: "例如 E:\\截图\nD:\\Pictures";
+                                }
+                                MdBarButton {
+                                    width: 140px;
+                                    label: "＋ 浏览添加…";
+                                    variant: 1;
+                                    clicked => { root.pick-watch-folder(); }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        SettingRow {
+                            corner: 1;
                             title: "SyncTrayzor 点击打开目录";
                             description: "SyncTrayzorFolder，留空打开软件";
                             FieldText {
@@ -697,8 +761,8 @@ export component SettingsWindow inherits Window {
                                 placeholder: "例如 E:\\截图";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 3;
                             title: "Telegram / AyuGram 路径";
                             description: "TelegramExePath，留空自动查找";
                             FieldText {
@@ -708,13 +772,10 @@ export component SettingsWindow inherits Window {
                         }
                     }
 
-                    MdCard {
-
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingRow {
+                            corner: 1;
                             title: "Syncthing.exe 路径";
                             description: "SyncthingExePath：本地现有 syncthing.exe，留空按程序目录 → PATH → 常见安装位置查找";
                             FieldText {
@@ -722,8 +783,8 @@ export component SettingsWindow inherits Window {
                                 placeholder: "例如 C:\\Program Files\\Syncthing\\syncthing.exe";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "Syncthing Web 地址";
                             description: "SyncthingWebUrl：Web 控制台地址";
                             FieldText {
@@ -731,8 +792,8 @@ export component SettingsWindow inherits Window {
                                 placeholder: "http://127.0.0.1:8384";
                             }
                         }
-                        RowDivider { }
                         SettingsSwitchRow {
+                            corner: 3;
                             title: "启动时自动静默拉起 Syncthing";
                             description: "AutoStartSyncthing";
                             checked <=> root.auto-start-syncthing;
@@ -740,22 +801,17 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
+                // ── 标签页 4：KDE Connect ─────────────────────────────────
                 if root.current-tab == 4 : VerticalLayout {
                     horizontal-stretch: 1;
-                    padding-right: Theme.space-sm;
-                    padding-bottom: Theme.space-sm;
-                    spacing: Theme.space-lg;
+                    spacing: 12px;
 
-                    MdCard {
-
-                        horizontal-stretch: 1;
-                        outlined: true;
-                        content-padding: Theme.space-lg;
-                        content-spacing: 0px;
-
+                    VerticalLayout {
+                        spacing: 2px;
                         SettingRow {
+                            corner: 1;
                             title: "已配对且在线的设备";
-                            description: "切换到本页时才异步懒加载（UTF-8 + CREATE_NO_WINDOW，兼容 Store 版 WindowsApps 路径）";
+                            description: "选择已配对设备后自动填入 ID";
                             FieldSelect {
                                 options: root.kde-device-labels;
                                 current-index <=> root.kde-device-index;
@@ -764,32 +820,36 @@ export component SettingsWindow inherits Window {
                                 selected(idx) => { root.kde-device-picked(idx); }
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "设备列表状态";
                             description: root.kde-status;
-                            MdOutlinedButton {
-                                label: root.kde-loading ? "加载中…" : "刷新设备";
-                                enabled: !root.kde-loading;
-                                clicked => { root.kde-refresh(); }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 4px;
+                                MdBarButton {
+                                    label: root.kde-loading ? "加载中…" : "刷新设备";
+                                    variant: 1;
+                                    enabled: !root.kde-loading;
+                                    clicked => { root.kde-refresh(); }
+                                }
+                                if root.kde-loading : MdLinearProgress {
+                                    busy: true;
+                                    width: 120px;
+                                }
                             }
                         }
-                        if root.kde-loading : VerticalLayout {
-                            padding-top: Theme.space-xs;
-                            padding-bottom: Theme.space-sm;
-                            MdLinearProgress { busy: true; }
-                        }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "默认设备 ID";
-                            description: "DeviceId，用于右键发送到手机；选择上方设备后自动填入，也可手动填写";
+                            description: "用于右键发送到手机；选择上方设备后自动填入，也可手动填写";
                             FieldText {
                                 text <=> root.device-id;
-                                placeholder: "选择上方设备后自动填入，也可手动填写";
+                                placeholder: "选择上方设备后自动填入";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 2;
                             title: "显示设备名";
                             description: "DeviceLabel";
                             FieldText {
@@ -797,8 +857,8 @@ export component SettingsWindow inherits Window {
                                 placeholder: "My Phone";
                             }
                         }
-                        RowDivider { }
                         SettingRow {
+                            corner: 3;
                             title: "发送成功卡片停留时长";
                             description: "SendSuccessMs，单位 ms";
                             FieldText {
@@ -809,41 +869,60 @@ export component SettingsWindow inherits Window {
                         }
                     }
                 }
-
-                }
             }
+        }
 
-            // 底部操作栏
+        // 底部操作栏：固定 56px，与页面背景融合，无任何顶部分隔线
+        Rectangle {
+            height: 56px;
+            horizontal-stretch: 1;
+            background: Theme.toolbar-bg;
+
             HorizontalLayout {
-                spacing: Theme.space-sm;
-                alignment: center;
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 16px;
+                alignment: start;
+                cross-axis-alignment: center;
 
                 MdText {
                     text: "「应用」保存并立即生效但不关闭窗口；「保存」保存后关闭。";
-                    type-size: Theme.type-body-small-size;
-                    type-line-height-factor: Theme.type-body-small-line-height-factor;
-                    type-weight: Theme.type-body-small-weight;
-                    type-emph-weight: Theme.type-body-small-emph-weight;
-                    type-letter-spacing: Theme.type-body-small-letter-spacing;
-                    type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                    type-size: Theme.type-label-small-size;
+                    type-line-height-factor: Theme.type-label-small-line-height-factor;
+                    type-weight: 400;
+                    type-emph-weight: 400;
+                    type-letter-spacing: Theme.type-label-small-letter-spacing;
+                    type-emph-letter-spacing: Theme.type-label-small-emph-letter-spacing;
                     color: Theme.on-surface-variant;
                     horizontal-stretch: 1;
+                    vertical-alignment: center;
                     overflow: elide;
                 }
 
-                MdOutlinedButton {
-                    label: "取消";
-                    clicked => { root.cancel-clicked(); }
-                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    cross-axis-alignment: center;
 
-                MdTonalButton {
-                    label: "应用";
-                    clicked => { root.apply-clicked(); }
-                }
-
-                MdFilledButton {
-                    label: "保存";
-                    clicked => { root.save-clicked(); }
+                    MdBarButton {
+                        label: "取消";
+                        variant: 0;
+                        clicked => { root.cancel-clicked(); }
+                    }
+                    MdBarButton {
+                        label: "应用";
+                        variant: 1;
+                        clicked => { root.apply-clicked(); }
+                    }
+                    MdBarButton {
+                        label: "保存";
+                        variant: 2;
+                        clicked => { root.save-clicked(); }
+                    }
                 }
             }
         }

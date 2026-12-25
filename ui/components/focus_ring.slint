@@ -21,7 +21,7 @@ export component MdFocusRing inherits Rectangle {
 
     opacity: root.active && Theme.keyboard-focus-mode ? 1.0 : 0.0;
     animate opacity {
-        duration: Theme.motion-fast-effects;
+        duration: 100ms;
         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
     }
 }

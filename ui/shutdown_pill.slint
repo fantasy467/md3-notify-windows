@@ -5,9 +5,10 @@ import { MdIconButton } from "components/button.slint";
 import { MdText } from "components/typography.slint";
 
 // MD3E 定时关机倒计时悬浮胶囊：
-// 视觉卡固定高 40、pad 0 12 0 16、gap 8、radius 9999、bg surface-container-high、
-// 1px outline-variant、L2 单层阴影；左侧图标 18（预警 tertiary / 正常 primary），
+// 视觉胶囊固定高 40、pad 0 12 0 16、gap 8、radius 9999、bg card-bg 纯白/深色 #211F26、无边框；
+// 悬浮层极轻单层阴影（offset_y 2 / blur 8）；左侧图标 18（预警 tertiary / 正常 primary），
 // 等宽数字 label-large，右侧取消 28x28 IconButton；四周 8px 透明阴影留白。
+// 动画：弹出 opacity 0->1 + y +12->0（260ms）；关闭 opacity 1->0 + y 0->+12（180ms）。
 export component ShutdownPillWindow inherits Window {
     title: "MD3 Notify 关机倒计时";
     width: 276px;
@@ -18,71 +19,106 @@ export component ShutdownPillWindow inherits Window {
 
     in-out property <string> countdown-text: "将在05:00后关机";
     in-out property <bool> warning: false;
+    /// 弹出动画状态：show() 前 false，之后下一帧置 true
+    in-out property <bool> shown: false;
+    /// 关闭动画状态：置 true 后播放滑出淡出，190ms 后由 Rust 销毁
+    in-out property <bool> closing: false;
     callback cancel-clicked();
     callback drag-start();
 
-    Rectangle {
-        x: 8px;
-        y: 8px;
-        width: 260px;
-        height: 40px;
-        border-radius: Theme.pill-radius;
-        background: Theme.surface-container-high;
-        border-width: 1px;
-        border-color: Theme.outline-variant;
-        drop-shadow-color: Theme.enable-shadows ? Theme.elevation-color : transparent;
-        drop-shadow-blur: Theme.enable-shadows ? Theme.elevation-blur-2 : 0px;
-        drop-shadow-offset-y: Theme.enable-shadows ? Theme.elevation-y-2 : 0px;
-        drop-shadow-offset-x: 0px;
+    pop-layer := Rectangle {
+        x: 0px;
+        y: root.shown ? 0px : 12px;
+        width: parent.width;
+        height: parent.height;
+        opacity: root.shown ? 1.0 : 0.0;
+        background: transparent;
 
-        // 整张胶囊可拖动（取消按钮 TouchArea 位于更上层，不会触发拖动）
-        drag-touch := TouchArea {
-            z: -1;
-            x: 0; y: 0;
-            width: parent.width;
-            height: parent.height;
-            mouse-cursor: move;
-            pointer-event(ev) => {
-                if (ev.kind == PointerEventKind.down) {
-                    Theme.keyboard-focus-mode = false;
-                    root.drag-start();
-                }
-            }
+        animate y {
+            duration: 260ms;
+            easing: Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
+        }
+        animate opacity {
+            duration: 260ms;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
 
-        HorizontalLayout {
-            padding-left: Theme.space-lg;
-            padding-right: Theme.space-md;
-            padding-top: 0px;
-            padding-bottom: 0px;
-            spacing: Theme.space-sm;
-            alignment: center;
+        close-layer := Rectangle {
+            x: 0px;
+            y: root.closing ? 12px : 0px;
+            width: parent.width;
+            height: parent.height;
+            opacity: root.closing ? 0.0 : 1.0;
+            background: transparent;
 
-            MdIcon {
-                name: "timer";
-                icon-size: 18px;
-                icon-color: root.warning ? Theme.tertiary : Theme.primary;
+            animate y, opacity {
+                duration: 180ms;
+                easing: Easing.cubic-bezier(0.3, 0.0, 0.8, 0.15);
             }
 
-            MdText {
-                text: root.countdown-text;
-                horizontal-stretch: 1;
-                type-size: Theme.type-label-large-size;
-                type-line-height-factor: Theme.type-label-large-line-height-factor;
-                type-weight: Theme.type-label-large-weight;
-                type-emph-weight: Theme.type-label-large-emph-weight;
-                type-letter-spacing: 0.5px;
-                type-emph-letter-spacing: 0.5px;
-                color: Theme.on-surface;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+            pill := Rectangle {
+                x: 8px;
+                y: 8px;
+                width: 260px;
+                height: 40px;
+                border-radius: Theme.pill-radius;
+                background: Theme.card-bg;
+                border-width: 0px;
+                drop-shadow-color: Theme.enable-shadows ? Theme.floating-shadow-color : transparent;
+                drop-shadow-blur: Theme.enable-shadows ? Theme.floating-shadow-blur : 0px;
+                drop-shadow-offset-y: Theme.enable-shadows ? Theme.floating-shadow-y : 0px;
+                drop-shadow-offset-x: 0px;
 
-            MdIconButton {
-                button-size: 28px;
-                icon-size: 18px;
-                icon: "close";
-                clicked => { root.cancel-clicked(); }
+                // 整张胶囊可拖动（取消按钮 TouchArea 位于更上层，不会触发拖动）
+                drag-touch := TouchArea {
+                    z: -1;
+                    x: 0; y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: move;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) {
+                            Theme.keyboard-focus-mode = false;
+                            root.drag-start();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: Theme.space-lg;
+                    padding-right: Theme.space-md;
+                    padding-top: 0px;
+                    padding-bottom: 0px;
+                    spacing: Theme.space-sm;
+                    alignment: center;
+
+                    MdIcon {
+                        name: "timer";
+                        icon-size: 18px;
+                        icon-color: root.warning ? Theme.tertiary : Theme.primary;
+                    }
+
+                    MdText {
+                        text: root.countdown-text;
+                        horizontal-stretch: 1;
+                        type-size: Theme.type-label-large-size;
+                        type-line-height-factor: Theme.type-label-large-line-height-factor;
+                        type-weight: Theme.type-label-large-weight;
+                        type-emph-weight: Theme.type-label-large-emph-weight;
+                        type-letter-spacing: 0.5px;
+                        type-emph-letter-spacing: 0.5px;
+                        color: Theme.on-surface;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    MdIconButton {
+                        button-size: 28px;
+                        icon-size: 18px;
+                        icon: "close";
+                        clicked => { root.cancel-clicked(); }
+                    }
+                }
             }
         }
     }

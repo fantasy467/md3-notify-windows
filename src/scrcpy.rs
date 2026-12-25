@@ -32,6 +32,39 @@ pub enum ToggleOutcome {
     LaunchFailed(String),
 }
 
+/// `adb devices -l` 解析后的设备条目（供托盘「投屏指定设备 ▸」动态菜单使用）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdbDevice {
+    pub serial: String,
+    pub name: String,
+    pub wireless: bool,
+    pub is_primary: bool,
+}
+
+impl AdbDevice {
+    pub fn display_label(&self) -> String {
+        let kind = if self.wireless { "无线" } else { "USB" };
+        if self.is_primary {
+            format!("{} ({kind}) [主力机]", self.name)
+        } else {
+            format!("{} ({kind})", self.name)
+        }
+    }
+}
+
+/// 异步后台线程调用：执行 `adb devices -l` 返回当前在线设备列表。
+pub fn list_adb_devices(scrcpy_exe_path: &str, base_dir: &Path, primary_serial: &str) -> Vec<AdbDevice> {
+    #[cfg(windows)]
+    {
+        imp::list_adb_devices(scrcpy_exe_path, base_dir, primary_serial)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (scrcpy_exe_path, base_dir, primary_serial);
+        Vec::new()
+    }
+}
+
 /// 解析热键字符串（如 `Alt+.`、`Ctrl+Shift+F9`）→ `(HOT_KEY_MODIFIERS, vk)`。
 pub fn parse_hotkey(spec: &str) -> Result<(u32, u32), String> {
     let trimmed = spec.trim();
@@ -151,6 +184,8 @@ pub struct ScrcpyController {
     hidden: Vec<isize>,
     /// 最近一次自动拉起投屏的时间，避免窗口出现前的连按重复启动
     last_launch: Option<Instant>,
+    /// 后台 stderr 监视线程报告：scrcpy 启动后 3 秒内非 0 退出
+    launch_errors: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl ScrcpyController {
@@ -168,6 +203,23 @@ impl ScrcpyController {
         {
             false
         }
+    }
+
+    /// 取出 scrcpy 冷启动早退的错误信息（主线程 poll_timer 消费并弹错误卡片）
+    pub fn drain_launch_errors(&mut self) -> Vec<String> {
+        let mut guard = self.launch_errors.lock().unwrap_or_else(|e| e.into_inner());
+        let out = std::mem::take(&mut *guard);
+        if !out.is_empty() {
+            self.last_launch = None;
+        }
+        out
+    }
+
+    /// 针对指定 ADB 序列号重启投屏（托盘「投屏指定设备 ▸」点击）
+    pub fn launch_serial(&mut self, base_dir: &Path, cfg: &AppConfig, serial: &str) -> ToggleOutcome {
+        let mut target = cfg.clone();
+        target.scrcpy_serial = serial.trim().to_string();
+        self.restart(base_dir, &target)
     }
 
     /// 重新启动投屏：结束现有 scrcpy.exe 后按配置重新拉起
@@ -357,11 +409,14 @@ mod imp {
     /// 按配置顺序解析本地 `scrcpy.exe`：
     /// `ScrcpyExePath` → 程序目录 `scrcpy\scrcpy.exe` → `PATH` → 常见安装目录。
     fn resolve_scrcpy_exe(base_dir: &Path, configured: &str) -> Option<PathBuf> {
-        let configured = configured.trim();
+        let configured = configured.trim().trim_matches('"').trim();
         if !configured.is_empty() {
             let direct = PathBuf::from(configured);
             if direct.is_file() {
                 return Some(direct);
+            }
+            if direct.is_dir() && direct.join("scrcpy.exe").is_file() {
+                return Some(direct.join("scrcpy.exe"));
             }
             if !direct.is_absolute() {
                 let relative = base_dir.join(configured);
@@ -406,11 +461,68 @@ mod imp {
         })
     }
 
-    fn spawn_scrcpy(exe: &Path, cfg: &AppConfig) -> Result<(), String> {
-        use std::process::{Command, Stdio};
+    fn concise_scrcpy_error(raw: &str, code: Option<i32>) -> String {
+        let lines: Vec<&str> = raw
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        let key_lines: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|line| {
+                let up = line.to_ascii_uppercase();
+                up.contains("ERROR")
+                    || up.contains("FATAL")
+                    || up.contains("MULTIPLE")
+                    || up.contains("FAILED")
+                    || up.contains("CANNOT")
+                    || up.contains("UNAUTHORIZED")
+                    || up.contains("NOT FOUND")
+            })
+            .collect();
+        let chosen = if !key_lines.is_empty() {
+            key_lines
+        } else {
+            lines
+        };
+        let mut text = chosen
+            .iter()
+            .rev()
+            .take(3)
+            .rev()
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" | ");
+        if text.chars().count() > 220 {
+            text = text.chars().take(217).collect::<String>() + "...";
+        }
+        if text.is_empty() {
+            format!(
+                "scrcpy 启动后立即退出（退出码 {}），未输出 stderr 信息",
+                code.map(|c| c.to_string()).unwrap_or_else(|| "未知".to_string())
+            )
+        } else {
+            format!(
+                "scrcpy 启动失败（退出码 {}）：{text}",
+                code.map(|c| c.to_string()).unwrap_or_else(|| "未知".to_string())
+            )
+        }
+    }
 
+    fn spawn_scrcpy(
+        exe: &Path,
+        cfg: &AppConfig,
+        launch_errors: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> Result<(), String> {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+        use std::sync::{Arc, Mutex};
+
+        // 1. ScrcpyArgs 按命令行规则拆成独立参数，逐项 arg（不把整串作为单个参数）
         let mut args = tokenize_args(&cfg.scrcpy_args);
         let serial = cfg.scrcpy_serial.trim();
+        // 2. ScrcpySerial 非空且 ScrcpyArgs 尚无 -s/--serial/-d/-e 时，追加两个独立参数 ["-s", serial]
         if !serial.is_empty() && !has_device_selector(&args) {
             let mut prefixed = vec!["-s".to_string(), serial.to_string()];
             prefixed.extend(args);
@@ -419,28 +531,90 @@ mod imp {
 
         let mut cmd = Command::new(exe);
         cmd.args(&args);
-        if let Some(parent) = exe.parent() {
-            if parent.as_os_str().len() > 0 {
-                cmd.current_dir(parent);
-            }
+        // 3. 工作目录设为 scrcpy.exe 所在目录，确保同目录 scrcpy-server 与 .dll 可被加载
+        if let Some(parent) = exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+            cmd.current_dir(parent);
         }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        cmd.spawn()
-            .map(|_| ())
-            .map_err(|e| format!("启动 scrcpy 失败（{}）：{e}", exe.display()))
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("启动 scrcpy 失败（{}）：{e}", exe.display()))?;
+
+        // 4. 捕获 stderr（持续排空避免管道阻塞）；3 秒内非 0 退出立即上报错误
+        let stderr_buf = Arc::new(Mutex::new(String::new()));
+        let stderr_pipe = child.stderr.take();
+        let buf_reader = Arc::clone(&stderr_buf);
+        // 边读边写入共享缓冲，不依赖 EOF：即使 scrcpy 拉起的子进程短暂继承 stderr 管道也能拿到报错行
+        let _ = std::thread::Builder::new()
+            .name("scrcpy-stderr".to_string())
+            .spawn(move || {
+                if let Some(mut pipe) = stderr_pipe {
+                    let mut chunk = [0u8; 1024];
+                    let mut raw = String::new();
+                    loop {
+                        match pipe.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                raw.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                                if let Ok(mut guard) = buf_reader.lock() {
+                                    *guard = raw.clone();
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+            });
+        let _ = std::thread::Builder::new()
+            .name("scrcpy-watch".to_string())
+            .spawn(move || {
+                let started = Instant::now();
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            if started.elapsed() <= Duration::from_secs(3) && !status.success() {
+                                // 给 stderr 读取线程一点时间收完最后几行（不 join，避免子进程继承管道导致卡死）
+                                std::thread::sleep(Duration::from_millis(80));
+                                let raw = stderr_buf
+                                    .lock()
+                                    .map(|guard| guard.clone())
+                                    .unwrap_or_default();
+                                let detail = concise_scrcpy_error(&raw, status.code());
+                                if let Ok(mut queue) = launch_errors.lock() {
+                                    queue.push(detail);
+                                }
+                            }
+                            break;
+                        }
+                        Ok(None) => {
+                            if started.elapsed() > Duration::from_secs(3) {
+                                // 超过 3 秒仍在运行：视为启动成功，stderr 读取线程继续排空直到退出
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+        Ok(())
     }
 
-    fn auto_launch(controller: &mut ScrcpyController, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
+    fn auto_launch(
+        controller: &mut ScrcpyController,
+        base_dir: &Path,
+        cfg: &AppConfig,
+    ) -> ToggleOutcome {
         if controller
             .last_launch
-            .map(|at| at.elapsed() < Duration::from_secs(4))
+            .map(|at| at.elapsed() < Duration::from_millis(1200))
             .unwrap_or(false)
         {
             return ToggleOutcome::Launching(String::new());
@@ -448,12 +622,15 @@ mod imp {
         let Some(exe) = resolve_scrcpy_exe(base_dir, &cfg.scrcpy_exe_path) else {
             return ToggleOutcome::NotFound;
         };
-        match spawn_scrcpy(&exe, cfg) {
+        match spawn_scrcpy(&exe, cfg, std::sync::Arc::clone(&controller.launch_errors)) {
             Ok(()) => {
                 controller.last_launch = Some(Instant::now());
                 ToggleOutcome::Launching(exe.display().to_string())
             }
-            Err(err) => ToggleOutcome::LaunchFailed(err),
+            Err(err) => {
+                controller.last_launch = None;
+                ToggleOutcome::LaunchFailed(err)
+            }
         }
     }
 
@@ -517,13 +694,11 @@ mod imp {
         true
     }
 
-    pub fn restart(controller: &mut ScrcpyController, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
+    fn kill_scrcpy_processes() {
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
-
-        // 结束现有 scrcpy.exe（含被隐藏的窗口），不弹黑框
         let _ = Command::new("taskkill")
             .args(["/F", "/IM", "scrcpy.exe"])
             .stdin(Stdio::null())
@@ -531,10 +706,94 @@ mod imp {
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
             .status();
+    }
+
+    pub fn restart(controller: &mut ScrcpyController, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
+        // 结束现有 scrcpy.exe（含被隐藏的窗口），不弹黑框；随后按新配置/指定序列号重新拉起
+        kill_scrcpy_processes();
         std::thread::sleep(Duration::from_millis(350));
         controller.hidden.clear();
         controller.last_launch = None;
         auto_launch(controller, base_dir, cfg)
+    }
+
+    fn resolve_adb_exe(scrcpy_exe_path: &str, base_dir: &Path) -> Option<PathBuf> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(scrcpy) = resolve_scrcpy_exe(base_dir, scrcpy_exe_path) {
+            if let Some(parent) = scrcpy.parent() {
+                candidates.push(parent.join("adb.exe"));
+            }
+        }
+        candidates.push(base_dir.join("scrcpy").join("adb.exe"));
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                candidates.push(dir.join("adb.exe"));
+            }
+        }
+        candidates.push(PathBuf::from(r"D:\MD3Notify\scrcpy\adb.exe"));
+        candidates.into_iter().find(|p| p.is_file())
+    }
+
+    pub fn list_adb_devices(scrcpy_exe_path: &str, base_dir: &Path, primary_serial: &str) -> Vec<AdbDevice> {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let Some(adb) = resolve_adb_exe(scrcpy_exe_path, base_dir) else {
+            return Vec::new();
+        };
+        let mut cmd = Command::new(&adb);
+        cmd.args(["devices", "-l"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        let Ok(output) = cmd.output() else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        parse_adb_devices(&text, primary_serial)
+    }
+
+    fn parse_adb_devices(output: &str, primary_serial: &str) -> Vec<AdbDevice> {
+        let primary = primary_serial.trim();
+        let mut devices = Vec::new();
+        for raw in output.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with("List of devices") || line.starts_with('*') {
+                continue;
+            }
+            let mut parts = line.split_whitespace();
+            let Some(serial) = parts.next() else {
+                continue;
+            };
+            let Some(state) = parts.next() else {
+                continue;
+            };
+            if state != "device" {
+                continue;
+            }
+            let mut name: Option<String> = None;
+            for token in parts {
+                if let Some(value) = token.strip_prefix("model:") {
+                    let pretty = value.replace('_', " ");
+                    if !pretty.trim().is_empty() {
+                        name = Some(pretty.trim().to_string());
+                    }
+                }
+            }
+            let wireless = serial.starts_with("adb-")
+                || serial.contains(':')
+                || serial.contains("._adb-tls-connect");
+            devices.push(AdbDevice {
+                serial: serial.to_string(),
+                name: name.unwrap_or_else(|| serial.to_string()),
+                wireless,
+                is_primary: !primary.is_empty() && serial.eq_ignore_ascii_case(primary),
+            });
+        }
+        // 主力机排最前，其余保持 adb 输出顺序
+        devices.sort_by_key(|d| if d.is_primary { 0 } else { 1 });
+        devices
     }
 
     pub fn toggle(controller: &mut ScrcpyController, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
@@ -568,6 +827,21 @@ mod imp {
                 show_window(*hwnd);
             }
             ToggleOutcome::Shown
+        }
+    }
+    #[cfg(test)]
+    mod adb_tests {
+        use super::*;
+
+        #[test]
+        fn parses_adb_devices_with_model_and_transport() {
+            let raw = "* daemon started successfully\nList of devices attached\n5d501a02               device product:beryllium model:Mi_MIX_2 device:beryllium transport_id:1\nadb-5d501a02-gByyfj._adb-tls-connect._tcp device product:x model:KB2000 transport_id:2\n";
+            let list = parse_adb_devices(raw, "adb-5d501a02-gByyfj._adb-tls-connect._tcp");
+            assert_eq!(list.len(), 2);
+            assert!(list[0].is_primary);
+            assert!(list[0].wireless);
+            assert_eq!(list[0].display_label(), "KB2000 (无线) [主力机]");
+            assert_eq!(list[1].display_label(), "Mi MIX 2 (USB)");
         }
     }
 }

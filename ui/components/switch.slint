@@ -1,9 +1,9 @@
 import { Theme } from "../theme/tokens.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E Switch：轨道 52x32 radius 16；关=surface-container-highest + 2px outline；开=primary 无边框
-// 滑块：关 16x16 x8 outline；开 24x24 x24 on-primary；按下 28x28（关 x2 / 开 x22）
-// StateLayer 固定 40x40 圆；Motion fast-spatial 250ms cubic-bezier(0.38,1.21,0.22,1)
+// MD3E Switch：轨道 52x32 radius 16；关=field 轨道 + 2px outline；开=primary
+// knob-x：8 <-> 24（按住 2 / 22）；knob-size：16 <-> 24（按住 28）
+// 几何 220ms 弹性 + 轨道/滑块色彩 180ms 独立过渡
 export component MdSwitch inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
@@ -12,19 +12,27 @@ export component MdSwitch inherits Rectangle {
     width: 52px;
     height: 32px;
     border-radius: Theme.shape-full;
-    background: root.checked
+    property <bool> pressed: touch.pressed && root.enabled;
+    property <length> knob-x: root.checked
+        ? (root.pressed ? 22px : 24px)
+        : (root.pressed ? 2px : 8px);
+    property <length> knob-size: root.pressed ? 28px : (root.checked ? 24px : 16px);
+    property <color> track-color: root.checked
         ? (root.enabled ? Theme.primary : Theme.on-surface.with-alpha(Theme.disabled-container))
-        : (root.enabled ? Theme.surface-container-highest : Theme.surface-container-highest);
+        : Theme.surface-container-highest;
+    property <color> thumb-color: root.checked ? Theme.on-primary : Theme.outline;
+
+    background: root.track-color;
     border-width: root.checked ? 0px : 2px;
     border-color: Theme.outline;
     opacity: root.enabled ? 1.0 : 0.72;
 
-    animate background {
-        duration: Theme.motion-fast-spatial;
-        easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+    animate background, border-color {
+        duration: 180ms;
+        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
     }
 
-    // 固定 40x40 圆形 StateLayer，圆心跟随滑块中心（关=16，开=36）
+    // 固定 40x40 圆形 StateLayer，圆心跟随滑块中心
     Rectangle {
         x: root.checked ? 16px : -4px;
         y: -4px;
@@ -37,26 +45,31 @@ export component MdSwitch inherits Rectangle {
             : focus-scope.has-focus ? Theme.state-focus
             : touch.has-hover ? Theme.state-hover
             : 0.0;
-        animate x, opacity {
-            duration: Theme.motion-fast-spatial;
+        animate x {
+            duration: 220ms;
             easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+        }
+        animate opacity {
+            duration: root.pressed ? 80ms : 100ms;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
     }
 
     thumb := Rectangle {
-        property <bool> pressed: touch.pressed && root.enabled;
-        width: root.checked ? (thumb.pressed ? 28px : 24px) : (thumb.pressed ? 28px : 16px);
-        height: self.width;
+        width: root.knob-size;
+        height: root.knob-size;
         border-radius: Theme.shape-full;
-        x: root.checked
-            ? (thumb.pressed ? 22px : 24px)
-            : (thumb.pressed ? 2px : 8px);
+        x: root.knob-x;
         y: (root.height - self.height) / 2;
-        background: root.checked ? Theme.on-primary : Theme.outline;
+        background: root.thumb-color;
 
-        animate x, width, height, background {
-            duration: Theme.motion-fast-spatial;
+        animate x, width, height {
+            duration: 220ms;
             easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+        }
+        animate background {
+            duration: 180ms;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
     }
 

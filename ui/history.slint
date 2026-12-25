@@ -26,7 +26,7 @@ export component HistoryWindow inherits Window {
     min-height: 320px;
     preferred-width: 500px;
     preferred-height: 640px;
-    background: Theme.surface;
+    background: Theme.page-bg;
 
     in property <[HistoryEntry]> items;
     in-out property <string> search-text: "";
@@ -52,13 +52,13 @@ export component HistoryWindow inherits Window {
 
         // 搜索栏：放大镜（左16px）与 TextInput 严格放在同一个居中的 HorizontalLayout 中
         Rectangle {
-            height: 40px;
+            height: Theme.field-height;
             width: 100%;
             horizontal-stretch: 1;
-            border-radius: Theme.input-radius;
-            background: Theme.surface-container-highest;
-            border-width: search-input.has-focus ? 2px : 1px;
-            border-color: search-input.has-focus ? Theme.primary : Theme.outline-variant;
+            border-radius: Theme.field-radius;
+            background: Theme.field-bg;
+            border-width: search-input.has-focus ? 1.5px : 0px;
+            border-color: search-input.has-focus ? Theme.primary : transparent;
 
             HorizontalLayout {
                 x: 0px; y: 0px;
@@ -78,11 +78,11 @@ export component HistoryWindow inherits Window {
 
                 search-input := TextInput {
                     horizontal-stretch: 1;
-                    height: 40px;
+                    height: Theme.field-height;
                     text <=> root.search-text;
                     color: Theme.on-surface;
                     font-family: Theme.font-family;
-                    font-size: Theme.type-body-medium-size;
+                    font-size: Theme.field-font-size;
                     font-weight: Theme.type-body-medium-weight;
                     letter-spacing: Theme.type-body-medium-letter-spacing;
                     line-height-factor: Theme.type-body-medium-line-height-factor;
@@ -107,7 +107,7 @@ export component HistoryWindow inherits Window {
                 width: parent.width - 44px - 12px;
                 height: parent.height;
                 text: "搜索类型、来源、时间或内容…";
-                type-size: Theme.type-body-medium-size;
+                type-size: Theme.field-font-size;
                 type-line-height-factor: Theme.type-body-medium-line-height-factor;
                 type-weight: Theme.type-body-medium-weight;
                 type-emph-weight: Theme.type-body-medium-emph-weight;
@@ -165,6 +165,14 @@ export component HistoryWindow inherits Window {
                 property <bool> is-first: idx == 0;
                 property <bool> is-last: idx == wrap.last-idx;
                 property <length> row-h: item.slots <= 1 ? 56px : item.slots == 2 ? 72px : 88px;
+                property <bool> copied: false;
+
+                // Copy 点击后切勾选 primary 色保持 1200ms 再淡回
+                Timer {
+                    interval: 1200ms;
+                    running: wrap.copied;
+                    triggered => { wrap.copied = false; }
+                }
                 property <color> icon-bg: item.kind == "clip" ? Theme.primary-container
                     : item.kind == "notif" ? Theme.secondary-container
                     : Theme.tertiary-container;
@@ -180,18 +188,22 @@ export component HistoryWindow inherits Window {
                     x: 0; y: 0;
                     width: parent.width;
                     height: wrap.row-h;
-                    property <bool> hot: item-state.has-hover || item-state.has-focus;
-                    background: item-state.has-hover ? Theme.surface-container-high : Theme.surface-container-low;
-                    // 分组外角 12 / 内角 4；hover/focus 时圆角平滑过渡为 12
-                    border-top-left-radius: self.hot || wrap.is-first ? Theme.card-radius : Theme.shape-xs;
-                    border-top-right-radius: self.hot || wrap.is-first ? Theme.card-radius : Theme.shape-xs;
-                    border-bottom-left-radius: self.hot || wrap.is-last ? Theme.card-radius : Theme.shape-xs;
-                    border-bottom-right-radius: self.hot || wrap.is-last ? Theme.card-radius : Theme.shape-xs;
+                    property <length> base-top: wrap.is-first ? Theme.card-radius : Theme.shape-xs;
+                    property <length> base-bottom: wrap.is-last ? Theme.card-radius : Theme.shape-xs;
+                    // 按下时圆角形变至 12px（220ms），松开回组内圆角
+                    property <length> r-top: item-state.pressed ? Theme.card-radius : self.base-top;
+                    property <length> r-bottom: item-state.pressed ? Theme.card-radius : self.base-bottom;
+                    // 历史列表项纯白 / Dark #211F26，无边框无阴影；组内 gap 2，hover 仅叠加 0.08 StateLayer
+                    background: Theme.card-bg;
+                    border-top-left-radius: self.r-top;
+                    border-top-right-radius: self.r-top;
+                    border-bottom-left-radius: self.r-bottom;
+                    border-bottom-right-radius: self.r-bottom;
                     clip: true;
 
-                    animate border-top-left-radius, border-top-right-radius, border-bottom-left-radius, border-bottom-right-radius, background {
-                        duration: Theme.motion-fast-effects;
-                        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+                    animate border-top-left-radius, border-top-right-radius, border-bottom-left-radius, border-bottom-right-radius {
+                        duration: 220ms;
+                        easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
                     }
 
                     // 条目主体：鼠标点击 / Space / Return 触发主体动作；FocusRing 内缩 -5px、radius = 12 - 2
@@ -212,7 +224,6 @@ export component HistoryWindow inherits Window {
                         padding-top: 8px;
                         padding-bottom: 8px;
                         spacing: Theme.space-md;
-                        alignment: start;
                         cross-axis-alignment: center;
 
                         // 列1：固定40x40类型图标容器（所有类型统一尺寸与圆角）
@@ -288,7 +299,11 @@ export component HistoryWindow inherits Window {
                             button-size: 36px;
                             icon-size: 18px;
                             icon: "copy";
-                            clicked => { root.copy-clicked(idx); }
+                            checked: wrap.copied;
+                            clicked => {
+                                wrap.copied = true;
+                                root.copy-clicked(idx);
+                            }
                         }
                     }
 

@@ -3,19 +3,43 @@ import { MdText } from "typography.slint";
 import { MdIcon } from "icon.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E Tabs：高 48、底部 1px outline-variant；title-small(14/500)
-// 选中 primary / 未选中 on-surface-variant；icon 20 gap 6
-// Primary 指示器 h3 顶部圆角 3、贴合内容宽（最小 24）；Secondary h2 直角贴整格宽
+// MD3E Tabs：高 48；title-small(14/500)；选中 primary / 未选中 on-surface-variant；icon 20 gap 6
+// 单一绝对定位指示条：切换时 x / width 平滑滑动 260ms cubic-bezier(0.27, 1.06, 0.18, 1.0)
 export component MdTabBar inherits Rectangle {
     in property <[string]> tabs: [];
     in property <[string]> icons: [];
     in-out property <int> current: 0;
     in property <int> variant: 0; // 0 = Primary, 1 = Secondary
+    in property <bool> show-divider: true;
     callback selected(int);
 
     height: 48px;
     horizontal-stretch: 1;
     background: transparent;
+
+    property <int> count: root.tabs.length;
+    property <length> tab-w: root.count > 0 ? root.width / root.count : 0px;
+    property <string> current-title: root.count > 0 && root.current >= 0 && root.current < root.count ? root.tabs[root.current] : "";
+    property <bool> current-has-icon: root.count > 0 && root.icons.length > root.current && root.icons[root.current] != "";
+    property <length> current-content-w: indicator-measure.preferred-width + (root.current-has-icon ? 26px : 0px);
+    property <length> primary-w: Math.min(Math.max(root.tab-w - 16px, 24px), Math.max(24px, root.current-content-w));
+    property <length> primary-x: root.tab-w * root.current + (root.tab-w - root.primary-w) / 2;
+    property <length> secondary-x: root.tab-w * root.current;
+
+    // 离屏测量当前选中标签文字宽度（用于指示条贴合内容宽，最小 24）
+    indicator-measure := MdText {
+        x: -2000px;
+        y: 0px;
+        text: root.current-title;
+        type-size: Theme.type-title-small-size;
+        type-line-height-factor: Theme.type-title-small-line-height-factor;
+        type-weight: Theme.type-title-small-weight;
+        type-emph-weight: Theme.type-title-small-emph-weight;
+        type-letter-spacing: Theme.type-title-small-letter-spacing;
+        type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
+        color: transparent;
+        opacity: 0;
+    }
 
     HorizontalLayout {
         x: 0px;
@@ -30,8 +54,6 @@ export component MdTabBar inherits Rectangle {
             property <color> fg: tab.is-selected ? Theme.primary : Theme.on-surface-variant;
             property <bool> has-icon: root.icons.length > idx && root.icons[idx] != "";
             property <string> icon-name: tab.has-icon ? root.icons[idx] : "";
-            property <length> content-w: tab-label.preferred-width + (tab.has-icon ? 20px + 6px : 0px);
-            property <length> indicator-w: Math.min(Math.max(tab.width - 16px, 24px), Math.max(24px, tab.content-w));
 
             horizontal-stretch: 1;
             min-width: 72px;
@@ -53,7 +75,7 @@ export component MdTabBar inherits Rectangle {
                     icon-size: 20px;
                     icon-color: tab.fg;
                 }
-                tab-label := MdText {
+                MdText {
                     text: title;
                     type-size: Theme.type-title-small-size;
                     type-line-height-factor: Theme.type-title-small-line-height-factor;
@@ -68,30 +90,19 @@ export component MdTabBar inherits Rectangle {
                 }
             }
 
-            if root.variant == 0 : Rectangle {
-                width: tab.is-selected ? tab.indicator-w : 0px;
-                height: 3px;
-                x: (tab.width - self.width) / 2;
-                y: 45px;
-                border-top-left-radius: 3px;
-                border-top-right-radius: 3px;
-                border-bottom-left-radius: 0px;
-                border-bottom-right-radius: 0px;
-                background: Theme.primary;
-
-                animate x, width {
-                    duration: Theme.motion-fast-effects;
-                    easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-                }
-            }
-            if root.variant == 1 : Rectangle {
+            // StateLayer overlay（透明/半透明，100ms 过渡）
+            Rectangle {
+                x: 0; y: 0;
                 width: tab.width;
-                height: 2px;
-                x: 0px;
-                y: 46px;
-                background: tab.is-selected ? Theme.primary : transparent;
-
-                animate background {
+                height: 48px;
+                border-radius: 0px;
+                background: tab.fg;
+                opacity: !tab-touch.enabled ? 0.0
+                    : tab-touch.pressed ? Theme.state-dragged
+                    : tab-focus.has-focus ? Theme.state-focus
+                    : tab-touch.has-hover ? Theme.state-hover
+                    : 0.0;
+                animate opacity {
                     duration: Theme.motion-fast-effects;
                     easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
                 }
@@ -109,24 +120,6 @@ export component MdTabBar inherits Rectangle {
                 clicked => {
                     root.current = idx;
                     root.selected(idx);
-                }
-            }
-
-            // StateLayer overlay（透明/半透明，不影响选中指示器）
-            Rectangle {
-                x: 0; y: 0;
-                width: tab.width;
-                height: 48px;
-                border-radius: 0px;
-                background: tab.fg;
-                opacity: !tab-touch.enabled ? 0.0
-                    : tab-touch.pressed ? Theme.state-dragged
-                    : tab-focus.has-focus ? Theme.state-focus
-                    : tab-touch.has-hover ? Theme.state-hover
-                    : 0.0;
-                animate opacity {
-                    duration: Theme.motion-fast-effects;
-                    easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
                 }
             }
 
@@ -164,8 +157,39 @@ export component MdTabBar inherits Rectangle {
         }
     }
 
-    // 底部 1px outline-variant 分隔线
-    Rectangle {
+    // 单一绝对定位指示条：Primary（h3 顶部圆角3，贴合内容宽）
+    if root.variant == 0 : Rectangle {
+        x: root.primary-x;
+        y: 45px;
+        width: root.primary-w;
+        height: 3px;
+        border-top-left-radius: 3px;
+        border-top-right-radius: 3px;
+        border-bottom-left-radius: 0px;
+        border-bottom-right-radius: 0px;
+        background: Theme.primary;
+
+        animate x, width {
+            duration: 260ms;
+            easing: Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
+        }
+    }
+    // 单一绝对定位指示条：Secondary（h2 直角贴整格宽）
+    if root.variant == 1 : Rectangle {
+        x: root.secondary-x;
+        y: 46px;
+        width: root.tab-w;
+        height: 2px;
+        background: Theme.primary;
+
+        animate x, width {
+            duration: 260ms;
+            easing: Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
+        }
+    }
+
+    // 底部 1px outline-variant 分隔线（设置页等零线框页面可关闭）
+    if root.show-divider : Rectangle {
         x: 0px;
         y: parent.height - 1px;
         width: parent.width;

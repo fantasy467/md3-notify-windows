@@ -1,6 +1,8 @@
+use crate::config::AppConfig;
+use crate::scrcpy::AdbDevice;
 use crate::shutdown::format_clock;
 use crate::sunshine::ServiceState;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 pub struct AppTray {
@@ -8,31 +10,36 @@ pub struct AppTray {
     normal_icon: Icon,
     hidden_icon: Icon,
     scrcpy_hidden: bool,
-    /// `投屏 ▸` 组
-    pub _scrcpy_menu: Submenu,
+    /// 投屏组（一级平铺）：打开手机投屏 / 投屏指定设备 ▸ / 连接时自动投屏
     pub toggle_scrcpy: MenuItem,
-    pub restart_scrcpy: MenuItem,
+    pub _device_menu: Submenu,
+    device_placeholder: Option<MenuItem>,
+    device_items: Vec<MenuItem>,
+    pub auto_open_scrcpy: CheckMenuItem,
+    /// 通知组（一级平铺）：查看通知记录 / 通知开关 ▸ / 测试其它通知卡片
     pub open_history: MenuItem,
-    pub clear_history: MenuItem,
+    pub _notify_menu: Submenu,
+    pub pause_clipboard: CheckMenuItem,
+    pub pause_other: CheckMenuItem,
+    pub mute_sound: CheckMenuItem,
+    pub test_notif: MenuItem,
+    /// 下半部分：设置... / 外部工具 ▸ / 定时关机 ▸ / 系统 ▸ / 退出
     pub open_settings: MenuItem,
+    pub clear_history: MenuItem,
     pub autostart: CheckMenuItem,
     pub open_base_dir: MenuItem,
     pub open_config: MenuItem,
     pub restart_app: MenuItem,
-    /// `外部工具 ▸` 一级子菜单：统一收纳 Syncthing / Sunshine 及未来的第三方托管与联动工具
     pub _external_tools_menu: Submenu,
-    /// 轻量 `Syncthing ▸` 子菜单（不重写 Syncthing 协议，只托管本地 syncthing.exe）
     pub _syncthing_menu: Submenu,
     pub syncthing_toggle: MenuItem,
     pub syncthing_console: MenuItem,
-    /// 轻量 `Sunshine ▸` 子菜单（不内置 Sunshine 本体）；仅用于持有对象生命周期
     pub _sunshine_menu: Submenu,
     pub sunshine_status: MenuItem,
     pub sunshine_console: MenuItem,
     pub sunshine_start: MenuItem,
     pub sunshine_stop: MenuItem,
     pub sunshine_restart: MenuItem,
-    /// `系统 ▸` 组：开机自启 / 打开目录 / 打开配置文件 / 重启程序 / 清空通知历史
     pub _system_menu: Submenu,
     pub shutdown_menu: Submenu,
     pub shutdown_1m: MenuItem,
@@ -52,7 +59,7 @@ fn load_ico_bytes(bytes: &[u8]) -> Option<Icon> {
     Icon::from_rgba(img.into_raw(), width, height).ok()
 }
 
-pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
+pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>> {
     let normal_icon = load_ico_bytes(include_bytes!("../assets/app_icon.ico"))
         .ok_or("failed to decode app_icon.ico")?;
     let hidden_icon = load_ico_bytes(include_bytes!("../assets/app_icon_hidden.ico"))
@@ -60,20 +67,45 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     let icon = normal_icon.clone();
 
     let menu = Menu::new();
-    let toggle_scrcpy = MenuItem::new("显示 / 隐藏投屏", true, None);
-    let restart_scrcpy = MenuItem::new("重新启动投屏", true, None);
-    let open_history = MenuItem::new("通知历史", true, None);
+
+    // ── 投屏组（一级平铺，不再包进「投屏 ▸」子菜单）──────────────────────
+    let toggle_scrcpy = MenuItem::new("打开手机投屏", true, None);
+    let device_menu = Submenu::new("投屏指定设备", true);
+    let device_placeholder = MenuItem::new("未检测到设备", false, None);
+    device_menu.append(&device_placeholder)?;
+    let auto_open_scrcpy =
+        CheckMenuItem::new("连接时自动投屏", true, cfg.auto_open_scrcpy, None);
+
+    // ── 通知组（一级平铺）──────────────────────────────────────────────
+    let open_history = MenuItem::new("查看通知记录", true, None);
+    let notify_menu = Submenu::new("通知开关", true);
+    let pause_clipboard = CheckMenuItem::new(
+        "暂停剪贴板通知",
+        true,
+        cfg.pause_clipboard_notifications,
+        None,
+    );
+    let pause_other = CheckMenuItem::new(
+        "暂停其它通知",
+        true,
+        cfg.pause_other_notifications,
+        None,
+    );
+    let mute_sound =
+        CheckMenuItem::new("静音提示音", true, cfg.mute_notification_sounds, None);
+    notify_menu.append(&pause_clipboard)?;
+    notify_menu.append(&pause_other)?;
+    notify_menu.append(&mute_sound)?;
+    let test_notif = MenuItem::new("测试其它通知卡片", true, None);
+
+    // ── 下半部分 ───────────────────────────────────────────────────────
+    let open_settings = MenuItem::new("设置...", true, None);
     let clear_history = MenuItem::new("清空通知历史", true, None);
-    let open_settings = MenuItem::new("设置", true, None);
     let autostart = CheckMenuItem::new("开机自启", true, autostart_enabled(), None);
     let open_base_dir = MenuItem::new("打开安装/配置目录", true, None);
     let open_config = MenuItem::new("打开配置文件", true, None);
     let restart_app = MenuItem::new("重启程序", true, None);
     let quit = MenuItem::new("退出", true, None);
-
-    let scrcpy_menu = Submenu::new("投屏", true);
-    scrcpy_menu.append(&toggle_scrcpy)?;
-    scrcpy_menu.append(&restart_scrcpy)?;
 
     // Syncthing 子菜单：静默拉起/关闭本地现有 syncthing.exe，并打开 Web 控制台
     let syncthing_menu = Submenu::new("Syncthing", true);
@@ -99,13 +131,13 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     sunshine_menu.append(&sunshine_stop)?;
     sunshine_menu.append(&sunshine_restart)?;
 
-    // 统一收进 `外部工具 ▸`，保持主菜单简洁；未来第三方工具也挂在该子菜单下
+    // 统一收进 `外部工具 ▸`
     let external_tools_menu = Submenu::new("外部工具", true);
     external_tools_menu.append(&syncthing_menu)?;
     external_tools_menu.append(&PredefinedMenuItem::separator())?;
     external_tools_menu.append(&sunshine_menu)?;
 
-    // 系统组 → 定时关机子菜单
+    // 定时关机子菜单
     let shutdown_menu = Submenu::new("定时关机", true);
     let shutdown_1m = MenuItem::new("1 分钟", true, None);
     let shutdown_5m = MenuItem::new("5 分钟", true, None);
@@ -136,16 +168,18 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     system_menu.append(&PredefinedMenuItem::separator())?;
     system_menu.append(&clear_history)?;
 
-    // 右键根菜单：高频「通知历史」「设置」「退出」一级直达，其余按功能收进子菜单并用分隔线区分
+    // 根菜单严格顺序：投屏组 → 通知组 → 设置... → 外部工具 ▸ → 定时关机 ▸ → 系统 ▸ → 退出
+    menu.append(&toggle_scrcpy)?;
+    menu.append(&device_menu)?;
+    menu.append(&auto_open_scrcpy)?;
+    menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&open_history)?;
+    menu.append(&notify_menu)?;
+    menu.append(&test_notif)?;
+    menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&open_settings)?;
-    menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&scrcpy_menu)?;
-    menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&external_tools_menu)?;
-    menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&shutdown_menu)?;
-    menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&system_menu)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&quit)?;
@@ -163,12 +197,19 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
         normal_icon,
         hidden_icon,
         scrcpy_hidden: false,
-        _scrcpy_menu: scrcpy_menu,
         toggle_scrcpy,
-        restart_scrcpy,
+        _device_menu: device_menu,
+        device_placeholder: Some(device_placeholder),
+        device_items: Vec::new(),
+        auto_open_scrcpy,
         open_history,
-        clear_history,
+        _notify_menu: notify_menu,
+        pause_clipboard,
+        pause_other,
+        mute_sound,
+        test_notif,
         open_settings,
+        clear_history,
         autostart,
         open_base_dir,
         open_config,
@@ -323,6 +364,38 @@ impl AppTray {
         if self.icon.set_icon(Some(target)).is_ok() {
             self.scrcpy_hidden = hidden;
         }
+    }
+
+    /// 动态重建 `投屏指定设备 ▸` 子菜单：无设备时显示禁用占位项「未检测到设备」
+    pub fn set_adb_devices(&mut self, devices: &[AdbDevice]) {
+        for item in self.device_items.drain(..) {
+            let _ = self._device_menu.remove(&item);
+        }
+        if let Some(placeholder) = self.device_placeholder.take() {
+            let _ = self._device_menu.remove(&placeholder);
+        }
+        if devices.is_empty() {
+            let placeholder = MenuItem::new("未检测到设备", false, None);
+            let _ = self._device_menu.append(&placeholder);
+            self.device_placeholder = Some(placeholder);
+            return;
+        }
+        for dev in devices {
+            let id = MenuId::new(format!("scrcpy-device:{}", dev.serial));
+            let item = MenuItem::with_id(id, dev.display_label(), true, None);
+            if self._device_menu.append(&item).is_ok() {
+                self.device_items.push(item);
+            }
+        }
+    }
+
+    /// 配置变更后同步菜单勾选状态（设置页应用 / 托盘通知开关）
+    pub fn sync_from_config(&self, cfg: &AppConfig) {
+        self.auto_open_scrcpy.set_checked(cfg.auto_open_scrcpy);
+        self.pause_clipboard
+            .set_checked(cfg.pause_clipboard_notifications);
+        self.pause_other.set_checked(cfg.pause_other_notifications);
+        self.mute_sound.set_checked(cfg.mute_notification_sounds);
     }
 
     /// 刷新 `Sunshine ▸` 菜单里的服务状态文字（运行中 / 已停止 …）
