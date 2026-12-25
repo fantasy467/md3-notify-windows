@@ -14,6 +14,7 @@ mod sunshine;
 mod syncthing;
 mod system_font;
 mod theme;
+mod theme_presets;
 mod toast;
 mod tray;
 
@@ -1055,6 +1056,8 @@ fn open_settings_window(
         let snap = cfg.borrow().clone();
         window.set_follow_system_font(snap.follow_system_font);
         window.set_system_font_option_visible(cfg!(windows));
+        window.set_theme_mode_index(theme_presets::theme_mode_index(&snap.theme_mode));
+        window.set_theme_preset_index(theme_presets::preset_index(&snap.theme_preset));
         settings::apply_runtime_status(window, &snap, &notif_handle.status_text(), notif_handle.status_code());
         trigger_adb_refresh(window, aux);
         return;
@@ -1118,6 +1121,82 @@ fn open_settings_window(
                     2200,
                     0,
                 );
+            }
+        });
+    }
+
+    // 外观与主题：点击深浅模式/主题色立即持久化并全局热生效，无需重启
+    {
+        let cfg = Rc::clone(cfg);
+        let toasts = Rc::clone(toasts);
+        let base_dir = base_dir.to_path_buf();
+        let weak = weak.clone();
+        window.on_theme_mode_changed(move |idx| {
+            let mode = theme_presets::theme_mode_at(idx);
+            let mut c = cfg.borrow_mut();
+            let old_mode = c.theme_mode.clone();
+            if theme_presets::normalize_theme_mode(&old_mode) == mode {
+                return;
+            }
+            c.theme_mode = mode.to_string();
+            if let Err(err) = c.save(&base_dir) {
+                c.theme_mode = old_mode.clone();
+                drop(c);
+                if let Some(win) = weak.upgrade() {
+                    win.set_theme_mode_index(theme_presets::theme_mode_index(&old_mode));
+                }
+                toasts.show_toned(
+                    "保存主题设置失败",
+                    &format!("写入 md3_config.json 失败：{err}"),
+                    "error",
+                    3600,
+                    2,
+                );
+            } else {
+                let preset = c.theme_preset.clone();
+                drop(c);
+                theme::set_preferences(mode, &preset);
+                let snap = theme::snapshot();
+                if let Some(win) = weak.upgrade() {
+                    theme::apply_to_settings(&win, &snap);
+                }
+            }
+        });
+    }
+    {
+        let cfg = Rc::clone(cfg);
+        let toasts = Rc::clone(toasts);
+        let base_dir = base_dir.to_path_buf();
+        let weak = weak.clone();
+        window.on_theme_preset_changed(move |idx| {
+            let preset_id = theme_presets::preset_id_at(idx);
+            let mut c = cfg.borrow_mut();
+            let old_preset = c.theme_preset.clone();
+            if theme_presets::normalize_preset_id(&old_preset) == preset_id {
+                return;
+            }
+            c.theme_preset = preset_id.to_string();
+            if let Err(err) = c.save(&base_dir) {
+                c.theme_preset = old_preset.clone();
+                drop(c);
+                if let Some(win) = weak.upgrade() {
+                    win.set_theme_preset_index(theme_presets::preset_index(&old_preset));
+                }
+                toasts.show_toned(
+                    "保存主题色失败",
+                    &format!("写入 md3_config.json 失败：{err}"),
+                    "error",
+                    3600,
+                    2,
+                );
+            } else {
+                let mode = c.theme_mode.clone();
+                drop(c);
+                theme::set_preferences(&mode, preset_id);
+                let snap = theme::snapshot();
+                if let Some(win) = weak.upgrade() {
+                    theme::apply_to_settings(&win, &snap);
+                }
             }
         });
     }
@@ -1817,6 +1896,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let initial_cfg = AppConfig::load_or_default(&base_dir);
     // 系统字体解析只在启动阶段执行一次并缓存；关闭时保持 Slint 原始默认字体
     let _ = system_font::initialize(initial_cfg.follow_system_font, &base_dir);
+    // MD3E 全局主题预设与深浅模式偏好（默认云海蓝 + 跟随系统）
+    theme::initialize(&initial_cfg.theme_mode, &initial_cfg.theme_preset);
 
     // 命令行模式：md3-notify.exe --send <file>（右键「发送到手机」快捷方式无黑框调用）
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
@@ -1989,9 +2070,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
-            // 0. 系统深浅主题 / 阴影设置变化热更新（每2秒检查一次；字体仅在启动时解析一次）
+            // 0. 系统深浅主题 / 阴影 / 设置页主题预设变化热更新（每2秒检查系统主题；设置页修改立即触发）
             theme_ticks = theme_ticks.wrapping_add(1);
-            if theme_ticks % 8 == 0 {
+            if theme_ticks % 8 == 0 || theme::take_dirty() {
                 let snap = theme::snapshot();
                 if snap != last_theme {
                     last_theme = snap.clone();

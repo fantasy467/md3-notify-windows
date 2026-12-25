@@ -1,8 +1,16 @@
-# md3-notify-rust 开发与架构记录（v2.0.0）
+# md3-notify-rust 开发与架构记录（v2.1.0）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
+
+## v2.1.0（2026-12-26）：MD3E 全局主题标准 13 套预设 + 隐身托盘图标改红色
+
+- **默认主题改为云海蓝（Cloud Blue）+ 13套浅一档内置主题色**（`src/theme_presets.rs`、`src/theme.rs`、`ui/theme/tokens.slint`）：支持云海蓝、雾薰紫、莓果粉、珊瑚桃、琥珀杏、鼠尾草绿、薄荷青、雾天蓝、靛青蓝、丁香粉紫、抹茶橄榄、暖沙褐、极简黑白；新增配置字段 `ThemeMode`（system/light/dark）与 `ThemePreset`（默认 cloud_blue）。
+- **主题 Token 注入**：`ThemeSnapshot` 携带完整解析后的 `ThemePalette`（primary/容器/页面背景/卡片/纯白输入框/中性文字/错误色/轮廓色）；深色悬浮层统一 `#2B2930`（极简黑白 `#2A2A2D`），Toast / 下拉菜单 / 关机胶囊使用 `Theme.floating-bg`；悬浮层阴影统一 Light alpha 0.08 / Dark alpha 0.32；Light 输入框纯白 `#FFFFFF`。
+- **设置页「外观与主题」**（`ui/settings.slint`）：深浅模式 Connected ButtonGroup（跟随系统/浅色/深色）+ 13枚圆形主题色块（28px、gap 8px、7+6两行，选中态外扩2px primary 圆环 + 14px 对勾，悬停显示中文 Tooltip）；点击立即调用 `theme::set_preferences` 持久化并全局热更新全部窗口/Toast/胶囊。
+- **主循环热更新**：`theme::take_dirty()` 让设置页修改在下一 250ms tick 立即同步；系统跟随模式仍每2秒检测 Windows 主题变化。
+- **托盘隐藏态图标改红色**：`assets/app_icon_hidden.ico` 与根目录 `app_icon_hidden.ico` 由绿色重着色为红色，保留原蓝色图标铃铛形状与7种尺寸（16/24/32/48/64/128/256）。
 
 ## v2.0.0（2026-12-26）：公开发布版
 

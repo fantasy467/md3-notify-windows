@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme/tokens.slint";
 export { Theme }
-import { MdBarButton } from "components/button.slint";
+import { MdBarButton, MdButtonGroup } from "components/button.slint";
 import { MdTextField } from "components/text_field.slint";
 import { MdTextArea } from "components/text_area.slint";
 import { MdSwitch } from "components/switch.slint";
@@ -10,6 +10,7 @@ import { MdSelect } from "components/select.slint";
 import { MdText } from "components/typography.slint";
 import { MdExpressiveLoader } from "components/loading_indicator.slint";
 import { MdStateLayer } from "components/state_layer.slint";
+import { MdIcon } from "components/icon.slint";
 
 // 桌面紧凑设置窗口：默认 640x560（min 580x480），5 标签页、纯白无框极轻分组样式。
 // 普通文本不写 font-family，统一由 Window.default-font-family: Theme.font-family 根入口继承。
@@ -389,6 +390,161 @@ component TextAreaRow inherits Rectangle {
     }
 }
 
+component ThemeSwatch inherits Rectangle {
+    in property <int> index: 0;
+    in property <string> preset-name: "";
+    in property <color> swatch-color: #888888;
+    in property <bool> selected: false;
+    callback picked();
+
+    width: 28px;
+    height: 28px;
+    background: transparent;
+    clip: false;
+
+    // 选中态外扩2px显示2px primary圆环
+    if root.selected : Rectangle {
+        x: -4px;
+        y: -4px;
+        width: 36px;
+        height: 36px;
+        border-radius: 18px;
+        background: transparent;
+        border-width: 2px;
+        border-color: Theme.primary;
+        z: 1;
+    }
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: root.swatch-color;
+        z: 2;
+    }
+    if root.selected : MdIcon {
+        x: 7px;
+        y: 7px;
+        width: 14px;
+        height: 14px;
+        name: "check";
+        icon-size: 14px;
+        icon-color: Theme.on-primary;
+        z: 3;
+    }
+    touch := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 28px;
+        height: 28px;
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+    // 悬停 Tooltip：显示中文主题名
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: -28px;
+        width: 68px;
+        height: 22px;
+        border-radius: 6px;
+        background: Theme.on-surface;
+        opacity: touch.has-hover ? 1.0 : 0.0;
+        z: 30;
+
+        animate opacity {
+            duration: 120ms;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        }
+
+        MdText {
+            text: root.preset-name;
+            width: parent.width;
+            height: parent.height;
+            type-size: 11px;
+            type-line-height-factor: 1.2;
+            type-weight: 500;
+            type-emph-weight: 500;
+            color: Theme.surface;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+}
+
+component ThemeColorRow inherits Rectangle {
+    in-out property <int> selected: 0;
+    in property <bool> outer-bl: false;
+    in property <bool> outer-br: false;
+    callback selected-changed(int);
+
+    private property <[int]> first-row: [0, 1, 2, 3, 4, 5, 6];
+    private property <[int]> second-row: [7, 8, 9, 10, 11, 12];
+
+    horizontal-stretch: 1;
+    height: 108px;
+    background: Theme.card-bg;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    border-bottom-left-radius: root.outer-bl ? 12px : 4px;
+    border-bottom-right-radius: root.outer-br ? 12px : 4px;
+    border-width: 0px;
+    clip: false;
+
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 32px;
+        padding-bottom: 12px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        LeftLabelColumn {
+            title: "主题色";
+            subtitle: "点击立即生效";
+            height: 44px;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for swatch-idx in root.first-row : ThemeSwatch {
+                    preset-name: Theme.theme-preset-names[swatch-idx];
+                    swatch-color: Theme.dark ? Theme.theme-swatch-dark[swatch-idx] : Theme.theme-swatch-light[swatch-idx];
+                    selected: swatch-idx == root.selected;
+                    picked => {
+                        root.selected = swatch-idx;
+                        root.selected-changed(swatch-idx);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for swatch-idx in root.second-row : ThemeSwatch {
+                    preset-name: Theme.theme-preset-names[swatch-idx];
+                    swatch-color: Theme.dark ? Theme.theme-swatch-dark[swatch-idx] : Theme.theme-swatch-light[swatch-idx];
+                    selected: swatch-idx == root.selected;
+                    picked => {
+                        root.selected = swatch-idx;
+                        root.selected-changed(swatch-idx);
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component SettingsWindow inherits Window {
     default-font-family: Theme.font-family;
     title: "MD3 Notify 设置";
@@ -468,6 +624,9 @@ export component SettingsWindow inherits Window {
     in-out property <string> notif-sound-file: "";
 
     // ── 应用与跳转 ─────────────────────────────────────────────────────────
+    // 外观与主题：深浅模式 0=跟随系统 / 1=浅色 / 2=深色；主题色 0..12 对应13套内置预设
+    in-out property <int> theme-mode-index: 0;
+    in-out property <int> theme-preset-index: 0;
     in-out property <bool> follow-system-font: false;
     in property <bool> system-font-option-visible: false;
     in-out property <bool> watch-app-kde: true;
@@ -525,6 +684,8 @@ export component SettingsWindow inherits Window {
     callback preview-notification();
     callback preview-send-progress();
     callback follow-system-font-toggled(bool);
+    callback theme-mode-changed(int);
+    callback theme-preset-changed(int);
 
     private property <[string]> render-driver-options: [
         "默认（自动）",
@@ -1070,6 +1231,33 @@ export component SettingsWindow inherits Window {
                 if root.current-tab == 3 : VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 10px;
+
+                    SettingGroup {
+                        title: "外观与主题";
+                        GroupBox {
+                            FieldRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "深浅模式";
+                                subtitle: "系统 / 浅色 / 深色";
+                                MdButtonGroup {
+                                    width: 220px;
+                                    items: ["跟随系统", "浅色", "深色"];
+                                    selected <=> root.theme-mode-index;
+                                    selected-changed(idx) => { root.theme-mode-changed(idx); }
+                                }
+                            }
+                            ThemeColorRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                selected <=> root.theme-preset-index;
+                                selected-changed(idx) => {
+                                    root.theme-preset-index = idx;
+                                    root.theme-preset-changed(idx);
+                                }
+                            }
+                        }
+                    }
 
                     if root.system-font-option-visible : SettingGroup {
                         title: "界面与字体";

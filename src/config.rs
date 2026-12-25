@@ -60,6 +60,10 @@ pub struct AppConfig {
     pub autostart: bool,
     /// 跟随系统界面字体（兼容 noMeiryoUI）；默认关闭，开启后重启应用生效
     pub follow_system_font: bool,
+    /// 深浅模式：system（跟随系统）/ light / dark
+    pub theme_mode: String,
+    /// 主题色预设 ID（13套内置，默认 cloud_blue 云海蓝）
+    pub theme_preset: String,
     /// 按设备序列号（小写）记住上次投屏窗口位置，下次启动自动传 --window-x/--window-y
     pub scrcpy_window_positions: BTreeMap<String, ScrcpyWindowPosition>,
     pub scrcpy_exe_path: String,
@@ -148,6 +152,8 @@ impl Default for AppConfig {
             allow_multi_scrcpy: true,
             autostart: true,
             follow_system_font: false,
+            theme_mode: "system".to_string(),
+            theme_preset: "cloud_blue".to_string(),
             scrcpy_window_positions: BTreeMap::new(),
             scrcpy_exe_path: String::new(),
             adb_path: String::new(),
@@ -196,6 +202,8 @@ impl AppConfig {
         if cfg.syncthing_web_url.trim().is_empty() {
             cfg.syncthing_web_url = "http://127.0.0.1:8384".to_string();
         }
+        cfg.theme_mode = crate::theme_presets::normalize_theme_mode(&cfg.theme_mode).to_string();
+        cfg.theme_preset = crate::theme_presets::normalize_preset_id(&cfg.theme_preset).to_string();
         cfg
     }
 

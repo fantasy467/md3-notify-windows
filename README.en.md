@@ -1,8 +1,8 @@
-# MD3 Notify 2.0
+# MD3 Notify 2.1
 
 English | [简体中文](README.md)
 
-**A Windows Material Design 3 notification, clipboard, phone-mirroring and cross-device productivity tool — completely rewritten in native Rust.**
+**A Windows Material Design 3 notification, clipboard, phone-mirroring and cross-device productivity tool — completely rewritten in native Rust, following a unified MD3E theme standard with Cloud Blue default and 13 soft-light presets.**
 
 MD3 Notify 2.0 replaces the PowerShell 5.1 + WPF implementation with a ground-up **Rust + Slint 1.19.1 + windows-rs** rewrite. It ships as a single native executable with no WebView2, Tauri, Electron or Qt runtime, starts quickly and targets 10–35 MB resident memory while calling Windows APIs directly.
 
@@ -21,8 +21,8 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 
 | Edition | Installer | Description |
 | --- | --- | --- |
-| Full | `MD3Notify-Rust-Full-Setup-v2.0.0.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
-| Slim | `MD3Notify-Rust-Slim-Setup-v2.0.0.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
+| Full | `MD3Notify-Rust-Full-Setup-v2.1.0.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
+| Slim | `MD3Notify-Rust-Slim-Setup-v2.1.0.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
 
 - Installs to `%LOCALAPPDATA%\MD3Notify` by default, no administrator rights required, Simplified Chinese setup wizard.
 - Both editions share the same AppId and install directory, so they upgrade and switch in place. Installing Slim over Full automatically removes the bundled `scrcpy\` folder and `syncthing.exe`.
@@ -83,11 +83,19 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 - **True multi-device mirroring**: keeps a per-serial map of managed `scrcpy.exe` processes. Launching a second device never kills the first; clicking an already-running device restores and focuses its window; exiting MD3 Notify cleans up every managed child process.
 - **Mirror specific device**: tray submenu asynchronously runs `adb devices -l` in the background and lists connected USB/wireless devices with primary-phone marker; shows a disabled placeholder when none is connected.
 - **Auto-open on connect**: launches the primary phone automatically when a device is detected if enabled; tray check item syncs with config.
-- **Instant show/hide**: left-click tray icon or global hotkey (default `Alt+.`) finds the scrcpy window via `EnumWindows` and uses `ShowWindow` / `SetForegroundWindow` without disconnecting the session; tray icon switches to `app_icon_hidden.ico` while hidden.
+- **Instant show/hide**: left-click tray icon or global hotkey (default `Alt+.`) finds the scrcpy window via `EnumWindows` and uses `ShowWindow` / `SetForegroundWindow` without disconnecting the session; tray icon switches to the red `app_icon_hidden.ico` while hidden.
 - **Per-device window positions**: records each device's window coordinates into `ScrcpyWindowPositions` and passes `--window-x/--window-y` on next launch when still inside the virtual screen.
 - **Robust cold start**: resolves `ScrcpyExePath` → app-dir `scrcpy\scrcpy.exe` → `PATH` → common locations; passes `["-s", serial]` as separate args when `ScrcpySerial` is set, splits `ScrcpyArgs` into individual args, sets `current_dir` to scrcpy's directory, and captures `stderr` to show a clear error card within 3 seconds if scrcpy exits non-zero.
 - **Tunable video and control**: Settings offers render driver (`--render-driver`) dropdown, `--video-bit-rate` with unit hint (e.g. `15M`), codec/audio/max size/fps/keyboard/mouse/window options; defaults are `--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080`.
 - **Bundled in Full edition**: installs the latest official win64 portable scrcpy into `{app}\scrcpy\` (`scrcpy.exe`, `scrcpy-server`, `adb.exe` and DLLs); Slim edition uses an existing local scrcpy.
+
+### MD3E global theme standard and 13 presets
+
+- **Default theme: Cloud Blue** — replaces the old deep purple with a softer, one-step-lighter MD3E palette (Light primary Tone 48–52, primary-container Tone 92–94, page background Tone 95–96).
+- **13 built-in presets**: Cloud Blue, Soft Lavender, Dusty Rose, Peach Coral, Soft Amber, Sage Green, Mint Teal, Mist Cyan, Periwinkle Indigo, Soft Lilac, Soft Olive, Warm Sand and Monochrome (pure achromatic, chroma = 0). Each presets Light/Dark primary, on-primary, primary-container, on-primary-container, background and card colors.
+- **Strict surface polarity**: Light card pages use the preset's tinted Light background with pure white `#FFFFFF` cards/inputs/group rows; Dark card pages use the preset Dark background and Dark card, while floating layers (toasts / dropdown menus / shutdown pill) use `#2B2930` (`#2A2A2D` for Monochrome). No borders, no dividers, no shadows on resting cards; floating shadow alpha 0.08 in Light / 0.32 in Dark.
+- **Settings → Appearance & Theme**: top Connected ButtonGroup for Light/Dark mode (Follow system / Light / Dark); below it, 13 circular swatches (28px, 8px gap, 7+6 rows) showing the current mode's primary colors, with a 2px outer primary ring and 14px check mark when selected, plus a Chinese-name tooltip on hover.
+- **Instant global switch**: clicking a mode or swatch hot-reloads every open window, toast and shutdown pill immediately and persists `ThemeMode` / `ThemePreset` to `md3_config.json` — no restart required.
 
 ### Send to phone (KDE Connect)
 
@@ -173,6 +181,8 @@ Key configuration fields (Settings and `src/config.rs` are authoritative):
 | `SyncthingWebUrl` | `"http://127.0.0.1:8384"` | Syncthing web console URL |
 | `AutoStartSyncthing` | `false` | Start Syncthing on launch |
 | `FollowSystemFont` | `false` | Follow system UI font (restart required) |
+| `ThemeMode` | `"system"` | `system` / `light` / `dark` |
+| `ThemePreset` | `"cloud_blue"` | Theme color preset ID (13 built-in presets, default Cloud Blue) |
 | `PauseClipboardNotifications` | `false` | Pause clipboard notifications |
 | `PauseOtherNotifications` | `false` | Pause other notifications |
 | `MuteNotificationSounds` | `false` | Mute notification sounds |
@@ -183,7 +193,7 @@ Key configuration fields (Settings and `src/config.rs` are authoritative):
 - Cross-check: `cargo check --offline --target x86_64-pc-windows-gnu` (kept at 0 warnings).
 - Slint UI lives in `ui/`, tokens and shared components under `ui/theme/` and `ui/components/`. Slint builds with femtovg by default and also bundles the software renderer (`SLINT_BACKEND=software` switches at runtime to save GPU driver memory).
 - `.github/workflows/build-rust.yml` builds on pushes to `feat/rust-rewrite` / `main` and uploads the `md3-notify-rust-windows-x64` artifact.
-- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.0.0`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
+- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.1.0`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
 - Full module notes, changelog and build switches are kept in [README.rust.md](README.rust.md).
 
 ## Uninstall

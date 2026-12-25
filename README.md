@@ -1,8 +1,8 @@
-# MD3 Notify 2.0
+# MD3 Notify 2.1
 
 简体中文 | [English](README.en.md)
 
-**纯原生 Rust 重写的 Windows Material Design 3 通知、剪贴板、手机投屏与跨设备效率工具。**
+**纯原生 Rust 重写的 Windows Material Design 3 通知、剪贴板、手机投屏与跨设备效率工具，遵循统一 MD3E 全局主题标准：默认云海蓝 + 13套浅一档内置主题色。**
 
 MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1.19.1 + windows-rs** 从底层完整重写：单一原生可执行文件，不使用 WebView2、Tauri、Electron 或 Qt 运行时，启动快、常驻轻（目标常驻内存10–35MB），所有界面与系统能力直接调用 Windows 原生 API。
 
@@ -21,8 +21,8 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 
 | 版本 | 安装包文件名 | 说明 |
 | --- | --- | --- |
-| 完整版 | `MD3Notify-Rust-Full-Setup-v2.0.0.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
-| 精简版 | `MD3Notify-Rust-Slim-Setup-v2.0.0.exe` | 不附带第三方工具；程序自动查找本机已安装的 scrcpy / Syncthing，也可在设置中手动指定路径 |
+| 完整版 | `MD3Notify-Rust-Full-Setup-v2.1.0.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
+| 精简版 | `MD3Notify-Rust-Slim-Setup-v2.1.0.exe` | 不附带第三方工具；程序自动查找本机已安装的 scrcpy / Syncthing，也可在设置中手动指定路径 |
 
 - 默认安装到 `%LOCALAPPDATA%\MD3Notify`，无需管理员权限，简体中文安装向导。
 - 两版共用同一 AppId 与安装目录，可直接覆盖升级或相互切换；从完整版换装精简版时会自动清理内置的 `scrcpy\` 与 `syncthing.exe`。
@@ -83,11 +83,19 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 - **多设备同时投屏**：按设备序列号（serial）维护独立 `scrcpy.exe` 实例表，启动第二台不会踢掉第一台；点击已运行设备则恢复/置顶该设备窗口；退出主程序时统一清理所有托管子进程。
 - **指定设备启动**：托盘「投屏指定设备」子菜单后台异步执行 `adb devices -l`，列出当前 USB/无线设备与主力机标记；无设备时显示禁用占位项。
 - **连接时自动投屏**：可按配置在检测到设备连接时自动拉起主力机投屏；托盘提供「连接时自动投屏」检查项，状态与配置同步。
-- **秒显秒隐**：左键点击托盘图标或按全局热键（默认 `Alt+.`）通过 `EnumWindows + ShowWindow / SetForegroundWindow` 切换投屏窗口显隐，不断开 scrcpy 连接；隐藏时托盘图标切换为 `app_icon_hidden.ico`。
+- **秒显秒隐**：左键点击托盘图标或按全局热键（默认 `Alt+.`）通过 `EnumWindows + ShowWindow / SetForegroundWindow` 切换投屏窗口显隐，不断开 scrcpy 连接；隐藏时托盘图标切换为红色 `app_icon_hidden.ico`。
 - **按设备记忆窗口位置**：持续采集各设备 scrcpy 窗口位置写入 `ScrcpyWindowPositions`，下次启动该设备自动传入 `--window-x/--window-y`，位置超出当前虚拟屏幕时回退默认居中。
 - **稳健冷启动**：按 `ScrcpyExePath` → 程序目录 `scrcpy\scrcpy.exe` → `PATH` → 常见目录顺序查找；`ScrcpySerial` 非空时传入独立参数 `["-s", serial]`，`ScrcpyArgs` 正确拆分为独立参数，`current_dir` 设为 `scrcpy.exe` 目录；捕获 `stderr`，启动后3秒内非0退出立即弹出错误卡片并显示关键报错行。
 - **可配置画质与控制**：设置页提供渲染驱动（`--render-driver`）下拉、`--video-bit-rate`（单位提示如 `15M`）、编码器/音频/最大尺寸/帧率/键鼠/窗口等常用参数；默认启动参数 `--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080`。
 - **完整版内置 scrcpy**：安装包内置最新官方 win64 便携版到 `{app}\scrcpy\`，包含 `scrcpy.exe`、`scrcpy-server`、`adb.exe` 与所需 DLL；精简版自动查找本机已有 scrcpy。
+
+### MD3E 全局主题标准与 13 套配色
+
+- **默认主题色「云海蓝（Cloud Blue）」**：替代旧版偏深紫，整体比标准 MD3 浅一档（Light primary Tone 48–52、primary-container Tone 92–94、页面底色 Tone 95–96），柔和通透。
+- **13 套内置主题预设**：云海蓝、雾薰紫、莓果粉、珊瑚桃、琥珀杏、鼠尾草绿、薄荷青、雾天蓝、靛青蓝、丁香粉紫、抹茶橄榄、暖沙褐、极简黑白（纯无彩色 chroma = 0）；每套均定义 Light / Dark 的 primary、on-primary、primary-container、on-primary-container、页面背景与卡片色。
+- **严格白卡极性**：Light 有卡片页使用主题浅底背景，卡片/输入框/分组行一律纯白 `#FFFFFF`；Dark 有卡片页使用主题 Dark bg 背景，卡片用主题 Dark card，悬浮层（Toast / 下拉菜单 / 关机胶囊）固定 `#2B2930`（极简黑白为 `#2A2A2D`）；零线框、零分隔线、静止卡片零阴影，悬浮层阴影 Light alpha 0.08 / Dark alpha 0.32。
+- **设置页「外观与主题」**：上方「深浅模式」Connected ButtonGroup（跟随系统 / 浅色 / 深色）；下方「主题色」13枚圆形色块（28px，gap 8px，7+6 两行），色块显示当前深浅模式对应的 primary 色值；选中态外扩2px显示2px primary 圆环 + 内部14px 对勾；悬停显示中文名称 Tooltip。
+- **点击立即生效并持久化**：切换深浅模式或主题色立即全局热更新所有已打开窗口、Toast 与关机胶囊，并写入 `md3_config.json` 的 `ThemeMode` / `ThemePreset`，无需重启。
 
 ### 发送到手机（KDE Connect）
 
@@ -173,6 +181,8 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 | `SyncthingWebUrl` | `"http://127.0.0.1:8384"` | Syncthing Web 控制台地址 |
 | `AutoStartSyncthing` | `false` | 启动时自动拉起 Syncthing |
 | `FollowSystemFont` | `false` | 跟随系统界面字体（重启生效） |
+| `ThemeMode` | `"system"` | 深浅模式：`system` / `light` / `dark` |
+| `ThemePreset` | `"cloud_blue"` | 主题色预设 ID（13套内置，默认云海蓝） |
 | `PauseClipboardNotifications` | `false` | 暂停剪贴板通知 |
 | `PauseOtherNotifications` | `false` | 暂停其它通知 |
 | `MuteNotificationSounds` | `false` | 静音提示音 |
@@ -183,7 +193,7 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 - 交叉检查：`cargo check --offline --target x86_64-pc-windows-gnu`（保持0警告）。
 - Rust UI 位于 `ui/`，主题 Token 与通用组件位于 `ui/theme/`、`ui/components/`；Slint 渲染默认编入 femtovg，并编入 software 备用（`SLINT_BACKEND=software` 可切换软件渲染，省 GPU 驱动常驻内存）。
 - `.github/workflows/build-rust.yml`：每次推送到 `feat/rust-rewrite` / `main` 自动构建并上传 `md3-notify-rust-windows-x64` Artifact。
-- `.github/workflows/release-installer.yml`：推送 `v*` 标签（版本需与 `Cargo.toml` 一致，如 `v2.0.0`）自动抓取最新官方 scrcpy win64 与 Syncthing windows-amd64，构建完整版与精简版安装包，静默安装冒烟测试，生成 `SHA256SUMS.txt` 并发布公开 GitHub Release；`workflow_dispatch` 仅做不发布的手动验证构建。
+- `.github/workflows/release-installer.yml`：推送 `v*` 标签（版本需与 `Cargo.toml` 一致，如 `v2.1.0`）自动抓取最新官方 scrcpy win64 与 Syncthing windows-amd64，构建完整版与精简版安装包，静默安装冒烟测试，生成 `SHA256SUMS.txt` 并发布公开 GitHub Release；`workflow_dispatch` 仅做不发布的手动验证构建。
 - 更详细的模块说明、修复记录与构建参数见 [README.rust.md](README.rust.md)。
 
 ## 卸载

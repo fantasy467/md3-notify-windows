@@ -84,7 +84,7 @@ export component MdSelect inherits Rectangle {
             changed generation => { menu-bg.opened = false; }
             opacity: root.popup-open && menu-bg.opened ? 1.0 : 0.0;
             y: root.popup-open && menu-bg.opened ? 0px : -6px;
-            background: Theme.card-bg;
+            background: Theme.floating-bg;
             border-radius: Theme.menu-radius;
             drop-shadow-color: Theme.enable-shadows ? Theme.floating-shadow-color : transparent;
             drop-shadow-blur: Theme.enable-shadows ? Theme.floating-shadow-blur : 0px;

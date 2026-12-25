@@ -1,4 +1,4 @@
-# MD3 Notify __VERSION__ — 纯原生 Rust 重写（2.0）
+# MD3 Notify __VERSION__ — 纯原生 Rust 重写
 
 这是 MD3 Notify 发布以来最大的一次升级：整个应用从 **PowerShell 5.1 + WPF** 彻底重写为 **纯原生 Rust + Slint 1.19.1 + windows-rs**。2.0 不是旧脚本的补丁版本，而是一次架构级重生——不依赖 PowerShell、WPF、WebView2、Tauri、Electron 或 Qt，启动更快、常驻更轻、界面与交互全面对齐 Material Design 3 Expressive（MD3E）。
 
@@ -44,6 +44,15 @@
 - **多屏与 DPI 防裁切**：显示前读取目标显示器 `rcWork` 工作区并按 DPI 钳制位置。
 - 自动跟随 Windows 浅色/深色主题；内置 `pixel_warm_soft.wav`，其它通知/剪贴板提示音独立开关、可自定义 `.wav`、托盘一键静音。
 
+### 1.5) MD3E 全局主题标准（默认云海蓝 + 13套配色）
+
+- **默认主题改为云海蓝（Cloud Blue）**：废止旧版偏深紫，所有主题色整体比标准 MD3 浅一档，保持柔和通透；提供 `ThemeMode`（跟随系统 / 浅色 / 深色）与 `ThemePreset` 两个持久化配置字段。
+- **13套内置主题预设**：云海蓝、雾薰紫、莓果粉、珊瑚桃、琥珀杏、鼠尾草绿、薄荷青、雾天蓝、靛青蓝、丁香粉紫、抹茶橄榄、暖沙褐、极简黑白（纯无彩色 chroma=0）；每套均包含 Light / Dark 的 primary、on-primary、primary-container、on-primary-container、页面背景、卡片色以及衍生中性文字与错误色。
+- **白卡极性与悬浮层**：Light 有卡片页使用主题浅底背景，卡片/输入框/分组行统一纯白 `#FFFFFF`；Dark 有卡片页使用主题 Dark bg 与 Dark card，Toast / 下拉菜单 / 关机胶囊等悬浮层固定 `#2B2930`（极简黑白为 `#2A2A2D`）；零线框、零分隔线、静止卡片零阴影；悬浮层阴影 Light alpha 0.08 / Dark alpha 0.32。
+- **设置页「外观与主题」**：上方「深浅模式」Connected ButtonGroup（跟随系统 / 浅色 / 深色）；下方「主题色」13枚圆形色块（单枚28px、gap 8px、7+6两行），显示当前深浅模式对应的 primary 色值；选中态外扩2px显示2px primary 圆环 + 内部14px 对勾；鼠标悬停显示中文名称 Tooltip。
+- **点击立即全局热生效并持久化**：切换深浅模式或主题色立即更新所有已打开窗口、Toast 与关机胶囊，并写入 `md3_config.json`，无需重启。
+- **托盘隐藏态图标改为红色**：投屏收起/隐藏时托盘图标由绿色改为红色 `app_icon_hidden.ico`，保持原有蓝色铃铛形状与全尺寸 ICO 质量，更容易区分「正在投屏但已隐藏」状态。
+
 ### 2) 通知来源与历史
 
 - **剪贴板监听**：隐藏消息窗口 + `AddClipboardFormatListener` 事件驱动，忽略空文本与连续重复内容。
@@ -57,7 +66,7 @@
 
 - **真正的多实例并存**：按 serial 维护独立 `scrcpy.exe` 实例，新设备不再踢掉正在投屏的另一台；点击已运行设备则恢复/置顶；退出主程序统一清理全部托管子进程。
 - **托盘「投屏指定设备」**：后台异步执行 `adb devices -l`，列出 USB/无线设备与主力机标记；无设备显示禁用占位项。
-- **连接时自动投屏**、**左键托盘 / 全局热键（默认 `Alt+.`）秒显秒隐**不断连、隐藏态切换绿色图标 `app_icon_hidden.ico`。
+- **连接时自动投屏**、**左键托盘 / 全局热键（默认 `Alt+.`）秒显秒隐**不断连、隐藏态切换红色图标 `app_icon_hidden.ico`。
 - **按设备记住投屏窗口位置**（`ScrcpyWindowPositions`），下次启动自动带上 `--window-x/--window-y`。
 - **稳健冷启动**：`-s <serial>` 独立参数、`ScrcpyArgs` 正确拆分、`current_dir` 为 scrcpy 目录；捕获 `stderr`，启动3秒内非0退出立即弹错误卡片显示关键报错行。
 - 设置页支持渲染驱动（`--render-driver`）下拉、`--video-bit-rate`（单位提示如 `15M`）、编码器、音频、最大尺寸/帧率、键鼠与窗口参数等；纯空格窗口标题也可生效。

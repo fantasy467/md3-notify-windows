@@ -3,6 +3,7 @@
 
 use crate::config::AppConfig;
 use crate::scrcpy::ScrcpyArgsState;
+use crate::theme_presets;
 use crate::send_to_phone;
 use crate::settings_ui::SettingsWindow;
 use crate::toast::ToastSettings;
@@ -149,6 +150,8 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_autostart_enabled(autostart);
     window.set_follow_system_font(cfg.follow_system_font);
     window.set_system_font_option_visible(cfg!(windows));
+    window.set_theme_mode_index(theme_presets::theme_mode_index(&cfg.theme_mode));
+    window.set_theme_preset_index(theme_presets::preset_index(&cfg.theme_preset));
     window.set_card_position_index(index_of(&CARD_POSITIONS, &cfg.card_position));
     window.set_card_width_text(cfg.card_width_px.clamp(280, 640).to_string().into());
     window.set_corner_radius_text(cfg.corner_radius.to_string().into());
@@ -225,6 +228,8 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.allow_multi_scrcpy = window.get_allow_multi_scrcpy();
     cfg.autostart = window.get_autostart_enabled();
     cfg.follow_system_font = window.get_follow_system_font();
+    cfg.theme_mode = theme_presets::theme_mode_at(window.get_theme_mode_index()).to_string();
+    cfg.theme_preset = theme_presets::preset_id_at(window.get_theme_preset_index()).to_string();
     cfg.scrcpy_exe_path = text(window.get_scrcpy_exe_path()).trim().to_string();
     cfg.adb_path = text(window.get_adb_path()).trim().to_string();
     cfg.toggle_hotkey = text(window.get_toggle_hotkey()).trim().to_string();

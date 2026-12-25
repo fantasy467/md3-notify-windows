@@ -10,7 +10,7 @@
 ;   syncthing\syncthing.exe、syncthing\LICENSE.txt（AUTHORS.txt 可选）
 ; 其他资源（图标 / 默认提示音）从仓库根目录读取。
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0"
+  #define MyAppVersion "2.1.0"
 #endif
 #ifndef MyAppEdition
   #define MyAppEdition "Full"

@@ -196,9 +196,9 @@ export component MdButtonGroup inherits Rectangle {
             height: 40px;
             background: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-container)
                 : seg.is-selected ? Theme.secondary-container
-                : Theme.surface;
-            border-width: 1px;
-            border-color: root.enabled ? Theme.outline-variant : Theme.on-surface.with-alpha(Theme.disabled-container);
+                : Theme.page-bg;
+            border-width: 0px;
+            border-color: transparent;
             clip: true;
             border-top-left-radius: seg.is-first ? seg.outer-r : seg.inner-r;
             border-top-right-radius: seg.is-last ? seg.outer-r : seg.inner-r;

@@ -1,14 +1,28 @@
-//! MD3E 系统主题适配：
-//! - 跟随系统界面字体由独立模块 `crate::system_font` 在启动时解析一次并缓存，结果注入
-//!  `Theme.font-family`（各 Window 通过 `default-font-family` 继承）；默认关闭时为空字符串，
-//!   完全保持 Slint 原始默认字体与 CJK/Emoji fallback 链。
+//! MD3E 主题系统：
+//! - 系统界面字体由 `crate::system_font` 在启动时解析一次并缓存，注入 `Theme.font-family` 与
+//!   `Theme.font-weight-floor`；默认关闭时保持 Slint 原始默认字体与字重。
+//! - 全局主题预设由 `crate::theme_presets` 提供（默认 cloud_blue 云海蓝，共13套）；
+//!   `ThemeMode` 支持 system / light / dark，`ThemePreset` 持久化在 md3_config.json；
+//!   点击设置页选项后调用 `set_preferences` 并立即通过 `snapshot()` 全局热更新所有窗口。
 //! - 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`
-//!   （0 = Dark，1 = Light，失败默认 Light），注入 `Theme.dark`。
+//!   （0 = Dark，1 = Light，失败默认 Light）决定 system 模式的深浅色。
 //! - 检测软件渲染路径（`SLINT_BACKEND` 含 software / RDP 远程会话）并关闭 `Theme.enable-shadows`。
 //! - 通过 DWM `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND` 为 history / settings 独立窗口
 //!   应用 Win11 原生圆角，不在 Slint 根布局画假透明留白。
 
+use crate::theme_presets::{self, ThemePalette};
 use slint::ComponentHandle;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ThemePrefs {
+    mode: &'static str,
+    preset: &'static str,
+}
+
+static THEME_PREFS: Mutex<Option<ThemePrefs>> = Mutex::new(None);
+static THEME_DIRTY: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeSnapshot {
@@ -17,6 +31,7 @@ pub struct ThemeSnapshot {
     pub font_weight_floor: i32,
     pub dark: bool,
     pub enable_shadows: bool,
+    pub palette: ThemePalette,
 }
 
 impl Default for ThemeSnapshot {
@@ -26,8 +41,44 @@ impl Default for ThemeSnapshot {
             font_weight_floor: 400,
             dark: false,
             enable_shadows: true,
+            palette: theme_presets::resolve_palette(theme_presets::DEFAULT_PRESET_ID, false),
         }
     }
+}
+
+/// 启动时从 AppConfig 初始化主题偏好缓存（在任何窗口创建之前调用一次）。
+pub fn initialize(mode: &str, preset: &str) {
+    let prefs = ThemePrefs {
+        mode: theme_presets::normalize_theme_mode(mode),
+        preset: theme_presets::normalize_preset_id(preset),
+    };
+    *THEME_PREFS.lock().unwrap_or_else(|e| e.into_inner()) = Some(prefs);
+    THEME_DIRTY.store(false, Ordering::SeqCst);
+}
+
+/// 设置页点击切换深浅模式或主题色后更新缓存；主循环在下一 tick（≤250ms）自动热更新全部窗口。
+pub fn set_preferences(mode: &str, preset: &str) {
+    let prefs = ThemePrefs {
+        mode: theme_presets::normalize_theme_mode(mode),
+        preset: theme_presets::normalize_preset_id(preset),
+    };
+    *THEME_PREFS.lock().unwrap_or_else(|e| e.into_inner()) = Some(prefs);
+    THEME_DIRTY.store(true, Ordering::SeqCst);
+}
+
+/// 主循环消费一次“设置页刚修改主题”的脏标记，确保无需等 2 秒轮询即可立即生效。
+pub fn take_dirty() -> bool {
+    THEME_DIRTY.swap(false, Ordering::SeqCst)
+}
+
+fn current_prefs() -> ThemePrefs {
+    THEME_PREFS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or(ThemePrefs {
+            mode: theme_presets::DEFAULT_THEME_MODE,
+            preset: theme_presets::DEFAULT_PRESET_ID,
+        })
 }
 
 pub fn apps_light_value_to_dark(value: u32) -> bool {
@@ -37,11 +88,11 @@ pub fn apps_light_value_to_dark(value: u32) -> bool {
 
 #[cfg(windows)]
 fn read_apps_use_light_theme() -> Option<u32> {
-    use windows::core::w;
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{
-        RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
+        HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
     };
+    use windows::core::w;
 
     let mut value: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
@@ -101,26 +152,70 @@ pub fn snapshot() -> ThemeSnapshot {
     // 启动时解析一次并缓存的系统字体结果；未开启或解析失败时为空字符串（保持 Slint 默认字体）
     let font_family = crate::system_font::font_family();
     let font_weight_floor = crate::system_font::font_weight_floor();
-    let dark = read_apps_use_light_theme()
+    let prefs = current_prefs();
+    let system_dark = read_apps_use_light_theme()
         .map(apps_light_value_to_dark)
         .unwrap_or(false);
+    let dark = match prefs.mode {
+        "light" => false,
+        "dark" => true,
+        _ => system_dark,
+    };
     let enable_shadows = !is_software_rendering();
+    let palette = theme_presets::resolve_palette(prefs.preset, dark);
     ThemeSnapshot {
         font_family,
         font_weight_floor,
         dark,
         enable_shadows,
+        palette,
     }
+}
+
+fn rgb_color(c: [u8; 3]) -> slint::Color {
+    slint::Color::from_rgb_u8(c[0], c[1], c[2])
 }
 
 macro_rules! inject_theme {
     ($global:expr, $snap:expr) => {{
         let g = $global;
+        let p = &$snap.palette;
         g.set_font_family($snap.font_family.as_str().into());
         g.set_font_weight_floor($snap.font_weight_floor);
         g.set_dark($snap.dark);
         g.set_enable_shadows($snap.enable_shadows);
         g.set_keyboard_focus_mode(false);
+        g.set_primary(rgb_color(p.primary));
+        g.set_on_primary(rgb_color(p.on_primary));
+        g.set_primary_container(rgb_color(p.primary_container));
+        g.set_on_primary_container(rgb_color(p.on_primary_container));
+        g.set_secondary(rgb_color(p.secondary));
+        g.set_on_secondary(rgb_color(p.on_secondary));
+        g.set_secondary_container(rgb_color(p.secondary_container));
+        g.set_on_secondary_container(rgb_color(p.on_secondary_container));
+        g.set_tertiary(rgb_color(p.tertiary));
+        g.set_on_tertiary(rgb_color(p.on_tertiary));
+        g.set_tertiary_container(rgb_color(p.tertiary_container));
+        g.set_on_tertiary_container(rgb_color(p.on_tertiary_container));
+        g.set_error(rgb_color(p.error));
+        g.set_on_error(rgb_color(p.on_error));
+        g.set_error_container(rgb_color(p.error_container));
+        g.set_on_error_container(rgb_color(p.on_error_container));
+        g.set_surface(rgb_color(p.surface));
+        g.set_surface_container_lowest(rgb_color(p.surface_container_lowest));
+        g.set_surface_container_low(rgb_color(p.surface_container_low));
+        g.set_surface_container(rgb_color(p.surface_container));
+        g.set_surface_container_high(rgb_color(p.surface_container_high));
+        g.set_surface_container_highest(rgb_color(p.surface_container_highest));
+        g.set_page_bg(rgb_color(p.page_bg));
+        g.set_card_bg(rgb_color(p.card_bg));
+        g.set_floating_bg(rgb_color(p.floating_bg));
+        g.set_toolbar_bg(rgb_color(p.toolbar_bg));
+        g.set_field_bg(rgb_color(p.field_bg));
+        g.set_on_surface(rgb_color(p.on_surface));
+        g.set_on_surface_variant(rgb_color(p.on_surface_variant));
+        g.set_outline(rgb_color(p.outline));
+        g.set_outline_variant(rgb_color(p.outline_variant));
     }};
 }
 
