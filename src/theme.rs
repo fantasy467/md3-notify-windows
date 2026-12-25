@@ -296,7 +296,8 @@ pub fn init_overlay_owner() {
     use windows::Win32::Foundation::HINSTANCE;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, ShowWindow, SW_HIDE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        CreateWindowExW, ShowWindow, SW_HIDE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_POPUP,
     };
 
     if OVERLAY_OWNER_HWND.load(Ordering::SeqCst) != 0 {
@@ -308,7 +309,7 @@ pub fn init_overlay_owner() {
         };
         let hinstance = HINSTANCE(module.0);
         let Ok(hwnd) = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
             w!("STATIC"),
             w!("MD3NotifyOverlayOwner"),
             WS_POPUP,
@@ -348,11 +349,12 @@ fn ensure_com_initialized() -> bool {
     hr == S_OK || hr == S_FALSE || hr == RPC_E_CHANGED_MODE
 }
 
-/// 让 ToastWindow / ShutdownPillWindow 成为不进任务栏、不进 Alt+Tab 且不抢焦点（WS_EX_NOACTIVATE）的悬浮工具窗口。
-/// 需在窗口 `show()` 后调用（此时原生 HWND 已创建）。
-/// 顺序：先 `SW_HIDE` → 改 `GWL_EXSTYLE`（加 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`、移除 `WS_EX_APPWINDOW`）
-/// → COM `ITaskbarList::HrInit()` + `DeleteTab(hwnd)` → `SetWindowPos(SWP_FRAMECHANGED | ... | SWP_NOACTIVATE)`
-/// → `SW_SHOWNOACTIVATE` 显示；避免 Windows 在改样式前就为窗口创建任务栏按钮。
+/// 让 ToastWindow / ShutdownPillWindow 成为不进任务栏、不进 Alt+Tab、不抢焦点（WS_EX_NOACTIVATE）
+/// 且始终置顶（HWND_TOPMOST）的悬浮工具窗口；函数幂等，可在 `show()` 后、位置/尺寸更新后重复调用。
+/// 首次或样式/owner 被 winit 冲掉时：先 `SW_HIDE` → 绑定隐藏 `WS_POPUP` owner → 改 `GWL_EXSTYLE`
+/// （加 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`、移除 `WS_EX_APPWINDOW`）→ COM `ITaskbarList::HrInit()` +
+/// `DeleteTab(hwnd)` → `SetWindowPos(HWND_TOPMOST, SWP_FRAMECHANGED | ... | SWP_NOACTIVATE)` →
+/// `SW_SHOWNOACTIVATE`；样式/owner 已正确时仅执行轻量 `SetWindowPos(HWND_TOPMOST, ...)` 幂等校准。
 #[cfg(windows)]
 pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -361,7 +363,7 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
     use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+        HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
         SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
@@ -373,41 +375,53 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
         RawWindowHandle::Win32(win) => {
             let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
             unsafe {
-                // 1. 先隐藏，避免 Windows 在改样式/owner 前已生成任务栏按钮
-                let _ = ShowWindow(hwnd, SW_HIDE);
-                // 2. 确保 COM 套间已初始化（接受 S_OK / S_FALSE / RPC_E_CHANGED_MODE）
-                let com_ok = ensure_com_initialized();
-                // 3. 绑定隐藏 WS_POPUP owner，彻底归属到不显示任务栏的悬浮组
-                if let Some(owner) = overlay_owner_hwnd() {
-                    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.0 as isize);
-                }
-                // 4. 设置工具窗口 + 不激活扩展样式，并移除 APPWINDOW
+                let owner = overlay_owner_hwnd();
+                let owner_ok = match owner {
+                    Some(o) => GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) == o.0 as isize,
+                    None => true,
+                };
                 let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 let new_style = (old & !(WS_EX_APPWINDOW.0 as isize))
                     | WS_EX_TOOLWINDOW.0 as isize
                     | WS_EX_NOACTIVATE.0 as isize;
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
-                // 5. COM ITaskbarList 删除任务栏按钮
-                if com_ok {
-                    let taskbar: windows::core::Result<ITaskbarList> =
-                        CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER);
-                    if let Ok(taskbar) = taskbar {
-                        let _ = taskbar.HrInit();
-                        let _ = taskbar.DeleteTab(hwnd);
+                let style_ok = old == new_style;
+                // 仅当 owner 或工具窗口/不激活样式缺失（含被 winit 冲掉）时才隐藏并重建任务栏归属；
+                // 已正确时走幂等轻量路径，避免重复 Hide/Show 造成闪烁。
+                if !owner_ok || !style_ok {
+                    // 1. 先隐藏，避免 Windows 在改样式/owner 前已生成任务栏按钮
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                    // 2. 确保 COM 套间已初始化（接受 S_OK / S_FALSE / RPC_E_CHANGED_MODE）
+                    let com_ok = ensure_com_initialized();
+                    // 3. 绑定隐藏 WS_POPUP owner，彻底归属到不显示任务栏的悬浮组
+                    if let Some(o) = owner {
+                        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, o.0 as isize);
+                    }
+                    // 4. 设置工具窗口 + 不激活扩展样式，并移除 APPWINDOW
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
+                    // 5. COM ITaskbarList 删除任务栏按钮
+                    if com_ok {
+                        let taskbar: windows::core::Result<ITaskbarList> =
+                            CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER);
+                        if let Ok(taskbar) = taskbar {
+                            let _ = taskbar.HrInit();
+                            let _ = taskbar.DeleteTab(hwnd);
+                        }
                     }
                 }
-                // 6. 让扩展样式生效（不移动、不改尺寸、不改 Z 序、不激活）
+                // 6. 始终以 HWND_TOPMOST 置顶并让扩展样式生效（不移动、不改尺寸、不激活）
                 let _ = SetWindowPos(
                     hwnd,
-                    None,
+                    Some(HWND_TOPMOST),
                     0,
                     0,
                     0,
                     0,
-                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
-                // 7. 以不激活方式重新显示
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                // 7. 仅当刚修复归属/样式时以不激活方式重新显示
+                if !owner_ok || !style_ok {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
             }
             true
         }

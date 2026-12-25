@@ -3,8 +3,9 @@ export { Theme }
 import { MdIcon } from "components/icon.slint";
 import { MdText } from "components/typography.slint";
 
-// MD3E 通知卡片（固定360px基准宽 + 左右各12px阴影留白 = 384px 窗口；
-// 卡片高随标题/正文自动撑开，min-height 68px；窗口高严格等于卡片高 + 上下各12px阴影边距）
+// MD3E 通知卡片（固定360px基准宽 + 左右各15px阴影留白 = 390px 窗口；
+// 卡片高随标题/正文自动撑开，min-height 68px；窗口高严格等于卡片高 + 上下各15px阴影边距；
+// 15px = ceil(elevation-blur-3 10.6 + elevation-y-3 3.5 = 14.1)，确保 hover 态 L3 阴影不被裁切）
 // 统一内部布局：左16 padding → 36x36 圆角10图标容器 → 12 gap → 文本列 → 右16 padding
 // 图标容器 36x36 radius 10，bg primary-container，图标 20 on-primary-container
 // 标题 title-small 单行省略；正文 body-small 最多 2 行
@@ -21,8 +22,8 @@ export component ToastWindow inherits Window {
     callback clicked();
     callback dismissed();
 
-    width: 384px;
-    height: card.height + 24px;
+    width: 390px;
+    height: card.height + 30px;
     no-frame: true;
     always-on-top: true;
     background: transparent;
@@ -46,8 +47,8 @@ export component ToastWindow inherits Window {
     property <float> s: root.hovered ? 1.0 : 0.0;
 
     card := Rectangle {
-        x: 12px;
-        y: 12px;
+        x: 15px;
+        y: 15px;
         width: 360px;
         // 标题 title-small(20px) + 间距4 + 正文最多两行(32px) + 上下 padding 24px；
         // 无正文/单行正文时由 min-height 68px 兜底

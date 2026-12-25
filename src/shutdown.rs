@@ -178,6 +178,8 @@ impl PillRuntime {
             .map_err(|e| format!("显示倒计时悬浮胶囊失败：{e}"))?;
         theme::apply_no_activate_tool_window(&window);
         position_pill_bottom_center(&window);
+        // 位置/尺寸更新后再执行一次置顶 + 无任务栏图标样式校准（幂等）
+        theme::apply_no_activate_tool_window(&window);
 
         Ok(Self {
             window,
@@ -208,6 +210,8 @@ fn position_pill_bottom_center(window: &ShutdownPillWindow) {
     let bottom_gap = (12.0 * scale).round() as i32;
     let y = (work.bottom - pill_h - bottom_gap).clamp(work.top, max_y);
     window.window().set_position(PhysicalPosition::new(x, y));
+    // 位置/尺寸更新后校准置顶与任务栏隐藏样式（未显示时内部自动跳过）
+    theme::apply_no_activate_tool_window(window);
 }
 
 impl PillDrag {
@@ -270,6 +274,8 @@ impl PillDrag {
                     let nx = (start_pos.0 + cursor.0 - start_cursor.0).clamp(work.left, max_x);
                     let ny = (start_pos.1 + cursor.1 - start_cursor.1).clamp(work.top, max_y);
                     win.window().set_position(PhysicalPosition::new(nx, ny));
+                    // 拖动位置更新后再次校准置顶与任务栏隐藏样式（幂等）
+                    theme::apply_no_activate_tool_window(&win);
                 },
             );
         });

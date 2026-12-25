@@ -22,7 +22,7 @@
 - **可执行文件图标（`build.rs`）**：Windows 构建时通过 `embed-resource` 将 `assets/app_icon.ico` 编译进 `md3-notify.exe` 图标资源，任务管理器、Argus 及设置/历史窗口任务栏显示蓝色铃铛图标
 - **托盘左键（`src/tray.rs`、`src/main.rs`）**：`with_menu_on_left_click(false)` 关闭左键弹菜单，监听 `TrayIconEvent::Click(Left, Up)` 直接切换投屏，右键仍弹出托盘菜单
 - **彻底隐藏任务栏按钮（`src/theme.rs`）**：Toast / 关机胶囊显示后按 `SW_HIDE` → 改 `GWL_EXSTYLE`（`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，移除 `WS_EX_APPWINDOW`）→ COM `ITaskbarList::HrInit()+DeleteTab(hwnd)` → `SetWindowPos` → `SW_SHOWNOACTIVATE` 重新显示
-- **通知竖向等距排列（`ui/toast.slint`、`src/toast.rs`）**：取消缩放重叠，固定360px卡片宽、竖向等距排列，悬停暂停倒计时；窗口高度严格等于卡片 `preferred-height` + 上下各12px阴影边距，统一图标/文本内边距布局
+- **通知竖向等距排列（`ui/toast.slint`、`src/toast.rs`）**：取消缩放重叠，固定360px卡片宽、竖向等距排列，悬停暂停倒计时；窗口高度严格等于卡片 `preferred-height` + 上下各15px阴影边距，统一图标/文本内边距布局
 - **历史窗口（`ui/history.slint`、`src/main.rs`、`src/config.rs`）**：移除内容区关闭按钮，修复搜索栏图标与占位文字对齐；列表项严格3列（图标 / 弹性文本列 / 右侧固定32px Copy 按钮）；新增 `HistoryWindowX/Y/W/H` 记住窗口位置与大小，下次打开恢复并钳制在工作区内
 - **PixPin 临时文件（`src/folder_watch.rs`）**：忽略「媒体/文档后缀 + `.` + 4–10位字母数字随机后缀」临时文件（如 `foo.png.RSqJxM`），并在事件后延迟250ms确认文件仍存在再入库弹窗
 - **输入框细节（`ui/components/text_field.slint`）**：单行 `TextInput` 高度40px 且垂直居中、左右内边距12px、默认 1px `outline-variant` 边框，聚焦2px primary
@@ -55,7 +55,7 @@
 - **键盘焦点模式**：`Theme.keyboard-focus-mode` 全局默认 `false`；非修饰键 KeyPress 置 `true`，鼠标/触控按下置 `false`；FocusRing 仅在键盘模式且控件聚焦时显示
 - **独立窗口 DWM 圆角（`src/theme.rs` `apply_dwm_round_corners`）**：通过 `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)` 为按需创建的 history / settings 窗口启用 Win11 原生圆角，不在 Slint 根布局画假透明留白
 - **业务页面重写**：
-  - `ui/toast.slint`：360x80 视觉卡 + 12px 阴影留白 = 384x104 窗口；pad 12/16、gap 12、radius 12、L2 hover L3；36x36 图标容器、title-small 单行、body-small 最多2行；成功/错误色调卡片
+  - `ui/toast.slint`：360x80 视觉卡 + 15px 阴影留白 = 390x110 窗口（覆盖 hover 态 L3 10.6+3.5=14.1px 阴影外扩）；pad 12/16、gap 12、radius 12、L2 hover L3；36x36 图标容器、title-small 单行、body-small 最多2行；成功/错误色调卡片
   - `ui/history.slint`：MD3E 搜索框 + 3-slot 分组列表（56/72/88）、外角 12 / 内角 4（hover/focus 过渡 12）、右侧仅 32x32 Copy IconButton；示例折叠保留完整正文操作
   - `ui/settings.slint`：5标签页 MD3E 布局（pad 20、tabs 48、内容上距 16、设置行 min-h 56 + 1px 分隔线、分组 outlined card）
   - `ui/shutdown_pill.slint`：固定高40、radius 9999、pad 0 12 0 16、gap 8、表面容器高 + 1px outline-variant + L2、图标18（预警 tertiary）、等宽 label-large、28x28 取消 IconButton

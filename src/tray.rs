@@ -12,8 +12,6 @@ pub struct AppTray {
     pub _scrcpy_menu: Submenu,
     pub toggle_scrcpy: MenuItem,
     pub restart_scrcpy: MenuItem,
-    /// `通知 ▸` 组
-    pub _notification_menu: Submenu,
     pub open_history: MenuItem,
     pub clear_history: MenuItem,
     pub open_settings: MenuItem,
@@ -34,7 +32,7 @@ pub struct AppTray {
     pub sunshine_start: MenuItem,
     pub sunshine_stop: MenuItem,
     pub sunshine_restart: MenuItem,
-    /// `系统 ▸` 组：包含 `定时关机 ▸` 与退出
+    /// `系统 ▸` 组：开机自启 / 打开目录 / 打开配置文件 / 重启程序 / 清空通知历史
     pub _system_menu: Submenu,
     pub shutdown_menu: Submenu,
     pub shutdown_1m: MenuItem,
@@ -76,10 +74,6 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     let scrcpy_menu = Submenu::new("投屏", true);
     scrcpy_menu.append(&toggle_scrcpy)?;
     scrcpy_menu.append(&restart_scrcpy)?;
-
-    let notification_menu = Submenu::new("通知", true);
-    notification_menu.append(&open_history)?;
-    notification_menu.append(&clear_history)?;
 
     // Syncthing 子菜单：静默拉起/关闭本地现有 syncthing.exe，并打开 Web 控制台
     let syncthing_menu = Submenu::new("Syncthing", true);
@@ -132,26 +126,29 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     shutdown_menu.append(&shutdown_now)?;
     shutdown_menu.append(&shutdown_cancel)?;
 
-    // 系统组：设置 / 开机自启 / 目录与配置 / 重启 / 定时关机 / 退出
+    // 系统组：开机自启 / 打开目录 / 打开配置文件 / 重启程序 / 清空通知历史
     let system_menu = Submenu::new("系统", true);
-    system_menu.append(&open_settings)?;
     system_menu.append(&autostart)?;
     system_menu.append(&PredefinedMenuItem::separator())?;
     system_menu.append(&open_base_dir)?;
     system_menu.append(&open_config)?;
     system_menu.append(&restart_app)?;
     system_menu.append(&PredefinedMenuItem::separator())?;
-    system_menu.append(&shutdown_menu)?;
-    system_menu.append(&PredefinedMenuItem::separator())?;
-    system_menu.append(&quit)?;
+    system_menu.append(&clear_history)?;
 
-    menu.append(&scrcpy_menu)?;
+    // 右键根菜单：高频「通知历史」「设置」「退出」一级直达，其余按功能收进子菜单并用分隔线区分
+    menu.append(&open_history)?;
+    menu.append(&open_settings)?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&notification_menu)?;
+    menu.append(&scrcpy_menu)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&external_tools_menu)?;
     menu.append(&PredefinedMenuItem::separator())?;
+    menu.append(&shutdown_menu)?;
+    menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&system_menu)?;
+    menu.append(&PredefinedMenuItem::separator())?;
+    menu.append(&quit)?;
 
     let tray = TrayIconBuilder::new()
         .with_tooltip("MD3 Notify (Rust)")
@@ -169,7 +166,6 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
         _scrcpy_menu: scrcpy_menu,
         toggle_scrcpy,
         restart_scrcpy,
-        _notification_menu: notification_menu,
         open_history,
         clear_history,
         open_settings,
@@ -222,7 +218,34 @@ pub fn autostart_enabled() -> bool {
             Some(&mut size),
         )
     };
-    res == ERROR_SUCCESS && size > 2
+    if res != ERROR_SUCCESS || size <= 2 {
+        return false;
+    }
+    let mut buf = vec![0u16; (size as usize + 1) / 2];
+    let mut data_size = (buf.len() * std::mem::size_of::<u16>()) as u32;
+    let res = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            w!("MD3Notify"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut core::ffi::c_void),
+            Some(&mut data_size),
+        )
+    };
+    if res != ERROR_SUCCESS {
+        return false;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let raw = String::from_utf16_lossy(&buf[..len]);
+    let reg_path = raw.trim().trim_matches('"').trim();
+    let Ok(current) = std::env::current_exe() else {
+        return false;
+    };
+    let current_path = current.to_string_lossy();
+    let current_path = current_path.trim().trim_matches('"').trim();
+    !reg_path.is_empty() && reg_path.to_lowercase() == current_path.to_lowercase()
 }
 
 #[cfg(not(windows))]

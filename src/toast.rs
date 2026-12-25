@@ -3,7 +3,7 @@
 //! - 多张卡片同时存在时固定基准宽360px、按竖向等距排列（间距使用 `ToastGapPx`，默认8px），
 //!   不再使用易错位的缩放重叠；最新卡片按卡片位置停靠在栈的顶部或底部；
 //! - 鼠标悬停在任意卡片区域时暂停所有卡片的自动消失计时，移开后恢复；
-//! - 每张卡片窗口高度严格等于「卡片 preferred-height + 上下各12px阴影边距」；
+//! - 每张卡片窗口高度严格等于「卡片 preferred-height + 上下各15px阴影边距」；
 //! - 每次显示卡片前读取当前鼠标所在显示器（退回主屏）的可用工作区（Win32
 //!   `MonitorFromPoint` + `GetMonitorInfoW(rcWork)`，失败时退回 `SPI_GETWORKAREA`），
 //!   把卡片坐标钳制在工作区内，保证任务栏、多屏、不同 DPI 下都不被裁切。
@@ -15,10 +15,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// 外层窗口宽（逻辑像素）：360px 视觉卡 + 左右各12px阴影留白
-const WINDOW_W_LOGICAL: f32 = 384.0;
+/// 外层窗口宽（逻辑像素）：360px 视觉卡 + 左右各15px阴影留白
+/// 15px = ceil(elevation-blur-3 10.6 + elevation-y-3 3.5 = 14.1)，覆盖 hover 态 L3 阴影外扩
+const WINDOW_W_LOGICAL: f32 = 390.0;
 const VISUAL_W_LOGICAL: f32 = 360.0;
-const SHADOW_MARGIN_LOGICAL: f32 = 12.0;
+const SHADOW_MARGIN_LOGICAL: f32 = 15.0;
 const TICK_MS: u64 = 20;
 
 /// 卡片点击动作载荷：保留类型 / 路径 / 完整正文 / 来源应用
@@ -59,7 +60,7 @@ struct ToastEntry {
     cur_y: f32,
     target_x: f32,
     target_y: f32,
-    /// 当前外层窗口高度（逻辑像素，含上下各12px阴影留白）；显示后从原生窗口尺寸实时校准
+    /// 当前外层窗口高度（逻辑像素，含上下各15px阴影留白）；显示后从原生窗口尺寸实时校准
     height_logical: f32,
     applied_hovered: bool,
     applied_pos: Option<(i32, i32)>,
@@ -267,7 +268,7 @@ impl ToastManager {
                 let _ = entry.win.show();
                 theme::apply_no_activate_tool_window(&entry.win);
                 entry.shown = true;
-                // 窗口高度由 Slint 严格按 card.preferred-height + 24px 计算，显示后读回真实高度校准
+                // 窗口高度由 Slint 严格按 card.preferred-height + 30px（上下各15px阴影）计算，显示后读回真实高度校准
                 let sf = entry.win.window().scale_factor().max(0.5);
                 let ph = entry.win.window().size().height;
                 if ph >= 60 {
@@ -298,7 +299,7 @@ impl ToastManager {
 /// 首次显示前估算外层窗口高度（逻辑像素），显示后以 Slint 实际布局高度为准
 fn estimate_toast_window_height(body: &str) -> f32 {
     if body.trim().is_empty() {
-        return 92.0; // card min-height 68 + 24
+        return 68.0 + SHADOW_MARGIN_LOGICAL * 2.0; // card min-height 68 + 上下阴影
     }
     let mut lines = 1usize;
     let mut width = 0.0f32;
@@ -322,7 +323,7 @@ fn estimate_toast_window_height(body: &str) -> f32 {
     let text_h = 20.0 + 4.0 + lines as f32 * 16.0;
     let content_h = text_h.max(36.0);
     let card_h = (content_h + 24.0).max(68.0);
-    card_h + 24.0
+    card_h + SHADOW_MARGIN_LOGICAL * 2.0
 }
 
 fn icon_for_badge(badge: &str) -> &'static str {
@@ -432,7 +433,7 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
         .fold(0.0f32, f32::max)
         .max(0.5);
 
-    // 显示后从原生窗口读回真实高度（严格等于卡片 preferred-height + 上下12px）
+    // 显示后从原生窗口读回真实高度（严格等于卡片 preferred-height + 上下15px）
     for entry in st.entries.iter_mut() {
         if entry.shown {
             let sf = entry.win.window().scale_factor().max(0.5);
@@ -459,7 +460,7 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
     let work_right = work.right as f32;
     let work_bottom = work.bottom as f32;
 
-    // 视觉卡片距工作区边缘 = edge（默认16px），窗口四周有12px透明阴影留白需补偿
+    // 视觉卡片距工作区边缘 = edge（默认16px），窗口四周有15px透明阴影留白需补偿
     let base_x = if anchor_left {
         work_left + edge - margin
     } else {
@@ -521,6 +522,10 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
                 .window()
                 .set_position(PhysicalPosition::new(px, py));
             entry.applied_pos = Some((px, py));
+            // 位置更新后再次校准置顶与任务栏隐藏样式（幂等快速路径），防止 winit 在窗口移动后冲掉风格
+            if entry.shown {
+                theme::apply_no_activate_tool_window(&entry.win);
+            }
         }
     }
 }
