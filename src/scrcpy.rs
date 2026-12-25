@@ -3,9 +3,14 @@
 //! - 全局热键：隐藏消息窗口 + `RegisterHotKey`（默认 `Alt+.`），`WM_HOTKEY` 经 channel 交给主线程；
 //! - 显隐切换：`EnumWindows` 找到 `scrcpy.exe` 的顶层窗口，用 `ShowWindow` / `SetForegroundWindow`
 //!   隐藏或恢复，不结束进程、不断开投屏；
+//! - 未找到运行中的投屏窗口时，按 `ScrcpyExePath` → 程序目录 `scrcpy\scrcpy.exe` → `PATH` →
+//!   常见目录查找 `scrcpy.exe`，用 `ScrcpyArgs` + `CREATE_NO_WINDOW` 自动拉起投屏；
 //! - 隐藏态由主线程把托盘图标切换为 `assets/app_icon_hidden.ico`。
 
+use crate::config::AppConfig;
 use crate::msg_window::{self, MessageWindowHandle, WindowEvent};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 const HOTKEY_CLASS_NAME: &str = "Md3NotifyHotkeyWindow";
 const HOTKEY_ID: i32 = 0x4D33; // 'M3'
@@ -16,11 +21,15 @@ const MOD_SHIFT: u32 = 0x0004;
 const MOD_WIN: u32 = 0x0008;
 const MOD_NOREPEAT: u32 = 0x4000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToggleOutcome {
     Hidden,
     Shown,
     NotFound,
+    /// 未找到现有窗口，已按配置自动拉起 scrcpy（附可执行文件路径）
+    Launching(String),
+    /// 找到 scrcpy.exe 但拉起失败（附错误信息）
+    LaunchFailed(String),
 }
 
 /// 解析热键字符串（如 `Alt+.`、`Ctrl+Shift+F9`）→ `(HOT_KEY_MODIFIERS, vk)`。
@@ -140,6 +149,8 @@ impl HotkeyHandle {
 pub struct ScrcpyController {
     /// 由本程序隐藏的窗口句柄（通常只有 1 个投屏窗口）
     hidden: Vec<isize>,
+    /// 最近一次自动拉起投屏的时间，避免窗口出现前的连按重复启动
+    last_launch: Option<Instant>,
 }
 
 impl ScrcpyController {
@@ -159,14 +170,14 @@ impl ScrcpyController {
         }
     }
 
-    pub fn toggle(&mut self) -> ToggleOutcome {
+    pub fn toggle(&mut self, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
         #[cfg(windows)]
         {
-            imp::toggle(self)
+            imp::toggle(self, base_dir, cfg)
         }
         #[cfg(not(windows))]
         {
-            let _ = self;
+            let _ = (self, base_dir, cfg);
             ToggleOutcome::NotFound
         }
     }
@@ -182,6 +193,7 @@ pub fn is_window_alive(hwnd_raw: isize) -> bool {
 #[cfg(windows)]
 mod imp {
     use super::*;
+    use std::path::PathBuf;
     use windows::core::{BOOL, PWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::System::Threading::{
@@ -304,7 +316,110 @@ mod imp {
         unsafe { IsWindow(Some(hwnd)).as_bool() }
     }
 
-    pub fn toggle(controller: &mut ScrcpyController) -> ToggleOutcome {
+    /// 按配置顺序解析本地 `scrcpy.exe`：
+    /// `ScrcpyExePath` → 程序目录 `scrcpy\scrcpy.exe` → `PATH` → 常见安装目录。
+    fn resolve_scrcpy_exe(base_dir: &Path, configured: &str) -> Option<PathBuf> {
+        let configured = configured.trim();
+        if !configured.is_empty() {
+            let direct = PathBuf::from(configured);
+            if direct.is_file() {
+                return Some(direct);
+            }
+            if !direct.is_absolute() {
+                let relative = base_dir.join(configured);
+                if relative.is_file() {
+                    return Some(relative);
+                }
+            }
+        }
+
+        let bundled = base_dir.join("scrcpy").join("scrcpy.exe");
+        if bundled.is_file() {
+            return Some(bundled);
+        }
+
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                let candidate = dir.join("scrcpy.exe");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+
+        let mut candidates: Vec<PathBuf> = vec![
+            PathBuf::from(r"D:\MD3Notify\scrcpy\scrcpy.exe"),
+            PathBuf::from(r"D:\scrcpy\scrcpy.exe"),
+            PathBuf::from(r"C:\scrcpy\scrcpy.exe"),
+            PathBuf::from(r"C:\Tools\scrcpy\scrcpy.exe"),
+        ];
+        if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
+            let root = PathBuf::from(local_appdata);
+            candidates.push(root.join("Microsoft").join("WinGet").join("Links").join("scrcpy.exe"));
+        }
+        candidates.into_iter().find(|candidate| candidate.is_file())
+    }
+
+    fn has_device_selector(args: &[String]) -> bool {
+        args.iter().any(|arg| {
+            matches!(arg.as_str(), "-s" | "--serial" | "-d" | "-e")
+                || arg.starts_with("--serial=")
+                || (!arg.starts_with("--") && arg.starts_with("-s") && arg.len() > 2)
+        })
+    }
+
+    fn spawn_scrcpy(exe: &Path, cfg: &AppConfig) -> Result<(), String> {
+        use std::process::{Command, Stdio};
+
+        let mut args = tokenize_args(&cfg.scrcpy_args);
+        let serial = cfg.scrcpy_serial.trim();
+        if !serial.is_empty() && !has_device_selector(&args) {
+            let mut prefixed = vec!["-s".to_string(), serial.to_string()];
+            prefixed.extend(args);
+            args = prefixed;
+        }
+
+        let mut cmd = Command::new(exe);
+        cmd.args(&args);
+        if let Some(parent) = exe.parent() {
+            if parent.as_os_str().len() > 0 {
+                cmd.current_dir(parent);
+            }
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.spawn()
+            .map(|_| ())
+            .map_err(|e| format!("启动 scrcpy 失败（{}）：{e}", exe.display()))
+    }
+
+    fn auto_launch(controller: &mut ScrcpyController, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
+        if controller
+            .last_launch
+            .map(|at| at.elapsed() < Duration::from_secs(4))
+            .unwrap_or(false)
+        {
+            return ToggleOutcome::Launching(String::new());
+        }
+        let Some(exe) = resolve_scrcpy_exe(base_dir, &cfg.scrcpy_exe_path) else {
+            return ToggleOutcome::NotFound;
+        };
+        match spawn_scrcpy(&exe, cfg) {
+            Ok(()) => {
+                controller.last_launch = Some(Instant::now());
+                ToggleOutcome::Launching(exe.display().to_string())
+            }
+            Err(err) => ToggleOutcome::LaunchFailed(err),
+        }
+    }
+
+    pub fn toggle(controller: &mut ScrcpyController, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
         controller.hidden.retain(|h| is_alive(*h));
 
         // 1. 之前被我们隐藏的窗口仍存在 → 恢复显示并置前
@@ -318,7 +433,8 @@ mod imp {
         // 2. 查找当前 scrcpy 顶层窗口
         let found = find_scrcpy_windows();
         if found.is_empty() {
-            return ToggleOutcome::NotFound;
+            // 没有运行中的投屏窗口 → 按配置自动拉起 scrcpy，而不是只报「未找到」
+            return auto_launch(controller, base_dir, cfg);
         }
 
         let visible: Vec<isize> = found.iter().copied().filter(|h| is_visible(*h)).collect();

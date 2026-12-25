@@ -4,6 +4,32 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
+## Phase 4 实机首测修复（2026-12-25）
+
+- **标签页布局（`ui/components/tabs.slint`）**：标签栏占满宽度并用 `HorizontalLayout` 等分排列，每个标签内部独立水平居中，修复标题全部重叠在左上角；Primary 指示条按当前标签内容宽度居中跟随
+- **设置窗口滚动与行高（`ui/settings.slint`）**：
+  - 标签页内容放入 `ScrollView`，设置 `content-width: self.visible-width`、`content-height: tab-content.preferred-height`（`viewport-height` 在 Slint 1.19 的非弃用别名即 `content-height`），底部操作栏固定在窗口底部
+  - `SettingRow` 保持 `min-height: 56px` 并加 10px 上下内边距，副文案换行时自动撑高，不再压到分隔线
+  - 输入框 / 下拉框显式布局尺寸，修复右侧控件空灰问题
+- **通知卡片高度与堆叠（`ui/toast.slint`、`src/toast.rs`）**：
+  - 卡片高度由内容行 `preferred-height` 自动撑开（最小 68px、上下 padding 24px），两行正文不再穿透下边框；窗口固定 104px 高，底部停靠时卡片在窗口内底对齐
+  - 堆叠统一以 360px 基准宽绕中心缩放（depth0=1.0、depth1=0.94、depth2=0.88…），最新卡片在最上层且更宽，后卡仅整齐露边
+- **scrcpy 自动启动（`src/scrcpy.rs`）**：未找到运行中窗口时按 `ScrcpyExePath` → 程序目录 `scrcpy\scrcpy.exe` → `PATH` → 常见目录查找 `scrcpy.exe`，用 `ScrcpyArgs`（含 `ScrcpySerial`）+ `CREATE_NO_WINDOW` 自动拉起并提示「正在启动投屏」；找不到时提示在设置中指定 `ScrcpyExePath`
+- **Syncthing 查找与错误提示（`src/syncthing.rs`、`src/main.rs`）**：增加 `%LOCALAPPDATA%\Programs\SyncTrayzor`、`%APPDATA%\SyncTrayzor` 等常见路径；启动失败/未找到时弹出明确错误卡片；点击「打开 Syncthing 控制台」时若未运行会先尝试拉起并等待 Web 端口就绪，失败直接报错，不再让浏览器显示 `ERR_CONNECTION_REFUSED`
+- **托盘结构（`src/tray.rs`）**：`Syncthing ▸` 与 `Sunshine ▸` 收进同一一级子菜单 `外部工具 ▸`，后续第三方工具统一放这里
+- **内存收口（`src/theme.rs`）**：设置/历史窗口销毁及通知卡片全部收空后调用 `SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1)` 回收冷工作集
+- **悬浮窗体验（`src/theme.rs`、`src/toast.rs`、`src/shutdown.rs`）**：Toast 与倒计时胶囊显示后设置 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` 并移除 `WS_EX_APPWINDOW`，通过 `SetWindowPos(SWP_FRAMECHANGED \| SWP_NOMOVE \| SWP_NOSIZE \| SWP_NOZORDER \| SWP_NOACTIVATE)` 生效，不进入任务栏 / Alt+Tab，也不抢输入焦点
+- **可执行文件图标（`build.rs`）**：Windows 构建时通过 `embed-resource` 将 `assets/app_icon.ico` 编译进 `md3-notify.exe` 图标资源，任务管理器、Argus 及设置/历史窗口任务栏显示蓝色铃铛图标
+
+### Slint 渲染后端说明
+
+- 当前 `Cargo.toml` 使用 Slint 默认 features，实际同时编入 **femtovg（OpenGL，默认渲染器）与 software**，**未编入 skia**（`cargo tree --target x86_64-pc-windows-gnu -e features` 可核对）
+- 运行时切换软件渲染（无需改包，省 GPU 驱动常驻内存）：设置环境变量 `SLINT_BACKEND=software`（或 `sw`）；软件渲染/RDP 会话下 `src/theme.rs` 会自动关闭 `drop-shadow`
+- 仅编入软件渲染的精简 Cargo feature 方案（构建期去掉 femtovg/OpenGL，进一步减小体积与 GPU 驱动依赖）：
+  ```toml
+  slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "raw-window-handle-06"] }
+  ```
+
 ## Phase 4：全量 MD3E 确定性换皮
 
 - **精确 Token（`ui/theme/tokens.slint`）**：MD3E Light/Dark 配色（含成功/错误扩展色）、10项 ShapeScale + 语义圆角、15项 TypeScale（含 Emphasized）、7项 Spacing、StateLayer 透明度、L1–L5 单层 Elevation 公式与阴影色、FocusRing 参数、Motion 时长与曲线说明
@@ -86,9 +112,9 @@
 - **Syncthing 轻量化托管（`src/syncthing.rs`）**：
   - 不重写 Syncthing 协议，只静默拉起 / 关闭本地现有 `syncthing.exe`：`--no-browser --no-console` + `CREATE_NO_WINDOW`
   - 沿用用户原有配置目录与设备配对（默认 `%LOCALAPPDATA%\Syncthing`；检测到 SyncTrayzor 等非默认目录时自动 `--home=<dir>`）
-  - 托盘 `Syncthing ▸` 子菜单：「启动 / 停止 Syncthing」「打开 Syncthing 控制台」（默认浏览器打开 `SyncthingWebUrl`）
+  - 托盘 `外部工具 ▸ Syncthing ▸` 子菜单：「启动 / 停止 Syncthing」「打开 Syncthing 控制台」（默认浏览器打开 `SyncthingWebUrl`）
   - 退出时优先调用本地 REST API `/rest/system/shutdown` 优雅关闭子进程，超时再强制结束
-- **`Sunshine ▸` 增强（`src/sunshine.rs`）**：
+- **`外部工具 ▸ Sunshine ▸` 增强（`src/sunshine.rs`）**：
   - 服务状态探测（`QueryServiceStatusEx`，普通权限），菜单首项显示「运行中 / 已停止 / 已暂停 / 切换中 / 未安装 / 未知」，每2秒刷新
   - 仅点击服务控制时通过 `ShellExecuteW("runas")` 提权，主程序不常驻管理员权限
 - **通知卡片交互增强（`src/toast.rs` + `ui/toast.slint`，纯 Slint 原生）**：

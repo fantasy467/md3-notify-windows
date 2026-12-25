@@ -17,6 +17,8 @@ component SettingRow inherits HorizontalLayout {
     in property <string> description: "";
 
     min-height: 56px;
+    padding-top: 10px;
+    padding-bottom: 10px;
     spacing: Theme.space-lg;
 
     VerticalLayout {
@@ -235,14 +237,23 @@ export component SettingsWindow inherits Window {
             spacing: Theme.space-lg;
             vertical-stretch: 1;
 
-            ScrollView {
+            settings-scroll := ScrollView {
                 vertical-stretch: 1;
                 horizontal-stretch: 1;
+                content-width: self.visible-width;
+                content-height: tab-content.preferred-height;
+
+                tab-content := VerticalLayout {
+                    width: settings-scroll.visible-width;
+                    spacing: 0px;
 
                 if root.current-tab == 0 : VerticalLayout {
+                    horizontal-stretch: 1;
                     padding-right: Theme.space-sm;
+                    padding-bottom: Theme.space-sm;
                     spacing: Theme.space-lg;
                     MdCard {
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -268,6 +279,8 @@ export component SettingsWindow inherits Window {
                     }
 
                     MdCard {
+
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -321,6 +334,8 @@ export component SettingsWindow inherits Window {
                     }
 
                     MdCard {
+
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -363,9 +378,12 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.current-tab == 1 : VerticalLayout {
+                    horizontal-stretch: 1;
                     padding-right: Theme.space-sm;
+                    padding-bottom: Theme.space-sm;
                     spacing: Theme.space-lg;
                     MdCard {
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -407,6 +425,8 @@ export component SettingsWindow inherits Window {
                     }
 
                     MdCard {
+
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -514,9 +534,12 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.current-tab == 2 : VerticalLayout {
+                    horizontal-stretch: 1;
                     padding-right: Theme.space-sm;
+                    padding-bottom: Theme.space-sm;
                     spacing: Theme.space-lg;
                     MdCard {
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -611,6 +634,8 @@ export component SettingsWindow inherits Window {
                     }
 
                     MdCard {
+
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -638,9 +663,12 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.current-tab == 3 : VerticalLayout {
+                    horizontal-stretch: 1;
                     padding-right: Theme.space-sm;
+                    padding-bottom: Theme.space-sm;
                     spacing: Theme.space-lg;
                     MdCard {
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -656,6 +684,8 @@ export component SettingsWindow inherits Window {
                     }
 
                     MdCard {
+
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -679,6 +709,8 @@ export component SettingsWindow inherits Window {
                     }
 
                     MdCard {
+
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -709,10 +741,14 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.current-tab == 4 : VerticalLayout {
+                    horizontal-stretch: 1;
                     padding-right: Theme.space-sm;
+                    padding-bottom: Theme.space-sm;
                     spacing: Theme.space-lg;
 
                     MdCard {
+
+                        horizontal-stretch: 1;
                         outlined: true;
                         content-padding: Theme.space-lg;
                         content-spacing: 0px;
@@ -774,6 +810,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
+                }
             }
 
             // 底部操作栏

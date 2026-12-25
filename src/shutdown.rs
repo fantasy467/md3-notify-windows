@@ -176,6 +176,7 @@ impl PillRuntime {
         window
             .show()
             .map_err(|e| format!("显示倒计时悬浮胶囊失败：{e}"))?;
+        theme::apply_no_activate_tool_window(&window);
         position_pill_bottom_center(&window);
 
         Ok(Self {

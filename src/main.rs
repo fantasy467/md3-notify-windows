@@ -392,6 +392,7 @@ fn open_history_window(
 
     let _ = window.show();
     theme::apply_dwm_round_corners(&window);
+    theme::apply_default_window_icon(&window);
     *guard = Some(window);
 }
 
@@ -625,6 +626,7 @@ fn open_settings_window(
     center_settings_window(&window);
     if window.show().is_ok() {
         theme::apply_dwm_round_corners(&window);
+        theme::apply_default_window_icon(&window);
         *guard = Some(window);
     }
 }
@@ -664,16 +666,35 @@ fn apply_scrcpy_toggle(
     scrcpy_ctrl: &mut ScrcpyController,
     app_tray: &mut tray::AppTray,
     toasts: &ToastManager,
+    base_dir: &Path,
+    cfg: &AppConfig,
 ) {
-    let outcome = scrcpy_ctrl.toggle();
+    let outcome = scrcpy_ctrl.toggle(base_dir, cfg);
     app_tray.set_scrcpy_hidden(scrcpy_ctrl.is_hidden());
     match outcome {
         ToggleOutcome::Hidden => {
             toasts.show("投屏已隐藏", "不断开投屏 · 热键或托盘可秒显", "投屏", 1300)
         }
         ToggleOutcome::Shown => toasts.show("投屏已显示", "已恢复到前台", "投屏", 1100),
+        ToggleOutcome::Launching(exe) => {
+            let body = if exe.is_empty() {
+                "scrcpy.exe 正在启动，请稍候…".to_string()
+            } else {
+                format!("已启动 {exe}，请稍候…")
+            };
+            toasts.show("正在启动投屏", &body, "投屏", 1800);
+        }
+        ToggleOutcome::LaunchFailed(err) => {
+            toasts.show_toned("启动投屏失败", &err, "error", 3800, 2);
+        }
         ToggleOutcome::NotFound => {
-            toasts.show("未找到 scrcpy 窗口", "请先连接手机并启动投屏", "投屏", 2000)
+            toasts.show_toned(
+                "未找到 scrcpy.exe",
+                "请在设置「投屏」中指定 ScrcpyExePath，或将 scrcpy-win64 解压到程序目录的 scrcpy\\scrcpy.exe",
+                "error",
+                3600,
+                2,
+            );
         }
     }
 }
@@ -832,7 +853,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )));
     if startup.auto_start_syncthing {
         if let Err(err) = syncthing.borrow_mut().start() {
-            toasts.show("Syncthing 自动启动失败", &err, "Syncthing", 2800);
+            toasts.show_toned("Syncthing 自动启动失败", &err, "error", 4200, 2);
         }
     }
     let syncthing_main = Rc::clone(&syncthing);
@@ -970,6 +991,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = win.hide();
                     drop(win);
                 }
+                theme::trim_working_set();
             }
 
             // 0.2 KDE 设备懒加载结果轮询（只在设置窗口存在时）
@@ -1008,14 +1030,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &poll_toasts,
                     );
                 } else if ev.id == toggle_id {
-                    apply_scrcpy_toggle(&mut scrcpy_ctrl, &mut app_tray, &poll_toasts);
+                    let cfg_now = poll_cfg.borrow();
+                    apply_scrcpy_toggle(
+                        &mut scrcpy_ctrl,
+                        &mut app_tray,
+                        &poll_toasts,
+                        &poll_base_dir,
+                        &cfg_now,
+                    );
                 } else if ev.id == syncthing_toggle_id {
                     match poll_syncthing.borrow_mut().toggle() {
-                        Ok(true) => poll_toasts.show(
+                        Ok(true) => poll_toasts.show_toned(
                             "Syncthing 已启动",
                             "已静默拉起本地 syncthing.exe（--no-browser --no-console）",
-                            "Syncthing",
-                            1800,
+                            "check",
+                            2000,
+                            1,
                         ),
                         Ok(false) => poll_toasts.show(
                             "Syncthing 已停止",
@@ -1023,17 +1053,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             "Syncthing",
                             1800,
                         ),
-                        Err(err) => poll_toasts.show("Syncthing", &err, "Syncthing", 2800),
+                        Err(err) => poll_toasts.show_toned(
+                            "Syncthing 启动失败",
+                            &err,
+                            "error",
+                            4200,
+                            2,
+                        ),
                     }
                 } else if ev.id == syncthing_console_id {
-                    let web_url = poll_syncthing.borrow().web_url().to_string();
-                    if let Err(err) = syncthing::open_web_console(&web_url) {
-                        poll_toasts.show(
-                            "Syncthing 控制台",
-                            &format!("打开失败：{err}"),
-                            "Syncthing",
-                            2400,
-                        );
+                    let ensured = poll_syncthing.borrow_mut().ensure_running_for_console();
+                    match ensured {
+                        Ok(()) => {
+                            let web_url = poll_syncthing.borrow().web_url().to_string();
+                            if let Err(err) = syncthing::open_web_console(&web_url) {
+                                poll_toasts.show_toned(
+                                    "Syncthing 控制台",
+                                    &format!("打开失败：{err}"),
+                                    "error",
+                                    3200,
+                                    2,
+                                );
+                            }
+                        }
+                        Err(err) => poll_toasts.show_toned(
+                            "Syncthing 未运行",
+                            &err,
+                            "error",
+                            4600,
+                            2,
+                        ),
                     }
                 } else if ev.id == sunshine_console_id {
                     if let Err(err) = sunshine::open_console() {
@@ -1108,7 +1157,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(hotkey) = hotkey_opt.as_ref() {
                 let count = hotkey.drain_toggles();
                 for _ in 0..count {
-                    apply_scrcpy_toggle(&mut scrcpy_ctrl, &mut app_tray, &poll_toasts);
+                    let cfg_now = poll_cfg.borrow();
+                    apply_scrcpy_toggle(
+                        &mut scrcpy_ctrl,
+                        &mut app_tray,
+                        &poll_toasts,
+                        &poll_base_dir,
+                        &cfg_now,
+                    );
                 }
             }
 
@@ -1231,6 +1287,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     drop(win);
                 }
                 reset_kde_state(&poll_kde_state);
+                theme::trim_working_set();
             }
         },
     );

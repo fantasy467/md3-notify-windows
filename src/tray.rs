@@ -12,6 +12,8 @@ pub struct AppTray {
     pub open_history: MenuItem,
     pub open_settings: MenuItem,
     pub open_config: MenuItem,
+    /// `外部工具 ▸` 一级子菜单：统一收纳 Syncthing / Sunshine 及未来的第三方托管与联动工具
+    pub _external_tools_menu: Submenu,
     /// 轻量 `Syncthing ▸` 子菜单（不重写 Syncthing 协议，只托管本地 syncthing.exe）
     pub _syncthing_menu: Submenu,
     pub syncthing_toggle: MenuItem,
@@ -81,6 +83,12 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     sunshine_menu.append(&sunshine_stop)?;
     sunshine_menu.append(&sunshine_restart)?;
 
+    // 统一收进 `外部工具 ▸`，保持主菜单简洁；未来第三方工具也挂在该子菜单下
+    let external_tools_menu = Submenu::new("外部工具", true);
+    external_tools_menu.append(&syncthing_menu)?;
+    external_tools_menu.append(&PredefinedMenuItem::separator())?;
+    external_tools_menu.append(&sunshine_menu)?;
+
     // 系统组 → 定时关机子菜单
     let shutdown_menu = Submenu::new("定时关机", true);
     let shutdown_1m = MenuItem::new("1 分钟", true, None);
@@ -113,8 +121,7 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     menu.append(&open_settings)?;
     menu.append(&open_config)?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&syncthing_menu)?;
-    menu.append(&sunshine_menu)?;
+    menu.append(&external_tools_menu)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&system_menu)?;
 
@@ -133,6 +140,7 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
         open_history,
         open_settings,
         open_config,
+        _external_tools_menu: external_tools_menu,
         _syncthing_menu: syncthing_menu,
         syncthing_toggle,
         syncthing_console,

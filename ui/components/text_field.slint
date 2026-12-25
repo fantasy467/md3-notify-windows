@@ -39,11 +39,18 @@ export component MdTextField inherits VerticalLayout {
         }
 
         field-touch := TouchArea {
-            enabled: root.enabled && false;
+            z: -1;
+            enabled: root.enabled;
+            x: 0px; y: 0px;
             width: parent.width; height: parent.height;
+            clicked => { input.focus(); }
         }
 
         HorizontalLayout {
+            x: 0px;
+            y: 0px;
+            width: field-box.width;
+            height: field-box.height;
             padding-left: Theme.space-md;
             padding-right: Theme.space-md;
             spacing: root.leading-icon != "" || root.suffix != "" ? Theme.space-sm : 0px;
@@ -55,50 +62,28 @@ export component MdTextField inherits VerticalLayout {
                 icon-color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
             }
 
-            Rectangle {
+            input := TextInput {
                 horizontal-stretch: 1;
                 height: 24px;
-                background: transparent;
-
-                input := TextInput {
-                    x: 0; y: 0;
-                    width: parent.width;
-                    height: parent.height;
-                    text <=> root.text;
-                    enabled: root.enabled;
-                    color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);
-                    font-family: Theme.font-family;
-                    font-size: Theme.type-body-medium-size;
-                    font-weight: Theme.type-body-medium-weight;
-                    letter-spacing: Theme.type-body-medium-letter-spacing;
-                    line-height-factor: Theme.type-body-medium-line-height-factor;
-                    selection-foreground-color: Theme.on-primary;
-                    selection-background-color: Theme.primary;
-                    vertical-alignment: center;
-                    edited => { root.edited(root.text); }
-                    accepted => { root.accepted(); }
-                    key-pressed(event) => {
-                        if (event.text != "" || event.modifiers.shift) {
-                            Theme.keyboard-focus-mode = true;
-                        }
-                        return reject;
+                text <=> root.text;
+                enabled: root.enabled;
+                color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);
+                font-family: Theme.font-family;
+                font-size: Theme.type-body-medium-size;
+                font-weight: Theme.type-body-medium-weight;
+                letter-spacing: Theme.type-body-medium-letter-spacing;
+                line-height-factor: Theme.type-body-medium-line-height-factor;
+                selection-foreground-color: Theme.on-primary;
+                selection-background-color: Theme.primary;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+                edited => { root.edited(root.text); }
+                accepted => { root.accepted(); }
+                key-pressed(event) => {
+                    if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
+                        Theme.keyboard-focus-mode = true;
                     }
-                }
-
-                if root.text == "" && root.placeholder != "" && !input.has-focus : MdText {
-                    x: 0; y: 0;
-                    width: parent.width;
-                    height: parent.height;
-                    text: root.placeholder;
-                    type-size: Theme.type-body-medium-size;
-                    type-line-height-factor: Theme.type-body-medium-line-height-factor;
-                    type-weight: Theme.type-body-medium-weight;
-                    type-emph-weight: Theme.type-body-medium-emph-weight;
-                    type-letter-spacing: Theme.type-body-medium-letter-spacing;
-                    type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
-                    color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
-                    vertical-alignment: center;
-                    overflow: elide;
+                    return reject;
                 }
             }
 
@@ -113,6 +98,26 @@ export component MdTextField inherits VerticalLayout {
                 color: Theme.on-surface-variant;
                 vertical-alignment: center;
             }
+        }
+
+        // 占位文字：直接覆盖在输入框上，不拦截点击
+        if root.text == "" && root.placeholder != "" && !input.has-focus : MdText {
+            x: Theme.space-md + (root.leading-icon != "" ? 28px : 0px);
+            y: 0px;
+            width: field-box.width - 2 * Theme.space-md
+                - (root.leading-icon != "" ? 28px : 0px)
+                - (root.suffix != "" ? 28px : 0px);
+            height: field-box.height;
+            text: root.placeholder;
+            type-size: Theme.type-body-medium-size;
+            type-line-height-factor: Theme.type-body-medium-line-height-factor;
+            type-weight: Theme.type-body-medium-weight;
+            type-emph-weight: Theme.type-body-medium-emph-weight;
+            type-letter-spacing: Theme.type-body-medium-letter-spacing;
+            type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+            color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
+            vertical-alignment: center;
+            overflow: elide;
         }
 
         // 键盘焦点模式下首次点击输入框时退出键盘焦点模式（鼠标点击优先）

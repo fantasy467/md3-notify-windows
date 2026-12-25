@@ -234,6 +234,103 @@ pub fn apply_dwm_round_corners<H: ComponentHandle>(_handle: &H) -> bool {
     false
 }
 
+/// 为设置 / 历史等普通窗口显式设置与可执行文件资源（build.rs 嵌入的 `assets/app_icon.ico`，资源 ID 1）
+/// 一致的大/小窗口图标，确保任务栏按钮与 Alt+Tab 显示蓝色铃铛图标。
+#[cfg(windows)]
+pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        LoadIconW, SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON,
+    };
+
+    let window_handle = handle.window().window_handle();
+    let Ok(raw) = window_handle.window_handle() else {
+        return false;
+    };
+    match raw.as_raw() {
+        RawWindowHandle::Win32(win) => {
+            let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
+            let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
+                return false;
+            };
+            let hinst = HINSTANCE(module.0);
+            let Ok(icon) = (unsafe { LoadIconW(Some(hinst), PCWSTR(1 as *const u16)) }) else {
+                return false;
+            };
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_BIG as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_SMALL as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_default_window_icon<H: ComponentHandle>(_handle: &H) -> bool {
+    false
+}
+
+/// 让 ToastWindow / ShutdownPillWindow 成为不进任务栏、不进 Alt+Tab 且不抢焦点（WS_EX_NOACTIVATE）的悬浮工具窗口。
+/// 需在窗口 `show()` 后调用（此时原生 HWND 已创建）。
+#[cfg(windows)]
+pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
+    };
+
+    let window_handle = handle.window().window_handle();
+    let Ok(raw) = window_handle.window_handle() else {
+        return false;
+    };
+    match raw.as_raw() {
+        RawWindowHandle::Win32(win) => {
+            let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
+            unsafe {
+                let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let new_style = (old & !(WS_EX_APPWINDOW.0 as isize))
+                    | WS_EX_TOOLWINDOW.0 as isize
+                    | WS_EX_NOACTIVATE.0 as isize;
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
+                SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+                .is_ok()
+            }
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_no_activate_tool_window<H: ComponentHandle>(_handle: &H) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +358,15 @@ mod tests {
         assert!(apps_light_value_to_dark(0));
         assert!(!apps_light_value_to_dark(1));
         assert!(!apps_light_value_to_dark(42));
+    }
+}
+
+/// 回收进程冷工作集（`SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1)`）。
+/// 在按需窗口销毁 / 通知卡片全部收空后调用一次，降低常驻内存的峰值残留。
+pub fn trim_working_set() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }

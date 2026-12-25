@@ -14,35 +14,45 @@ export component MdTabBar inherits Rectangle {
     callback selected(int);
 
     height: 48px;
+    horizontal-stretch: 1;
     background: transparent;
 
     HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: 48px;
         spacing: 0px;
-        alignment: start;
+        alignment: stretch;
 
         for title[idx] in root.tabs : tab := Rectangle {
             property <bool> is-selected: idx == root.current;
             property <color> fg: tab.is-selected ? Theme.primary : Theme.on-surface-variant;
+            property <bool> has-icon: root.icons.length > idx && root.icons[idx] != "";
+            property <string> icon-name: tab.has-icon ? root.icons[idx] : "";
+            property <length> content-w: tab-label.preferred-width + (tab.has-icon ? 20px + Theme.space-sm : 0px);
+            property <length> indicator-w: Math.min(Math.max(tab.width - 16px, 24px), Math.max(24px, tab.content-w));
 
             horizontal-stretch: 1;
+            min-width: 72px;
             height: 48px;
             background: transparent;
 
-            // 内容宽 = 图标 + 间距 + 文字；Primary 指示器据此贴合内容宽
-            content := HorizontalLayout {
-                x: (parent.width - self.width) / 2;
+            // 内容（图标 + 标题）在各自 tab 内水平居中；使用整格宽布局避免 preferred-width 自引用
+            HorizontalLayout {
+                x: 0px;
                 y: 0px;
-                width: self.preferred-width;
+                width: tab.width;
                 height: 48px;
-                spacing: root.icons.length > idx && root.icons[idx] != "" ? Theme.space-sm : 0px;
+                spacing: tab.has-icon ? Theme.space-sm : 0px;
                 alignment: center;
 
-                if root.icons.length > idx && root.icons[idx] != "" : MdIcon {
-                    name: root.icons[idx];
+                if tab.has-icon : MdIcon {
+                    name: tab.icon-name;
                     icon-size: 20px;
                     icon-color: tab.fg;
                 }
-                MdText {
+                tab-label := MdText {
                     text: title;
                     type-size: Theme.type-title-small-size;
                     type-line-height-factor: Theme.type-title-small-line-height-factor;
@@ -53,19 +63,20 @@ export component MdTabBar inherits Rectangle {
                     color: tab.fg;
                     vertical-alignment: center;
                     overflow: elide;
+                    wrap: no-wrap;
                 }
             }
 
             if root.variant == 0 : Rectangle {
-                width: Math.max(24px, content.width);
+                width: tab.is-selected ? tab.indicator-w : 0px;
                 height: 3px;
-                x: content.x + (content.width - self.width) / 2;
+                x: (tab.width - self.width) / 2;
                 y: 45px;
                 border-top-left-radius: 3px;
                 border-top-right-radius: 3px;
                 border-bottom-left-radius: 0px;
                 border-bottom-right-radius: 0px;
-                background: tab.is-selected ? Theme.primary : transparent;
+                background: Theme.primary;
 
                 animate x, width {
                     duration: Theme.motion-fast-effects;

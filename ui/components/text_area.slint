@@ -33,11 +33,18 @@ export component MdTextArea inherits VerticalLayout {
         }
 
         field-touch := TouchArea {
-            enabled: root.enabled && false;
+            z: -1;
+            enabled: root.enabled;
+            x: 0px; y: 0px;
             width: parent.width; height: parent.height;
+            clicked => { input.focus(); }
         }
 
         VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: field-box.width;
+            height: field-box.height;
             padding-top: 10px;
             padding-bottom: 10px;
             padding-left: Theme.space-md;
@@ -49,6 +56,7 @@ export component MdTextArea inherits VerticalLayout {
                 text <=> root.text;
                 single-line: false;
                 wrap: word-wrap;
+                horizontal-alignment: left;
                 enabled: root.enabled;
                 color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);
                 font-family: Theme.font-family;

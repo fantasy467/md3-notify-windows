@@ -113,11 +113,18 @@ impl SyncthingManager {
         if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
             let root = PathBuf::from(local_appdata);
             common_dirs.push(root.join("Syncthing"));
+            // SyncTrayzor 常见位置（当前用户安装、内置 syncthing）
+            common_dirs.push(root.join("Programs").join("SyncTrayzor"));
+            common_dirs.push(root.join("Programs").join("SyncTrayzor").join("resources"));
             common_dirs.push(root.join("Programs").join("Syncthing"));
+            common_dirs.push(root.join("SyncTrayzor"));
+            common_dirs.push(root.join("Microsoft").join("WinGet").join("Links"));
         }
         if let Some(appdata) = std::env::var_os("APPDATA") {
             let root = PathBuf::from(appdata);
             common_dirs.push(root.join("SyncTrayzor"));
+            common_dirs.push(root.join("SyncTrayzor").join("bin"));
+            common_dirs.push(root.join("SyncTrayzor").join("syncthing"));
             common_dirs.push(root.join("Syncthing"));
         }
         if let Some(program_files) = std::env::var_os("ProgramFiles") {
@@ -142,7 +149,14 @@ impl SyncthingManager {
             return Ok(());
         }
         let exe = self.resolve_exe().ok_or_else(|| {
-            "未找到 syncthing.exe，请在 md3_config.json 中设置 SyncthingExePath".to_string()
+            let configured = self.exe_path_setting.trim();
+            if configured.is_empty() {
+                "未找到 syncthing.exe：已查找程序目录、PATH 与 SyncTrayzor / Syncthing 常见安装位置。请在设置「应用与跳转」中指定 SyncthingExePath。".to_string()
+            } else {
+                format!(
+                    "未找到 syncthing.exe：SyncthingExePath 指向的「{configured}」不存在；已查找程序目录、PATH 与 SyncTrayzor / Syncthing 常见安装位置。请在设置「应用与跳转」中修正 SyncthingExePath。"
+                )
+            }
         })?;
 
         let mut cmd = Command::new(&exe);
@@ -164,22 +178,51 @@ impl SyncthingManager {
         #[cfg(not(windows))]
         let _ = CREATE_NO_WINDOW;
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("启动 syncthing.exe 失败（{}）：{e}", exe.display()))?;
+        let mut child = cmd.spawn().map_err(|e| {
+            format!(
+                "启动 syncthing.exe 失败（{}）：{e}。请检查 SyncthingExePath 是否指向可执行文件",
+                exe.display()
+            )
+        })?;
 
         // 短时间内立即退出通常意味着端口被占用 / 配置错误，回报给用户
         std::thread::sleep(Duration::from_millis(350));
         match child.try_wait() {
             Ok(Some(status)) => {
                 let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".to_string());
-                return Err(format!("syncthing.exe 启动后立即退出（退出码 {code}）"));
+                return Err(format!(
+                    "syncthing.exe 启动后立即退出（退出码 {code}）：可能是端口被占用或配置目录错误，请检查 Syncthing 日志与 SyncthingExePath"
+                ));
             }
             _ => {}
         }
 
         self.child = Some(child);
         Ok(())
+    }
+
+    /// 打开 Web 控制台前调用：若当前没有由本程序拉起的进程且 Web 端口未监听，
+    /// 先静默拉起 local syncthing.exe；启动失败/端口未就绪时返回明确错误，避免浏览器只显示 ERR_CONNECTION_REFUSED。
+    pub fn ensure_running_for_console(&mut self) -> Result<(), String> {
+        self.refresh();
+        let running_here = self.child.is_some();
+        if !running_here && !is_web_reachable(&self.web_url) {
+            self.start()?;
+        }
+        if wait_for_web(&self.web_url, 2500) {
+            return Ok(());
+        }
+        if self.child.is_some() {
+            Err(format!(
+                "syncthing.exe 已启动，但 Web 控制台 {} 无响应；请检查 SyncthingWebUrl 或 Syncthing 配置目录",
+                self.web_url
+            ))
+        } else {
+            Err(format!(
+                "Syncthing 未运行，且 Web 控制台 {} 无法连接；请检查 SyncthingWebUrl 或先启动 Syncthing",
+                self.web_url
+            ))
+        }
     }
 
     /// 关闭由本程序拉起的 `syncthing.exe`：优先 REST API 优雅退出，超时再强制结束。
@@ -312,6 +355,47 @@ fn request_graceful_shutdown(web_url: &str, api_key: &str) -> bool {
     };
     let head = String::from_utf8_lossy(&response[..n]);
     head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+}
+
+fn host_port_of(web_url: &str) -> Option<&str> {
+    let rest = web_url
+        .strip_prefix("http://")
+        .or_else(|| web_url.strip_prefix("https://"))?;
+    let host_port = rest.split('/').next().unwrap_or("").trim();
+    if host_port.is_empty() {
+        None
+    } else {
+        Some(host_port)
+    }
+}
+
+fn is_web_reachable(web_url: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let Some(host_port) = host_port_of(web_url) else {
+        return false;
+    };
+    let Ok(addrs) = host_port.to_socket_addrs() else {
+        return false;
+    };
+    for addr in addrs {
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+fn wait_for_web(web_url: &str, timeout_ms: u64) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        if is_web_reachable(web_url) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 pub fn open_web_console(web_url: &str) -> Result<(), String> {

@@ -3,7 +3,7 @@ export { Theme }
 import { MdIcon } from "components/icon.slint";
 import { MdText } from "components/typography.slint";
 
-// MD3E 通知卡片（360x80 视觉卡 + 四周 12px 阴影留白 = 384x104 窗口）
+// MD3E 通知卡片（360px 基准宽 + 12px 阴影留白 = 384px 窗口；卡高随正文自动撑开，min-height 68px）
 // 卡：padding 12/16、gap 12、bg surface-container-high、1px outline-variant、radius 12、L2（hover L3）
 // 图标容器 36x36 radius 10，bg primary-container，图标 20 on-primary-container
 // 标题 title-small 单行省略；正文 body-small 最多 2 行
@@ -18,6 +18,8 @@ export component ToastWindow inherits Window {
     in property <float> stack-scale: 1.0;
     /// 鼠标悬停卡片区域时抬升到 L3 并暂停自动消失计时
     in property <bool> hovered: false;
+    /// 底部停靠时在固定 104px 窗口内底对齐，使不同高度的卡片底边始终贴合工作区边缘
+    in property <bool> anchor-bottom: false;
 
     callback clicked();
     callback dismissed();
@@ -48,9 +50,11 @@ export component ToastWindow inherits Window {
 
     card := Rectangle {
         x: 12px;
-        y: 12px;
+        y: root.anchor-bottom ? (root.height - 12px - self.height) : 12px;
         width: 360px;
-        height: 80px;
+        // 标题 title-small(20px) + 间距4 + 正文最多两行(32px) + 上下 padding 24px；
+        // 无正文/单行正文时由 min-height 68px 兜底
+        height: Math.max(68px, content-row.preferred-height + 24px);
         border-radius: root.card-radius;
         background: root.card-bg;
         border-width: 1px;
@@ -63,6 +67,8 @@ export component ToastWindow inherits Window {
         drop-shadow-offset-x: 0px;
 
         transform-scale: root.stack-scale;
+        // 固定基准宽 360px，绕中心缩放：后卡更窄且居中对齐，只露出整洁边缘
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
         animate transform-scale {
             duration: Theme.motion-fast-spatial;
             easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
@@ -72,13 +78,13 @@ export component ToastWindow inherits Window {
             easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
 
-        HorizontalLayout {
-            padding-left: Theme.space-lg;
-            padding-right: Theme.space-lg;
-            padding-top: Theme.space-md;
-            padding-bottom: Theme.space-md;
+        content-row := HorizontalLayout {
+            x: 16px;
+            y: (card.height - self.height) / 2;
+            width: card.width - 32px;
+            height: self.preferred-height;
             spacing: Theme.space-md;
-            alignment: start;
+            alignment: center;
 
             Rectangle {
                 width: 36px;

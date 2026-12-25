@@ -22,9 +22,9 @@ const VISUAL_W_LOGICAL: f32 = 360.0;
 const VISUAL_H_LOGICAL: f32 = 80.0;
 const SHADOW_MARGIN_LOGICAL: f32 = 12.0;
 const TICK_MS: u64 = 20;
-const COLLAPSE_STEP_LOGICAL: f32 = 14.0;
-const COLLAPSE_SCALE_STEP: f32 = 0.045;
-const COLLAPSE_SCALE_MIN: f32 = 0.86;
+const COLLAPSE_STEP_LOGICAL: f32 = 12.0;
+const COLLAPSE_SCALE_STEP: f32 = 0.06;
+const COLLAPSE_SCALE_MIN: f32 = 0.82;
 const HOVER_GRACE_TICKS: u8 = 10; // 离开后约 200ms 再收拢，避免展开动画中误收拢
 
 #[derive(Debug, Clone)]
@@ -56,6 +56,7 @@ struct ToastEntry {
     target_y: f32,
     applied_scale: f32,
     applied_hovered: bool,
+    applied_anchor_bottom: bool,
     applied_pos: Option<(i32, i32)>,
     shown: bool,
 }
@@ -121,8 +122,13 @@ impl ToastManager {
                     let _ = old.win.hide();
                 }
             }
-            for entry in &st.entries {
+            let anchor_bottom = !anchor_is_top(&new_settings.card_position);
+            for entry in &mut st.entries {
                 entry.win.set_card_radius(radius);
+                if entry.applied_anchor_bottom != anchor_bottom {
+                    entry.win.set_anchor_bottom(anchor_bottom);
+                    entry.applied_anchor_bottom = anchor_bottom;
+                }
             }
         }
         *self.settings.borrow_mut() = new_settings;
@@ -161,6 +167,8 @@ impl ToastManager {
         win.set_card_radius(settings.corner_radius as f32);
         win.set_stack_scale(1.0);
         win.set_hovered(false);
+        let anchor_bottom = !anchor_is_top(&settings.card_position);
+        win.set_anchor_bottom(anchor_bottom);
         theme::apply_to_toast(&win, &theme_snap);
 
         let dismiss_requested = Rc::new(Cell::new(false));
@@ -193,6 +201,7 @@ impl ToastManager {
                     target_y: 0.0,
                     applied_scale: 1.0,
                     applied_hovered: false,
+                    applied_anchor_bottom: anchor_bottom,
                     applied_pos: None,
                     shown: false,
                 },
@@ -211,6 +220,7 @@ impl ToastManager {
             apply_layout(&mut st, &settings, true);
             if let Some(entry) = st.entries.first_mut() {
                 let _ = entry.win.show();
+                theme::apply_no_activate_tool_window(&entry.win);
                 entry.shown = true;
             }
         }
@@ -231,6 +241,10 @@ impl ToastManager {
             );
         }
     }
+}
+
+fn anchor_is_top(card_position: &str) -> bool {
+    card_position.to_ascii_lowercase().contains("top")
 }
 
 fn icon_for_badge(badge: &str) -> &'static str {
@@ -276,6 +290,8 @@ fn tick(
         }
         timer.stop();
         timer_running.set(false);
+        // 所有通知卡片收空后回收冷工作集（配合按需窗口销毁保持低常驻内存）
+        theme::trim_working_set();
         return;
     }
 
@@ -353,6 +369,7 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
     let pos = settings.card_position.to_ascii_lowercase();
     let anchor_top = pos.contains("top");
     let anchor_left = pos.contains("left");
+    let anchor_bottom = !anchor_top;
 
     let work_left = work.left as f32;
     let work_top = work.top as f32;
@@ -397,6 +414,10 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
         if entry.applied_hovered != hover_expand {
             entry.win.set_hovered(hover_expand);
             entry.applied_hovered = hover_expand;
+        }
+        if entry.applied_anchor_bottom != anchor_bottom {
+            entry.win.set_anchor_bottom(anchor_bottom);
+            entry.applied_anchor_bottom = anchor_bottom;
         }
 
         entry.target_x = target_x;
