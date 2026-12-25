@@ -1,37 +1,50 @@
 import { Theme } from "theme/tokens.slint";
+export { Theme }
+import { MdIcon } from "components/icon.slint";
+import { MdIconButton } from "components/button.slint";
+import { MdText } from "components/typography.slint";
 
-// 定时关机倒计时悬浮胶囊：无边框、置顶、可拖动（拖动由 Rust 端按全局鼠标位置移动窗口）、含取消按钮
+// MD3E 定时关机倒计时悬浮胶囊：
+// 视觉卡固定高 40、pad 0 12 0 16、gap 8、radius 9999、bg surface-container-high、
+// 1px outline-variant、L2 单层阴影；左侧图标 18（预警 tertiary / 正常 primary），
+// 等宽数字 label-large，右侧取消 28x28 IconButton；四周 8px 透明阴影留白。
 export component ShutdownPillWindow inherits Window {
     title: "MD3 Notify 关机倒计时";
-    width: 360px;
-    height: 96px;
+    width: 276px;
+    height: 56px;
     no-frame: true;
     always-on-top: true;
     background: transparent;
 
-    in-out property <string> countdown-text: "将在 05:00 后关机";
+    in-out property <string> countdown-text: "将在05:00后关机";
+    in-out property <bool> warning: false;
     callback cancel-clicked();
     callback drag-start();
 
     Rectangle {
-        x: 12px;
-        y: 12px;
-        width: root.width - 24px;
-        height: root.height - 24px;
-        border-radius: 36px;
-        background: Theme.inverse-surface;
+        x: 8px;
+        y: 8px;
+        width: 260px;
+        height: 40px;
+        border-radius: Theme.pill-radius;
+        background: Theme.surface-container-high;
         border-width: 1px;
-        border-color: Theme.outline.with-alpha(0.45);
-        drop-shadow-blur: 14px;
-        drop-shadow-offset-y: 4px;
-        drop-shadow-color: Theme.shadow;
+        border-color: Theme.outline-variant;
+        drop-shadow-color: Theme.enable-shadows ? Theme.elevation-color : transparent;
+        drop-shadow-blur: Theme.enable-shadows ? Theme.elevation-blur-2 : 0px;
+        drop-shadow-offset-y: Theme.enable-shadows ? Theme.elevation-y-2 : 0px;
+        drop-shadow-offset-x: 0px;
 
-        // 整张胶囊可拖动（取消按钮的 TouchArea 在更上层，不会触发拖动）
+        // 整张胶囊可拖动（取消按钮 TouchArea 位于更上层，不会触发拖动）
         drag-touch := TouchArea {
             z: -1;
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
             mouse-cursor: move;
             pointer-event(ev) => {
                 if (ev.kind == PointerEventKind.down) {
+                    Theme.keyboard-focus-mode = false;
                     root.drag-start();
                 }
             }
@@ -39,67 +52,37 @@ export component ShutdownPillWindow inherits Window {
 
         HorizontalLayout {
             padding-left: Theme.space-lg;
-            padding-right: 10px;
-            spacing: 10px;
+            padding-right: Theme.space-md;
+            padding-top: 0px;
+            padding-bottom: 0px;
+            spacing: Theme.space-sm;
             alignment: center;
 
-            Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 20px;
-                background: Theme.error.with-alpha(0.26);
-
-                Text {
-                    text: "关";
-                    color: #FFDAD6;
-                    font-size: Theme.font-title-small;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+            MdIcon {
+                name: "timer";
+                icon-size: 18px;
+                icon-color: root.warning ? Theme.tertiary : Theme.primary;
             }
 
-            VerticalLayout {
-                spacing: 2px;
+            MdText {
+                text: root.countdown-text;
                 horizontal-stretch: 1;
-
-                Text {
-                    text: "定时关机";
-                    color: Theme.inverse-on-surface.with-alpha(0.68);
-                    font-size: Theme.font-label-small;
-                }
-
-                Text {
-                    text: root.countdown-text;
-                    color: Theme.inverse-on-surface;
-                    font-size: 15px;
-                    font-weight: 600;
-                    overflow: elide;
-                }
+                type-size: Theme.type-label-large-size;
+                type-line-height-factor: Theme.type-label-large-line-height-factor;
+                type-weight: Theme.type-label-large-weight;
+                type-emph-weight: Theme.type-label-large-emph-weight;
+                type-letter-spacing: 0.5px;
+                type-emph-letter-spacing: 0.5px;
+                color: Theme.on-surface;
+                vertical-alignment: center;
+                overflow: elide;
             }
 
-            Rectangle {
-                width: 64px;
-                height: 36px;
-                border-radius: Theme.shape-full;
-                background: cancel-touch.pressed ? Theme.error.with-alpha(0.48)
-                    : cancel-touch.has-hover ? Theme.error.with-alpha(0.36)
-                    : Theme.error.with-alpha(0.22);
-                border-width: 1px;
-                border-color: Theme.error.with-alpha(0.65);
-
-                Text {
-                    text: "取消";
-                    color: #FFDAD6;
-                    font-size: Theme.font-label-large;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                cancel-touch := TouchArea {
-                    clicked => { root.cancel-clicked(); }
-                }
+            MdIconButton {
+                button-size: 28px;
+                icon-size: 18px;
+                icon: "close";
+                clicked => { root.cancel-clicked(); }
             }
         }
     }

@@ -7,14 +7,16 @@
 //! - 「立即关机」使用原生确认框，取消或退出时释放胶囊窗口与拖动计时器。
 
 use crate::shutdown_pill_ui::ShutdownPillWindow;
+use crate::theme;
 use crate::toast::{self, ToastManager};
 use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-const PILL_W_LOGICAL: f32 = 360.0;
-const PILL_H_LOGICAL: f32 = 96.0;
+// 与 ui/shutdown_pill.slint 一致：260x40 视觉胶囊 + 四周 8px 透明阴影留白 = 276x56 窗口
+const PILL_W_LOGICAL: f32 = 276.0;
+const PILL_H_LOGICAL: f32 = 56.0;
 const DRAG_TICK_MS: u64 = 16;
 
 struct PillDrag {
@@ -33,6 +35,7 @@ pub struct ShutdownManager {
     warned_60s: bool,
     pill: Option<PillRuntime>,
     last_pill_text: String,
+    last_pill_warning: bool,
 }
 
 impl ShutdownManager {
@@ -45,11 +48,20 @@ impl ShutdownManager {
         let pill = PillRuntime::new()?;
         let text = countdown_text(seconds);
         pill.window.set_countdown_text(text.as_str().into());
+        pill.window.set_warning(false);
         self.last_pill_text = text;
+        self.last_pill_warning = false;
         self.deadline = Some(Instant::now() + Duration::from_secs(seconds));
         self.warned_60s = false;
         self.pill = Some(pill);
         Ok(())
+    }
+
+    /// 深浅主题 / 系统字体变化时热更新悬浮胶囊
+    pub fn apply_theme(&self, snap: &crate::theme::ThemeSnapshot) {
+        if let Some(pill) = self.pill.as_ref() {
+            theme::apply_to_pill(&pill.window, snap);
+        }
     }
 
     /// 取消倒计时并销毁胶囊窗口。
@@ -62,6 +74,7 @@ impl ShutdownManager {
         self.deadline = None;
         self.warned_60s = false;
         self.last_pill_text.clear();
+        self.last_pill_warning = false;
         if let Some(pill) = self.pill.take() {
             let _ = pill.window.hide();
             drop(pill);
@@ -93,23 +106,27 @@ impl ShutdownManager {
             return None;
         }
 
+        let warning = secs <= 60;
         if let Some(pill) = self.pill.as_ref() {
             let text = countdown_text(secs);
             if text != self.last_pill_text {
                 pill.window.set_countdown_text(text.as_str().into());
                 self.last_pill_text = text;
             }
+            if warning != self.last_pill_warning {
+                pill.window.set_warning(warning);
+                self.last_pill_warning = warning;
+            }
         }
 
-        if secs <= 60 && !self.warned_60s {
+        if warning && !self.warned_60s {
             self.warned_60s = true;
-            toasts.show_with_colors(
+            toasts.show_toned(
                 "关机倒计时提醒",
                 &format!("系统将在{secs}秒后关机，可点击悬浮胶囊的「取消」按钮中止。"),
-                "关机",
+                "timer",
                 notif_display_ms.max(3000),
-                Some(slint::Color::from_rgb_u8(0xB3, 0x26, 0x1E)),
-                Some(slint::Color::from_rgb_u8(0xF9, 0xDE, 0xDC)),
+                2,
             );
         }
 
@@ -146,6 +163,7 @@ impl PillRuntime {
     fn new() -> Result<Self, String> {
         let window = ShutdownPillWindow::new()
             .map_err(|e| format!("创建倒计时悬浮胶囊失败：{e}"))?;
+        theme::apply_to_pill(&window, &theme::snapshot());
         let cancel_flag = Rc::new(Cell::new(false));
         {
             let flag = Rc::clone(&cancel_flag);
@@ -185,7 +203,8 @@ fn position_pill_bottom_center(window: &ShutdownPillWindow) {
     let max_x = (work.right - pill_w).max(work.left);
     let max_y = (work.bottom - pill_h).max(work.top);
     let x = (work.left + (work.right - work.left - pill_w) / 2).clamp(work.left, max_x);
-    let bottom_gap = (20.0 * scale).round() as i32;
+    // 窗口底部含 8px 阴影留白，视觉胶囊距工作区底部约 20px
+    let bottom_gap = (12.0 * scale).round() as i32;
     let y = (work.bottom - pill_h - bottom_gap).clamp(work.top, max_y);
     window.window().set_position(PhysicalPosition::new(x, y));
 }

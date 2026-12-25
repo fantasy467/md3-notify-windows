@@ -12,6 +12,7 @@ mod settings;
 mod shutdown;
 mod sunshine;
 mod syncthing;
+mod theme;
 mod toast;
 mod tray;
 
@@ -89,20 +90,61 @@ fn preview_text(text: &str, max_chars: usize) -> String {
 
 fn kind_display(kind: &str) -> (&'static str, &'static str) {
     match kind {
-        "clip" => ("剪贴板", "点击复制"),
-        "notif" => ("通知", "点击复制"),
-        "folder" => ("文件", "定位文件"),
-        _ => ("通知", "点击复制"),
+        "clip" => ("剪贴板", "clipboard"),
+        "notif" => ("通知", "bell"),
+        "folder" => ("文件", "folder"),
+        _ => ("通知", "bell"),
     }
 }
 
-fn history_entries(history: &HistoryStore) -> Vec<HistoryEntry> {
+/// 历史窗口的搜索与筛选映射（indices[i] = 过滤后第 i 条对应的 HistoryStore 原始下标）
+#[derive(Default)]
+struct HistoryViewState {
+    search: String,
+    indices: Vec<usize>,
+}
+
+fn history_entry_matches(item: &history::HistoryItem, search_lower: &str) -> bool {
+    if search_lower.is_empty() {
+        return true;
+    }
+    let haystacks = [
+        item.kind.as_str(),
+        item.title.as_str(),
+        item.body.as_str(),
+        item.full.as_str(),
+        item.source.as_str(),
+        item.time.as_str(),
+        item.target_path.as_deref().unwrap_or(""),
+    ];
+    haystacks
+        .iter()
+        .any(|text| text.to_lowercase().contains(search_lower))
+}
+
+fn history_entries(
+    history: &HistoryStore,
+    search: &str,
+    indices: &mut Vec<usize>,
+) -> Vec<HistoryEntry> {
+    let search_lower = search.trim().to_lowercase();
+    indices.clear();
     history
         .items()
         .iter()
-        .map(|item| {
-            let (kind_label, action_hint) = kind_display(&item.kind);
-            let mut meta = item.time.clone();
+        .enumerate()
+        .filter_map(|(orig_idx, item)| {
+            if !history_entry_matches(item, &search_lower) {
+                return None;
+            }
+            indices.push(orig_idx);
+            let (kind_label, icon) = kind_display(&item.kind);
+            let mut meta = String::new();
+            meta.push_str(kind_label);
+            if !item.time.trim().is_empty() {
+                meta.push_str(" · ");
+                meta.push_str(item.time.trim());
+            }
             if !item.source.trim().is_empty() {
                 meta.push_str(" · ");
                 meta.push_str(item.source.trim());
@@ -112,28 +154,47 @@ fn history_entries(history: &HistoryStore) -> Vec<HistoryEntry> {
             } else {
                 &item.body
             };
-            HistoryEntry {
+            let summary = preview_text(summary_src, 140);
+            let title = if item.title.trim().is_empty() {
+                if item.kind == "folder" {
+                    "文件记录".to_string()
+                } else {
+                    kind_label.to_string()
+                }
+            } else {
+                item.title.clone()
+            };
+            let slots = if summary.is_empty() { 2 } else { 3 };
+            Some(HistoryEntry {
                 kind: kind_label.into(),
                 meta: meta.into(),
-                title: item.title.clone().into(),
-                summary: preview_text(summary_src, 140).into(),
-                action_hint: action_hint.into(),
-            }
+                title: title.into(),
+                summary: summary.into(),
+                icon: icon.into(),
+                slots,
+            })
         })
         .collect()
 }
 
-fn refresh_history_window(window: &HistoryWindow, history: &HistoryStore) {
-    let entries = history_entries(history);
+fn refresh_history_window(
+    window: &HistoryWindow,
+    history: &HistoryStore,
+    view: &mut HistoryViewState,
+) {
+    let entries = history_entries(history, &view.search, &mut view.indices);
     window.set_items(ModelRc::new(VecModel::from(entries)));
 }
 
 fn refresh_open_history(
     slot: &Rc<RefCell<Option<HistoryWindow>>>,
     history: &Rc<RefCell<HistoryStore>>,
+    view: &Rc<RefCell<HistoryViewState>>,
 ) {
     if let Some(window) = slot.borrow().as_ref() {
-        refresh_history_window(window, &history.borrow());
+        let history = history.borrow();
+        let mut view = view.borrow_mut();
+        refresh_history_window(window, &history, &mut view);
     }
 }
 
@@ -154,18 +215,79 @@ fn reveal_in_explorer(path: &str) {
     }
 }
 
+/// 解析筛选后的条目下标，返回原始 HistoryStore 下标
+fn resolve_history_index(
+    view: &Rc<RefCell<HistoryViewState>>,
+    history: &Rc<RefCell<HistoryStore>>,
+    filtered_index: i32,
+) -> Option<(usize, String, String, String)> {
+    if filtered_index < 0 {
+        return None;
+    }
+    let orig_idx = *view.borrow().indices.get(filtered_index as usize)?;
+    let store = history.borrow();
+    let item = store.items().get(orig_idx)?;
+    let full = if item.full.trim().is_empty() {
+        item.body.clone()
+    } else {
+        item.full.clone()
+    };
+    Some((
+        orig_idx,
+        item.kind.clone(),
+        full,
+        item.target_path.clone().unwrap_or_default(),
+    ))
+}
+
+fn copy_history_text(
+    full_text: &str,
+    copied_title: &str,
+    self_copied: &Rc<RefCell<Option<String>>>,
+    toasts: &Rc<ToastManager>,
+) {
+    if full_text.trim().is_empty() {
+        toasts.show(
+            "没有可复制的内容",
+            "该条记录正文为空",
+            "剪贴板",
+            1800,
+        );
+        return;
+    }
+    *self_copied.borrow_mut() = Some(full_text.to_string());
+    match clipboard_watch::set_clipboard_text(full_text) {
+        Ok(()) => toasts.show(
+            copied_title,
+            &preview_text(full_text, 80),
+            "剪贴板",
+            1400,
+        ),
+        Err(err) => {
+            *self_copied.borrow_mut() = None;
+            toasts.show("复制失败", &err, "剪贴板", 2200);
+        }
+    }
+}
+
 /// 按需创建 / 复用历史窗口；关闭时只打标记，由 poll_timer 释放窗口引用（保持低内存、无启动预热）
 fn open_history_window(
     slot: &Rc<RefCell<Option<HistoryWindow>>>,
     history: &Rc<RefCell<HistoryStore>>,
+    view: &Rc<RefCell<HistoryViewState>>,
     self_copied: &Rc<RefCell<Option<String>>>,
     close_flag: &Rc<Cell<bool>>,
     toasts: &Rc<ToastManager>,
 ) {
     let mut guard = slot.borrow_mut();
     if let Some(window) = guard.as_ref() {
-        refresh_history_window(window, &history.borrow());
+        let history = history.borrow();
+        let mut view = view.borrow_mut();
+        refresh_history_window(window, &history, &mut view);
+        drop(view);
+        drop(history);
         let _ = window.show();
+        theme::apply_dwm_round_corners(window);
         return;
     }
 
@@ -177,47 +299,69 @@ fn open_history_window(
             return;
         }
     };
-    refresh_history_window(&window, &history.borrow());
+    theme::apply_to_history(&window, &theme::snapshot());
+    {
+        let mut v = view.borrow_mut();
+        window.set_search_text(v.search.clone().into());
+        let history_borrow = history.borrow();
+        refresh_history_window(&window, &history_borrow, &mut v);
+    }
 
-    // 点击条目：剪贴板 / 通知条目复制正文，文件条目用 explorer.exe /select 定位
+    // 搜索框：按类型/来源/时间/标题/正文/路径实时筛选（上限默认50条，无额外索引开销）
     {
         let history_ref = Rc::clone(history);
+        let view_ref = Rc::clone(view);
+        let weak = window.as_weak();
+        window.on_search_changed(move |text| {
+            view_ref.borrow_mut().search = text.to_string();
+            if let Some(win) = weak.upgrade() {
+                let history_borrow = history_ref.borrow();
+                let mut v = view_ref.borrow_mut();
+                refresh_history_window(&win, &history_borrow, &mut v);
+            }
+        });
+    }
+
+    // 条目主体点击：剪贴板 / 通知条目复制完整正文；文件条目用 explorer.exe /select 定位
+    {
+        let history_ref = Rc::clone(history);
+        let view_ref = Rc::clone(view);
         let self_copied = Rc::clone(self_copied);
         let toasts = Rc::clone(toasts);
         window.on_item_clicked(move |index| {
-            if index < 0 {
+            let Some((_orig, kind, full_text, target_path)) =
+                resolve_history_index(&view_ref, &history_ref, index)
+            else {
                 return;
-            }
-            let (kind, full_text, target_path) = {
-                let store = history_ref.borrow();
-                let Some(item) = store.items().get(index as usize) else {
-                    return;
-                };
-                let full = if item.full.trim().is_empty() {
-                    item.body.clone()
-                } else {
-                    item.full.clone()
-                };
-                (item.kind.clone(), full, item.target_path.clone())
             };
             if kind == "folder" {
-                if let Some(path) = target_path {
-                    reveal_in_explorer(&path);
+                if target_path.trim().is_empty() {
+                    toasts.show("文件定位失败", "该条记录缺少目标路径", "文件", 2000);
+                } else {
+                    reveal_in_explorer(&target_path);
                 }
                 return;
             }
-            if full_text.trim().is_empty() {
+            copy_history_text(&full_text, "已复制到剪贴板", &self_copied, &toasts);
+        });
+    }
+
+    // 右侧 32x32 Copy IconButton：剪贴板/通知复制完整正文，文件条目复制完整路径
+    {
+        let history_ref = Rc::clone(history);
+        let view_ref = Rc::clone(view);
+        let self_copied = Rc::clone(self_copied);
+        let toasts = Rc::clone(toasts);
+        window.on_copy_clicked(move |index| {
+            let Some((_orig, kind, full_text, target_path)) =
+                resolve_history_index(&view_ref, &history_ref, index)
+            else {
                 return;
-            }
-            *self_copied.borrow_mut() = Some(full_text.clone());
-            match clipboard_watch::set_clipboard_text(&full_text) {
-                Ok(()) => {
-                    toasts.show("已复制到剪贴板", &preview_text(&full_text, 80), "剪贴板", 1400)
-                }
-                Err(err) => {
-                    *self_copied.borrow_mut() = None;
-                    toasts.show("复制失败", &err, "剪贴板", 2200);
-                }
+            };
+            if kind == "folder" {
+                copy_history_text(&target_path, "已复制文件路径", &self_copied, &toasts);
+            } else {
+                copy_history_text(&full_text, "已复制到剪贴板", &self_copied, &toasts);
             }
         });
     }
@@ -247,6 +391,7 @@ fn open_history_window(
     }
 
     let _ = window.show();
+    theme::apply_dwm_round_corners(&window);
     *guard = Some(window);
 }
 
@@ -412,6 +557,7 @@ fn open_settings_window(
             return;
         }
     };
+    theme::apply_to_settings(&window, &theme::snapshot());
     settings::populate_window(&window, &cfg.borrow());
     reset_kde_state(kde_state);
 
@@ -478,6 +624,7 @@ fn open_settings_window(
 
     center_settings_window(&window);
     if window.show().is_ok() {
+        theme::apply_dwm_round_corners(&window);
         *guard = Some(window);
     }
 }
@@ -492,6 +639,7 @@ fn apply_settings_change(
     toasts: &Rc<ToastManager>,
     syncthing: &Rc<RefCell<SyncthingManager>>,
     history_window: &Rc<RefCell<Option<HistoryWindow>>>,
+    history_view: &Rc<RefCell<HistoryViewState>>,
 ) -> Result<AppConfig, String> {
     let new_cfg = {
         let base = cfg.borrow();
@@ -508,7 +656,7 @@ fn apply_settings_change(
         new_cfg.syncthing_web_url.clone(),
     );
     *cfg.borrow_mut() = new_cfg.clone();
-    refresh_open_history(history_window, history);
+    refresh_open_history(history_window, history, history_view);
     Ok(new_cfg)
 }
 
@@ -599,26 +747,12 @@ fn run_send_cli_mode(
                 let _ = updated.save(base_dir);
             }
             let duration = cfg.send_success_ms.max(800);
-            toasts.show_with_colors(
-                &report.title,
-                &report.body,
-                "已发送",
-                duration,
-                Some(slint::Color::from_rgb_u8(0x14, 0x6C, 0x2E)),
-                Some(slint::Color::from_rgb_u8(0xC8, 0xF7, 0xCE)),
-            );
+            toasts.show_toned(&report.title, &report.body, "check", duration, 1);
             duration + 300
         }
         Err(err) => {
             let duration = 3200u64;
-            toasts.show_with_colors(
-                "发送到手机失败",
-                &err,
-                "失败",
-                duration,
-                Some(slint::Color::from_rgb_u8(0xB3, 0x26, 0x1E)),
-                Some(slint::Color::from_rgb_u8(0xF9, 0xDE, 0xDC)),
-            );
+            toasts.show_toned("发送到手机失败", &err, "error", duration, 2);
             duration + 300
         }
     };
@@ -705,6 +839,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 按需历史窗口（首次点击托盘「通知历史」才创建）
     let history_window: Rc<RefCell<Option<HistoryWindow>>> = Rc::new(RefCell::new(None));
+    let history_view: Rc<RefCell<HistoryViewState>> = Rc::new(RefCell::new(HistoryViewState::default()));
     let history_close = Rc::new(Cell::new(false));
     let self_copied: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
@@ -744,6 +879,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let poll_timer = Timer::default();
     let poll_history = Rc::clone(&history);
     let poll_history_window = Rc::clone(&history_window);
+    let poll_history_view = Rc::clone(&history_view);
     let poll_history_close = Rc::clone(&history_close);
     let poll_self_copied = Rc::clone(&self_copied);
     let poll_toasts = Rc::clone(&toasts);
@@ -758,12 +894,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sunshine_ticks: u32 = 0;
     let mut last_sunshine_state: Option<sunshine::ServiceState> = None;
     let mut last_shutdown_secs: Option<u64> = None;
+    let mut theme_ticks: u32 = 0;
+    let mut last_theme = theme::snapshot();
 
     poll_timer.start(
         TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
-            // 0. 设置窗口动作（取消 / 应用 / 保存）
+            // 0. 系统深浅主题 / MessageFont 变化热更新（每2秒检查一次注册表）
+            theme_ticks = theme_ticks.wrapping_add(1);
+            if theme_ticks % 8 == 0 {
+                let snap = theme::snapshot();
+                if snap != last_theme {
+                    last_theme = snap.clone();
+                    poll_toasts.apply_theme(&snap);
+                    if let Some(win) = poll_history_window.borrow().as_ref() {
+                        theme::apply_to_history(win, &snap);
+                    }
+                    if let Some(win) = poll_settings_window.borrow().as_ref() {
+                        theme::apply_to_settings(win, &snap);
+                    }
+                    poll_shutdown.borrow().apply_theme(&snap);
+                }
+            }
+
+            // 1. 设置窗口动作（取消 / 应用 / 保存）
             let pending_action = poll_settings_action.replace(SettingsAction::None);
             match pending_action {
                 SettingsAction::Cancel => {
@@ -780,6 +935,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &poll_toasts,
                             &poll_syncthing,
                             &poll_history_window,
+                            &poll_history_view,
                         ) {
                             Ok(_) => {
                                 if pending_action == SettingsAction::Save {
@@ -837,6 +993,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     open_history_window(
                         &poll_history_window,
                         &poll_history,
+                        &poll_history_view,
                         &poll_self_copied,
                         &poll_history_close,
                         &poll_toasts,
@@ -982,7 +1139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &text,
                         None,
                     );
-                    refresh_open_history(&poll_history_window, &poll_history);
+                    refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
                     if sound_enabled {
                         play_alert_sound(&sound_file, &poll_base_dir);
                     }
@@ -1014,7 +1171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &full_text,
                     None,
                 );
-                refresh_open_history(&poll_history_window, &poll_history);
+                refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
                 if sound_enabled {
                     play_alert_sound(&sound_file, &poll_base_dir);
                 }
@@ -1042,7 +1199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &parent,
                         Some(path.to_string_lossy().to_string()),
                     );
-                    refresh_open_history(&poll_history_window, &poll_history);
+                    refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
                     poll_toasts.show(&format!("新文件：{name}"), &parent, "文件", display_ms);
                 }
             }

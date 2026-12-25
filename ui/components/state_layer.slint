@@ -1,0 +1,58 @@
+import { Theme } from "../theme/tokens.slint";
+
+// 统一 StateLayer + FocusScope：dragged > pressed > focused > hovered > none
+// 鼠标/触控按下时退出 keyboard-focus-mode，Tab 导航进入时开启 keyboard-focus-mode。
+export component MdStateLayer inherits TouchArea {
+    in property <bool> focusable: true;
+    in property <color> state-color: Theme.on-surface;
+    in property <length> layer-radius: 0px;
+    out property <bool> has-focus <=> focus-scope.has-focus;
+
+    forward-focus: focus-scope;
+
+    pointer-event(ev) => {
+        if (ev.kind == PointerEventKind.down) {
+            Theme.keyboard-focus-mode = false;
+        }
+    }
+
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: root.layer-radius;
+        background: !root.enabled ? transparent
+            : root.pressed ? root.state-color.with-alpha(Theme.state-dragged)
+            : focus-scope.has-focus ? root.state-color.with-alpha(Theme.state-focus)
+            : root.has-hover ? root.state-color.with-alpha(Theme.state-hover)
+            : transparent;
+        animate background {
+            duration: Theme.motion-fast-effects;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        }
+    }
+
+    focus-scope := FocusScope {
+        x: 0; y: 0;
+        width: 0px; height: 0px;
+        enabled: root.enabled && root.focusable;
+        focus-on-tab-navigation: root.enabled && root.focusable;
+
+        key-pressed(event) => {
+            if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
+                Theme.keyboard-focus-mode = true;
+            }
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                Theme.keyboard-focus-mode = true;
+            } else if (reason == FocusReason.pointer-click) {
+                Theme.keyboard-focus-mode = false;
+            }
+        }
+    }
+}

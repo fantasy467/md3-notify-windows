@@ -1,0 +1,140 @@
+import { Theme } from "../theme/tokens.slint";
+
+// 统一文字基类：字体族来自 Rust 注入的 Theme.font-family，字号/行高/字重/字距来自 TypeScale Token
+export component MdText inherits Text {
+    in property <length> type-size: Theme.type-body-medium-size;
+    in property <float> type-line-height-factor: Theme.type-body-medium-line-height-factor;
+    in property <int> type-weight: Theme.type-body-medium-weight;
+    in property <int> type-emph-weight: Theme.type-body-medium-emph-weight;
+    in property <length> type-letter-spacing: Theme.type-body-medium-letter-spacing;
+    in property <length> type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+    in property <bool> emphasized: false;
+
+    font-family: Theme.font-family;
+    font-size: root.type-size;
+    line-height-factor: root.type-line-height-factor;
+    font-weight: root.emphasized ? root.type-emph-weight : root.type-weight;
+    letter-spacing: root.emphasized ? root.type-emph-letter-spacing : root.type-letter-spacing;
+    color: Theme.on-surface;
+}
+
+export component TypeDisplayLarge inherits MdText {
+    type-size: Theme.type-display-large-size;
+    type-line-height-factor: Theme.type-display-large-line-height-factor;
+    type-weight: Theme.type-display-large-weight;
+    type-emph-weight: Theme.type-display-large-emph-weight;
+    type-letter-spacing: Theme.type-display-large-letter-spacing;
+    type-emph-letter-spacing: Theme.type-display-large-emph-letter-spacing;
+}
+export component TypeDisplayMedium inherits MdText {
+    type-size: Theme.type-display-medium-size;
+    type-line-height-factor: Theme.type-display-medium-line-height-factor;
+    type-weight: Theme.type-display-medium-weight;
+    type-emph-weight: Theme.type-display-medium-emph-weight;
+    type-letter-spacing: Theme.type-display-medium-letter-spacing;
+    type-emph-letter-spacing: Theme.type-display-medium-emph-letter-spacing;
+}
+export component TypeDisplaySmall inherits MdText {
+    type-size: Theme.type-display-small-size;
+    type-line-height-factor: Theme.type-display-small-line-height-factor;
+    type-weight: Theme.type-display-small-weight;
+    type-emph-weight: Theme.type-display-small-emph-weight;
+    type-letter-spacing: Theme.type-display-small-letter-spacing;
+    type-emph-letter-spacing: Theme.type-display-small-emph-letter-spacing;
+}
+export component TypeHeadlineLarge inherits MdText {
+    type-size: Theme.type-headline-large-size;
+    type-line-height-factor: Theme.type-headline-large-line-height-factor;
+    type-weight: Theme.type-headline-large-weight;
+    type-emph-weight: Theme.type-headline-large-emph-weight;
+    type-letter-spacing: Theme.type-headline-large-letter-spacing;
+    type-emph-letter-spacing: Theme.type-headline-large-emph-letter-spacing;
+}
+export component TypeHeadlineMedium inherits MdText {
+    type-size: Theme.type-headline-medium-size;
+    type-line-height-factor: Theme.type-headline-medium-line-height-factor;
+    type-weight: Theme.type-headline-medium-weight;
+    type-emph-weight: Theme.type-headline-medium-emph-weight;
+    type-letter-spacing: Theme.type-headline-medium-letter-spacing;
+    type-emph-letter-spacing: Theme.type-headline-medium-emph-letter-spacing;
+}
+export component TypeHeadlineSmall inherits MdText {
+    type-size: Theme.type-headline-small-size;
+    type-line-height-factor: Theme.type-headline-small-line-height-factor;
+    type-weight: Theme.type-headline-small-weight;
+    type-emph-weight: Theme.type-headline-small-emph-weight;
+    type-letter-spacing: Theme.type-headline-small-letter-spacing;
+    type-emph-letter-spacing: Theme.type-headline-small-emph-letter-spacing;
+}
+export component TypeTitleLarge inherits MdText {
+    type-size: Theme.type-title-large-size;
+    type-line-height-factor: Theme.type-title-large-line-height-factor;
+    type-weight: Theme.type-title-large-weight;
+    type-emph-weight: Theme.type-title-large-emph-weight;
+    type-letter-spacing: Theme.type-title-large-letter-spacing;
+    type-emph-letter-spacing: Theme.type-title-large-emph-letter-spacing;
+}
+export component TypeTitleMedium inherits MdText {
+    type-size: Theme.type-title-medium-size;
+    type-line-height-factor: Theme.type-title-medium-line-height-factor;
+    type-weight: Theme.type-title-medium-weight;
+    type-emph-weight: Theme.type-title-medium-emph-weight;
+    type-letter-spacing: Theme.type-title-medium-letter-spacing;
+    type-emph-letter-spacing: Theme.type-title-medium-emph-letter-spacing;
+}
+export component TypeTitleSmall inherits MdText {
+    type-size: Theme.type-title-small-size;
+    type-line-height-factor: Theme.type-title-small-line-height-factor;
+    type-weight: Theme.type-title-small-weight;
+    type-emph-weight: Theme.type-title-small-emph-weight;
+    type-letter-spacing: Theme.type-title-small-letter-spacing;
+    type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
+}
+export component TypeBodyLarge inherits MdText {
+    type-size: Theme.type-body-large-size;
+    type-line-height-factor: Theme.type-body-large-line-height-factor;
+    type-weight: Theme.type-body-large-weight;
+    type-emph-weight: Theme.type-body-large-emph-weight;
+    type-letter-spacing: Theme.type-body-large-letter-spacing;
+    type-emph-letter-spacing: Theme.type-body-large-emph-letter-spacing;
+}
+export component TypeBodyMedium inherits MdText {
+    type-size: Theme.type-body-medium-size;
+    type-line-height-factor: Theme.type-body-medium-line-height-factor;
+    type-weight: Theme.type-body-medium-weight;
+    type-emph-weight: Theme.type-body-medium-emph-weight;
+    type-letter-spacing: Theme.type-body-medium-letter-spacing;
+    type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+}
+export component TypeBodySmall inherits MdText {
+    type-size: Theme.type-body-small-size;
+    type-line-height-factor: Theme.type-body-small-line-height-factor;
+    type-weight: Theme.type-body-small-weight;
+    type-emph-weight: Theme.type-body-small-emph-weight;
+    type-letter-spacing: Theme.type-body-small-letter-spacing;
+    type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+}
+export component TypeLabelLarge inherits MdText {
+    type-size: Theme.type-label-large-size;
+    type-line-height-factor: Theme.type-label-large-line-height-factor;
+    type-weight: Theme.type-label-large-weight;
+    type-emph-weight: Theme.type-label-large-emph-weight;
+    type-letter-spacing: Theme.type-label-large-letter-spacing;
+    type-emph-letter-spacing: Theme.type-label-large-emph-letter-spacing;
+}
+export component TypeLabelMedium inherits MdText {
+    type-size: Theme.type-label-medium-size;
+    type-line-height-factor: Theme.type-label-medium-line-height-factor;
+    type-weight: Theme.type-label-medium-weight;
+    type-emph-weight: Theme.type-label-medium-emph-weight;
+    type-letter-spacing: Theme.type-label-medium-letter-spacing;
+    type-emph-letter-spacing: Theme.type-label-medium-emph-letter-spacing;
+}
+export component TypeLabelSmall inherits MdText {
+    type-size: Theme.type-label-small-size;
+    type-line-height-factor: Theme.type-label-small-line-height-factor;
+    type-weight: Theme.type-label-small-weight;
+    type-emph-weight: Theme.type-label-small-emph-weight;
+    type-letter-spacing: Theme.type-label-small-letter-spacing;
+    type-emph-letter-spacing: Theme.type-label-small-emph-letter-spacing;
+}

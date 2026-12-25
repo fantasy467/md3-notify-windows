@@ -1,6 +1,9 @@
 import { Theme } from "../theme/tokens.slint";
+import { MdFocusRing } from "focus_ring.slint";
 
-// MD3 开关（StateLayer + 滑块位移动画）
+// MD3E Switch：轨道 52x32 radius 16；关=surface-container-highest + 2px outline；开=primary 无边框
+// 滑块：关 16x16 x8 outline；开 24x24 x24 on-primary；按下 28x28（关 x2 / 开 x22）
+// StateLayer 固定 40x40 圆；Motion fast-spatial 250ms cubic-bezier(0.38,1.21,0.22,1)
 export component MdSwitch inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
@@ -9,34 +12,98 @@ export component MdSwitch inherits Rectangle {
     width: 52px;
     height: 32px;
     border-radius: Theme.shape-full;
-    background: root.checked ? Theme.primary : Theme.surface-container-highest;
+    background: root.checked
+        ? (root.enabled ? Theme.primary : Theme.on-surface.with-alpha(Theme.disabled-container))
+        : (root.enabled ? Theme.surface-container-highest : Theme.surface-container-highest);
     border-width: root.checked ? 0px : 2px;
     border-color: Theme.outline;
-    opacity: root.enabled ? 1.0 : Theme.disabled-opacity;
+    opacity: root.enabled ? 1.0 : 0.72;
 
-    thumb := Rectangle {
-        width: root.checked ? 24px : 16px;
-        height: root.checked ? 24px : 16px;
-        border-radius: self.width / 2;
-        x: root.checked ? root.width - self.width - 4px : 8px;
-        y: (root.height - self.height) / 2;
-        background: root.checked ? Theme.on-primary : Theme.outline;
-        animate x, width, height { duration: Theme.motion-fast; easing: ease-out; }
+    animate background {
+        duration: Theme.motion-fast-spatial;
+        easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
     }
 
-    state := TouchArea {
+    // 固定 40x40 圆形 StateLayer，圆心跟随滑块中心（关=16，开=36）
+    Rectangle {
+        x: root.checked ? 16px : -4px;
+        y: -4px;
+        width: 40px;
+        height: 40px;
+        border-radius: Theme.shape-full;
+        background: root.checked ? Theme.primary : Theme.on-surface;
+        opacity: !root.enabled ? 0.0
+            : touch.pressed ? Theme.state-pressed
+            : focus-scope.has-focus ? Theme.state-focus
+            : touch.has-hover ? Theme.state-hover
+            : 0.0;
+        animate x, opacity {
+            duration: Theme.motion-fast-spatial;
+            easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+        }
+    }
+
+    thumb := Rectangle {
+        property <bool> pressed: touch.pressed && root.enabled;
+        width: root.checked ? (thumb.pressed ? 28px : 24px) : (thumb.pressed ? 28px : 16px);
+        height: self.width;
+        border-radius: Theme.shape-full;
+        x: root.checked
+            ? (thumb.pressed ? 22px : 24px)
+            : (thumb.pressed ? 2px : 8px);
+        y: (root.height - self.height) / 2;
+        background: root.checked ? Theme.on-primary : Theme.outline;
+
+        animate x, width, height, background {
+            duration: Theme.motion-fast-spatial;
+            easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+        }
+    }
+
+    touch := TouchArea {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
         enabled: root.enabled;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                Theme.keyboard-focus-mode = false;
+            }
+        }
         clicked => {
             root.checked = !root.checked;
             root.toggled(root.checked);
         }
     }
 
-    Rectangle {
-        border-radius: Theme.shape-full;
-        background: !root.enabled ? transparent
-            : state.pressed ? Theme.on-surface.with-alpha(Theme.state-pressed)
-            : state.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover)
-            : transparent;
+    focus-scope := FocusScope {
+        x: 0; y: 0;
+        width: 0px; height: 0px;
+        enabled: root.enabled;
+        focus-on-tab-navigation: root.enabled;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                Theme.keyboard-focus-mode = true;
+            } else if (reason == FocusReason.pointer-click) {
+                Theme.keyboard-focus-mode = false;
+            }
+        }
+        key-pressed(event) => {
+            if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
+                Theme.keyboard-focus-mode = true;
+            }
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    MdFocusRing {
+        active: focus-scope.has-focus;
+        ring-radius: 16px + Theme.focus-ring-control-radius-add;
+        ring-offset: Theme.focus-ring-control-offset;
     }
 }

@@ -1,108 +1,144 @@
 import { Theme } from "theme/tokens.slint";
+export { Theme }
+import { MdIcon } from "components/icon.slint";
+import { MdText } from "components/typography.slint";
 
+// MD3E 通知卡片（360x80 视觉卡 + 四周 12px 阴影留白 = 384x104 窗口）
+// 卡：padding 12/16、gap 12、bg surface-container-high、1px outline-variant、radius 12、L2（hover L3）
+// 图标容器 36x36 radius 10，bg primary-container，图标 20 on-primary-container
+// 标题 title-small 单行省略；正文 body-small 最多 2 行
+// tone: 0=默认信息，1=成功（绿色卡），2=错误（红色卡）
 export component ToastWindow inherits Window {
     in property <string> toast-title: "MD3 Notify";
     in property <string> toast-body: "";
-    in property <string> badge-text: "通知";
-    in property <color> accent: Theme.primary;
-    in property <color> container: Theme.surface-container-low;
-    in property <length> card-radius: Theme.shape-xl;
-    /// 堆叠层级：0 = 最前（1.0），越靠后的卡片越小（sonner 式层叠缩进）
+    in property <string> toast-icon: "bell";
+    in property <int> tone: 0;
+    in property <length> card-radius: Theme.card-radius;
+    /// 堆叠层级：0 = 最前（1.0），越靠后的卡片越小
     in property <float> stack-scale: 1.0;
+    /// 鼠标悬停卡片区域时抬升到 L3 并暂停自动消失计时
+    in property <bool> hovered: false;
 
     callback clicked();
     callback dismissed();
 
-    // 384x116 逻辑像素：360x92 卡片 + 四周 12px 阴影留白
     width: 384px;
-    height: 116px;
+    height: 104px;
     no-frame: true;
     always-on-top: true;
     background: transparent;
 
-    Rectangle {
+    property <color> card-bg: root.tone == 1 ? Theme.success-container
+        : root.tone == 2 ? Theme.error-container
+        : Theme.surface-container-high;
+    property <color> icon-bg: root.tone == 1 ? Theme.success
+        : root.tone == 2 ? Theme.error
+        : Theme.primary-container;
+    property <color> icon-fg: root.tone == 1 ? Theme.on-success
+        : root.tone == 2 ? Theme.on-error
+        : Theme.on-primary-container;
+    property <color> title-fg: root.tone == 1 ? Theme.on-success-container
+        : root.tone == 2 ? Theme.on-error-container
+        : Theme.on-surface;
+    property <color> body-fg: root.tone == 1 ? Theme.on-success-container.with-alpha(0.80)
+        : root.tone == 2 ? Theme.on-error-container.with-alpha(0.80)
+        : Theme.on-surface-variant;
+    property <bool> shadow-visible: Theme.enable-shadows;
+    property <float> s: root.hovered ? 1.0 : 0.0;
+
+    card := Rectangle {
         x: 12px;
         y: 12px;
-        width: root.width - 24px;
-        height: root.height - 24px;
+        width: 360px;
+        height: 80px;
         border-radius: root.card-radius;
-        background: root.container;
+        background: root.card-bg;
         border-width: 1px;
         border-color: Theme.outline-variant;
-        drop-shadow-blur: 14px;
-        drop-shadow-offset-y: 4px;
-        drop-shadow-color: Theme.shadow;
+
+        // 单层阴影：L2 hover L3，软件渲染路径自动关闭
+        drop-shadow-color: root.shadow-visible ? Theme.elevation-color : transparent;
+        drop-shadow-blur: !root.shadow-visible ? 0px : (root.hovered ? Theme.elevation-blur-3 : Theme.elevation-blur-2);
+        drop-shadow-offset-y: !root.shadow-visible ? 0px : (root.hovered ? Theme.elevation-y-3 : Theme.elevation-y-2);
+        drop-shadow-offset-x: 0px;
+
         transform-scale: root.stack-scale;
-        animate transform-scale { duration: Theme.motion-medium; easing: ease-out; }
+        animate transform-scale {
+            duration: Theme.motion-fast-spatial;
+            easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+        }
+        animate drop-shadow-blur, drop-shadow-offset-y, background {
+            duration: Theme.motion-fast-effects;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        }
 
         HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 12px;
-            padding-top: 12px;
-            padding-bottom: 12px;
-            spacing: 12px;
+            padding-left: Theme.space-lg;
+            padding-right: Theme.space-lg;
+            padding-top: Theme.space-md;
+            padding-bottom: Theme.space-md;
+            spacing: Theme.space-md;
             alignment: start;
 
             Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: Theme.shape-full;
-                background: root.accent.with-alpha(0.14);
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: root.icon-bg;
+                clip: false;
 
-                Text {
-                    text: root.badge-text;
-                    color: root.accent;
-                    font-size: Theme.font-label-small;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                MdIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    name: root.toast-icon;
+                    icon-size: 20px;
+                    icon-color: root.icon-fg;
                 }
             }
 
             VerticalLayout {
-                alignment: center;
-                spacing: 4px;
                 horizontal-stretch: 1;
+                alignment: center;
+                spacing: Theme.space-xs;
 
-                Text {
+                MdText {
                     text: root.toast-title;
-                    color: Theme.on-surface;
-                    font-size: Theme.font-title-small;
-                    font-weight: 600;
+                    type-size: Theme.type-title-small-size;
+                    type-line-height-factor: Theme.type-title-small-line-height-factor;
+                    type-weight: Theme.type-title-small-weight;
+                    type-emph-weight: Theme.type-title-small-emph-weight;
+                    type-letter-spacing: Theme.type-title-small-letter-spacing;
+                    type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
+                    color: root.title-fg;
                     overflow: elide;
+                    wrap: no-wrap;
                 }
 
-                Text {
+                if root.toast-body != "" : MdText {
                     text: root.toast-body;
-                    color: Theme.on-surface-variant;
-                    font-size: Theme.font-body-small;
+                    type-size: Theme.type-body-small-size;
+                    type-line-height-factor: Theme.type-body-small-line-height-factor;
+                    type-weight: Theme.type-body-small-weight;
+                    type-emph-weight: Theme.type-body-small-emph-weight;
+                    type-letter-spacing: Theme.type-body-small-letter-spacing;
+                    type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                    color: root.body-fg;
                     overflow: elide;
                     wrap: word-wrap;
-                }
-            }
-
-            Rectangle {
-                width: 24px;
-                height: 24px;
-                border-radius: Theme.shape-full;
-                background: close-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
-
-                Text {
-                    text: "×";
-                    color: Theme.on-surface-variant;
-                    font-size: 16px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                close-touch := TouchArea {
-                    clicked => { root.dismissed(); }
+                    max-lines: 2;
                 }
             }
         }
 
         TouchArea {
-            z: -1;
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    Theme.keyboard-focus-mode = false;
+                }
+            }
             clicked => { root.clicked(); }
         }
     }

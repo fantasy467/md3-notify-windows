@@ -1,0 +1,109 @@
+import { Theme } from "../theme/tokens.slint";
+
+// 统一 24x24 线性图标集，全部通过 Theme 颜色渲染（不使用字体图标或文字角标）
+export component MdIcon inherits Rectangle {
+    in property <string> name: "";
+    in property <length> icon-size: 20px;
+    in property <color> icon-color: Theme.on-surface;
+
+    width: root.icon-size;
+    height: root.icon-size;
+    background: transparent;
+
+    if root.name == "copy" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 9 9 H 19 V 20 H 9 Z M 5 15 V 4 H 15";
+    }
+    if root.name == "close" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 2.0px;
+        commands: "M 6 6 L 18 18 M 18 6 L 6 18";
+    }
+    if root.name == "clipboard" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 9 4 H 15 V 7 H 9 Z M 7 6 H 5 V 20 H 19 V 6 H 17 M 9 11 H 15 M 9 15 H 14";
+    }
+    if root.name == "bell" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 6 17 H 18 V 15 H 16 V 10 L 14 7 H 10 L 8 10 V 15 H 6 Z M 10 20 H 14";
+    }
+    if root.name == "folder" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 3 7 H 10 L 12 9 H 21 V 19 H 3 Z";
+    }
+    if root.name == "timer" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 12 4 A 8 8 0 1 0 12 20 A 8 8 0 1 0 12 4 M 12 7 V 12 L 15.5 14";
+    }
+    if root.name == "error" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 12 3 L 22 20 H 2 Z M 12 9 V 14 M 12 16.5 V 17.5";
+    }
+    if root.name == "check" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 2.0px;
+        commands: "M 5 12 L 10 17 L 19 7";
+    }
+    if root.name == "chevron-down" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 2.0px;
+        commands: "M 6 9 L 12 15 L 18 9";
+    }
+    if root.name == "search" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 10.5 4 A 6.5 6.5 0 1 0 10.5 17 A 6.5 6.5 0 1 0 10.5 4 M 15.5 15.5 L 21 21";
+    }
+    if root.name == "app" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 4 5 H 20 V 19 H 4 Z M 4 9 H 20";
+    }
+    if root.name == "file" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 6 3 H 14 L 19 8 V 21 H 6 Z M 14 3 V 8 H 19";
+    }
+    if root.name == "cast" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 3 6 H 21 V 18 H 15 M 3 11 A 7 7 0 0 1 10 18 M 3 15 A 3 3 0 0 1 6 18 M 3 19 H 3.2";
+    }
+    if root.name == "tune" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 4 7 H 20 M 4 12 H 20 M 4 17 H 20 M 8 5 V 9 M 15 10 V 14 M 10 15 V 19";
+    }
+    if root.name == "link" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 10 14 L 14 10 M 9 7 H 7 V 17 H 9 M 15 7 H 17 V 17 H 15";
+    }
+    if root.name == "phone" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
+        commands: "M 7 3 H 17 V 21 H 7 Z M 10 18 H 14";
+    }
+}

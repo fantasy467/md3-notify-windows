@@ -1,93 +1,160 @@
 import { Theme } from "../theme/tokens.slint";
+import { MdText } from "typography.slint";
+import { MdIcon } from "icon.slint";
+import { MdStateLayer } from "state_layer.slint";
+import { MdFocusRing } from "focus_ring.slint";
 
-// MD3 下拉选择器：点击后在 PopupWindow 中展示选项，自动关闭并回调 selected(index)
+// MD3E Select：触发器 h40、radius 12、pad 0 12 0 16、右箭头 20px
+// Popup：surface-container-low、radius 8、padding 4、min-w 112 / max-w 280、单层 L2
+// MenuItem：h44（副文案 60）、px12、gap12、选中 tertiary-container/on-tertiary-container
 export component MdSelect inherits Rectangle {
     in property <[string]> options: [];
+    in property <[string]> option-secondary: [];
     in-out property <int> current-index: 0;
     in property <bool> enabled: true;
     in property <string> placeholder: "请选择";
     callback selected(int);
 
-    height: 42px;
-    border-radius: Theme.shape-sm;
-    background: root.enabled ? Theme.surface-container-lowest : Theme.surface-container-high;
-    border-width: 1px;
-    border-color: touch.has-hover && root.enabled ? Theme.primary : Theme.outline-variant;
-    opacity: root.enabled ? 1.0 : 0.72;
+    property <bool> has-value: root.current-index >= 0 && root.current-index < root.options.length;
+    property <length> item-height: root.option-secondary.length > 0 ? 60px : 44px;
+    property <int> visible-count: Math.min(Math.max(root.options.length, 1), 8);
 
-    Text {
-        x: Theme.space-md;
-        y: 0;
-        width: parent.width - 42px;
+    height: 40px;
+    border-radius: Theme.input-radius;
+    background: root.enabled ? Theme.surface-container-highest : Theme.on-surface.with-alpha(Theme.disabled-container);
+    border-width: touch.has-focus ? 2px : 1px;
+    border-color: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-container)
+        : touch.has-focus ? Theme.primary
+        : touch.has-hover ? Theme.on-surface-variant
+        : Theme.outline-variant;
+
+    animate border-color, background {
+        duration: Theme.motion-fast-effects;
+        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+    }
+
+    MdText {
+        x: 16px; y: 0;
+        width: parent.width - 56px;
         height: parent.height;
-        text: root.current-index >= 0 && root.current-index < root.options.length ? root.options[root.current-index] : root.placeholder;
-        color: root.current-index >= 0 && root.current-index < root.options.length ? Theme.on-surface : Theme.on-surface-variant;
-        font-size: Theme.font-body-large;
+        horizontal-alignment: left;
         vertical-alignment: center;
+        text: root.has-value ? root.options[root.current-index] : root.placeholder;
+        type-size: Theme.type-body-medium-size;
+        type-line-height-factor: Theme.type-body-medium-line-height-factor;
+        type-weight: Theme.type-body-medium-weight;
+        type-emph-weight: Theme.type-body-medium-emph-weight;
+        type-letter-spacing: Theme.type-body-medium-letter-spacing;
+        type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+        color: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-content)
+            : root.has-value ? Theme.on-surface : Theme.on-surface-variant;
         overflow: elide;
     }
 
-    Text {
-        x: parent.width - 32px;
-        y: 0;
-        width: 20px;
-        height: parent.height;
-        text: "▾";
-        color: Theme.on-surface-variant;
-        font-size: Theme.font-title-medium;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    MdIcon {
+        x: parent.width - 12px - 20px;
+        y: (parent.height - 20px) / 2;
+        name: "chevron-down";
+        icon-size: 20px;
+        icon-color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
     }
 
-    touch := TouchArea {
+    touch := MdStateLayer {
         enabled: root.enabled;
+        state-color: Theme.on-surface;
+        layer-radius: Theme.input-radius;
         clicked => { popup.show(); }
     }
 
+    MdFocusRing {
+        active: touch.has-focus;
+        ring-radius: Theme.input-radius + Theme.focus-ring-control-radius-add;
+        ring-offset: Theme.focus-ring-control-offset;
+        target-width: root.width;
+        target-height: root.height;
+    }
+
     popup := PopupWindow {
-        x: 0;
+        x: 0px;
         y: root.height + 4px;
-        width: root.width;
-        height: Math.min(Math.max(root.options.length, 1), 8) * 40px + 8px;
+        width: Math.min(280px, Math.max(112px, root.width));
+        height: root.visible-count * root.item-height + 8px;
         close-policy: close-on-click-outside;
 
-        Rectangle {
-            background: Theme.surface-container-high;
-            border-radius: Theme.shape-md;
-            border-width: 1px;
-            border-color: Theme.outline-variant;
-            drop-shadow-blur: 12px;
-            drop-shadow-offset-y: 4px;
-            drop-shadow-color: Theme.shadow;
+        menu-bg := Rectangle {
+            background: Theme.surface-container-low;
+            border-radius: Theme.menu-radius;
+            drop-shadow-color: Theme.enable-shadows ? Theme.elevation-color : transparent;
+            drop-shadow-blur: Theme.enable-shadows ? Theme.elevation-blur-2 : 0px;
+            drop-shadow-offset-y: Theme.enable-shadows ? Theme.elevation-y-2 : 0px;
+            drop-shadow-offset-x: 0px;
 
             VerticalLayout {
-                padding: 4px;
+                padding: Theme.space-xs;
                 spacing: 0px;
 
-                for opt[idx] in root.options : Rectangle {
-                    height: 40px;
-                    border-radius: Theme.shape-sm;
-                    background: idx == root.current-index ? Theme.secondary-container
-                        : opt-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover)
-                        : transparent;
+                for opt[idx] in root.options : opt-row := Rectangle {
+                    property <int> last-idx: root.options.length - 1;
+                    property <bool> is-first: idx == 0;
+                    property <bool> is-last: idx == opt-row.last-idx;
+                    property <bool> is-selected: idx == root.current-index;
+                    property <string> sub: idx < root.option-secondary.length ? root.option-secondary[idx] : "";
+
+                    height: opt-row.sub != "" ? 60px : 44px;
+                    background: opt-row.is-selected ? Theme.tertiary-container : transparent;
+                    border-top-left-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-first ? Theme.card-radius : Theme.shape-xs);
+                    border-top-right-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-first ? Theme.card-radius : Theme.shape-xs);
+                    border-bottom-left-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-last ? Theme.card-radius : Theme.shape-xs);
+                    border-bottom-right-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-last ? Theme.card-radius : Theme.shape-xs);
+                    clip: true;
+
+                    animate background {
+                        duration: Theme.motion-fast-effects;
+                        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+                    }
 
                     HorizontalLayout {
                         padding-left: Theme.space-md;
                         padding-right: Theme.space-md;
+                        spacing: 0px;
                         alignment: start;
 
-                        Text {
-                            text: opt;
-                            color: idx == root.current-index ? Theme.on-secondary-container : Theme.on-surface;
-                            font-size: Theme.font-body-medium;
-                            font-weight: idx == root.current-index ? 600 : 400;
-                            vertical-alignment: center;
-                            overflow: elide;
+                        VerticalLayout {
                             horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 0px;
+
+                            MdText {
+                                text: opt;
+                                type-size: Theme.type-body-medium-size;
+                                type-line-height-factor: Theme.type-body-medium-line-height-factor;
+                                type-weight: Theme.type-body-medium-weight;
+                                type-emph-weight: Theme.type-body-medium-emph-weight;
+                                type-letter-spacing: Theme.type-body-medium-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+                                color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface;
+                                overflow: elide;
+                            }
+                            if opt-row.sub != "" : MdText {
+                                text: opt-row.sub;
+                                type-size: Theme.type-body-small-size;
+                                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                                type-weight: Theme.type-body-small-weight;
+                                type-emph-weight: Theme.type-body-small-emph-weight;
+                                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                                color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface-variant;
+                                overflow: elide;
+                            }
                         }
                     }
 
-                    opt-touch := TouchArea {
+                    // MenuItem StateLayer + 点击
+                    opt-touch := MdStateLayer {
+                        enabled: true;
+                        focusable: false;
+                        state-color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface;
+                        layer-radius: 0px;
                         clicked => {
                             root.current-index = idx;
                             popup.close();

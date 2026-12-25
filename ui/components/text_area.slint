@@ -1,59 +1,118 @@
 import { Theme } from "../theme/tokens.slint";
+import { MdText } from "typography.slint";
+import { MdFocusRing } from "focus_ring.slint";
 
-// MD3 多行输入框（监听应用列表等）
+// MD3E TextArea：min-h 88、pad 10/12、radius 12、body-medium，边框状态同 TextField
 export component MdTextArea inherits VerticalLayout {
-    in property <string> label: "";
     in-out property <string> text: "";
     in property <string> placeholder: "";
-    in property <string> hint: "";
     in property <bool> enabled: true;
+    in property <bool> invalid: false;
+    in property <string> error-text: "";
     callback edited(string);
 
     spacing: Theme.space-xs;
 
-    if root.label != "" : Text {
-        text: root.label;
-        color: Theme.on-surface-variant;
-        font-size: Theme.font-label-medium;
-        overflow: elide;
-    }
+    field-box := Rectangle {
+        horizontal-stretch: 1;
+        height: 88px;
+        border-radius: Theme.input-radius;
+        background: root.enabled ? Theme.surface-container-highest : Theme.on-surface.with-alpha(Theme.disabled-container);
+        border-width: field-box.focused || root.invalid ? 2px : 1px;
+        border-color: root.invalid ? Theme.error
+            : field-box.focused ? Theme.primary
+            : field-touch.has-hover && root.enabled ? Theme.on-surface-variant
+            : Theme.outline-variant;
+        clip: false;
 
-    Rectangle {
-        height: 116px;
-        border-radius: Theme.shape-sm;
-        background: root.enabled ? Theme.surface-container-lowest : Theme.surface-container-high;
-        border-width: input.has-focus ? 2px : 1px;
-        border-color: input.has-focus ? Theme.primary : Theme.outline-variant;
-        opacity: root.enabled ? 1.0 : 0.72;
+        property <bool> focused: input.has-focus;
 
-        input := TextInput {
-            x: Theme.space-md;
-            y: Theme.space-sm;
-            width: parent.width - 2 * Theme.space-md;
-            height: parent.height - 2 * Theme.space-sm;
-            text <=> root.text;
-            single-line: false;
-            wrap: word-wrap;
-            enabled: root.enabled;
-            color: Theme.on-surface;
-            font-size: Theme.font-body-large;
-            edited => { root.edited(root.text); }
+        animate border-color, background {
+            duration: Theme.motion-fast-effects;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
 
-        if root.text == "" && root.placeholder != "" && !input.has-focus : Text {
+        field-touch := TouchArea {
+            enabled: root.enabled && false;
+            width: parent.width; height: parent.height;
+        }
+
+        VerticalLayout {
+            padding-top: 10px;
+            padding-bottom: 10px;
+            padding-left: Theme.space-md;
+            padding-right: Theme.space-md;
+
+            input := TextInput {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                text <=> root.text;
+                single-line: false;
+                wrap: word-wrap;
+                enabled: root.enabled;
+                color: root.enabled ? Theme.on-surface : Theme.on-surface.with-alpha(Theme.disabled-content);
+                font-family: Theme.font-family;
+                font-size: Theme.type-body-medium-size;
+                font-weight: Theme.type-body-medium-weight;
+                letter-spacing: Theme.type-body-medium-letter-spacing;
+                line-height-factor: Theme.type-body-medium-line-height-factor;
+                selection-foreground-color: Theme.on-primary;
+                selection-background-color: Theme.primary;
+                edited => { root.edited(root.text); }
+                key-pressed(event) => {
+                    if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
+                        Theme.keyboard-focus-mode = true;
+                    }
+                    return reject;
+                }
+            }
+        }
+
+        if root.text == "" && root.placeholder != "" && !input.has-focus : MdText {
+            x: Theme.space-md; y: 10px;
+            width: parent.width - 2 * Theme.space-md;
             text: root.placeholder;
-            x: Theme.space-md;
-            y: Theme.space-sm;
-            width: parent.width - 2 * Theme.space-md;
-            color: Theme.on-surface-variant.with-alpha(0.72);
-            font-size: Theme.font-body-large;
+            type-size: Theme.type-body-medium-size;
+            type-line-height-factor: Theme.type-body-medium-line-height-factor;
+            type-weight: Theme.type-body-medium-weight;
+            type-emph-weight: Theme.type-body-medium-emph-weight;
+            type-letter-spacing: Theme.type-body-medium-letter-spacing;
+            type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+            color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
+            wrap: word-wrap;
+        }
+
+        TouchArea {
+            x: 0; y: 0;
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled && Theme.keyboard-focus-mode;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    Theme.keyboard-focus-mode = false;
+                    input.focus();
+                }
+            }
+        }
+
+        MdFocusRing {
+            active: input.has-focus;
+            ring-radius: Theme.input-radius + Theme.focus-ring-control-radius-add;
+            ring-offset: Theme.focus-ring-control-offset;
+            target-width: field-box.width;
+            target-height: field-box.height;
         }
     }
 
-    if root.hint != "" : Text {
-        text: root.hint;
-        color: Theme.on-surface-variant.with-alpha(0.82);
-        font-size: Theme.font-label-small;
+    if root.error-text != "" : MdText {
+        text: root.error-text;
+        type-size: Theme.type-label-small-size;
+        type-line-height-factor: Theme.type-label-small-line-height-factor;
+        type-weight: Theme.type-label-small-weight;
+        type-emph-weight: Theme.type-label-small-emph-weight;
+        type-letter-spacing: Theme.type-label-small-letter-spacing;
+        type-emph-letter-spacing: Theme.type-label-small-emph-letter-spacing;
+        color: Theme.error;
         wrap: word-wrap;
     }
 }

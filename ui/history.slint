@@ -1,143 +1,247 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme/tokens.slint";
-import { MdCard } from "components/card.slint";
+export { Theme }
+import { MdTextField } from "components/text_field.slint";
+import { MdIconButton } from "components/button.slint";
+import { MdIcon } from "components/icon.slint";
+import { MdStateLayer } from "components/state_layer.slint";
+import { MdFocusRing } from "components/focus_ring.slint";
+import { MdText } from "components/typography.slint";
 
 export struct HistoryEntry {
     kind: string,
     meta: string,
     title: string,
     summary: string,
-    action-hint: string,
+    icon: string,
+    /// 3-slot ListItem 行数：1 -> 56px，2 -> 72px，3 -> 88px
+    slots: int,
 }
 
+// MD3E 按需历史窗口：pad 16、顶部搜索框 40px + 间距 12；
+// 3-slot ListItem（单 56 / 双 72 / 三 88，pad 10 16，gap 12）；
+// 分组外角 12 / 内角 4（hover/focus 过渡 12）；左侧图标区分类型，右侧仅 32x32 Copy IconButton。
 export component HistoryWindow inherits Window {
     title: "通知历史";
-    width: 460px;
-    height: 620px;
-    background: Theme.surface-container-low;
+    width: 500px;
+    height: 640px;
+    background: Theme.surface;
 
     in property <[HistoryEntry]> items;
+    in-out property <string> search-text: "";
+    callback search-changed(string);
     callback item-clicked(int);
+    callback copy-clicked(int);
     callback closed();
 
+    // 点击窗口空白处退出键盘焦点模式
+    TouchArea {
+        z: -10;
+        x: 0; y: 0;
+        width: parent.width; height: parent.height;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                Theme.keyboard-focus-mode = false;
+            }
+        }
+    }
+
     VerticalLayout {
-        padding: Theme.space-xl;
+        padding: Theme.space-lg;
         spacing: Theme.space-md;
 
         HorizontalLayout {
-            spacing: Theme.space-md;
+            spacing: Theme.space-sm;
+            alignment: start;
 
-            VerticalLayout {
-                spacing: 2px;
+            MdTextField {
                 horizontal-stretch: 1;
-
-                Text {
-                    text: "通知历史";
-                    color: Theme.on-surface;
-                    font-size: Theme.font-title-large;
-                    font-weight: 600;
-                }
-
-                Text {
-                    text: root.items.length == 0 ? "暂无历史记录" : "共\{root.items.length}条 · 点击条目复制正文或定位文件";
-                    color: Theme.on-surface-variant;
-                    font-size: Theme.font-body-small;
-                    overflow: elide;
-                }
+                placeholder: "搜索类型、来源、时间或内容…";
+                leading-icon: "search";
+                text <=> root.search-text;
+                edited(t) => { root.search-changed(t); }
             }
 
-            Rectangle {
-                width: 36px;
-                height: 36px;
-                border-radius: Theme.shape-full;
-                background: close-touch.has-hover ? Theme.surface-container-high : transparent;
-
-                Text {
-                    text: "×";
-                    color: Theme.on-surface-variant;
-                    font-size: 18px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                close-touch := TouchArea {
-                    clicked => { root.closed(); }
-                }
+            MdIconButton {
+                button-size: 32px;
+                icon-size: 18px;
+                icon: "close";
+                clicked => { root.closed(); }
             }
         }
 
-        if root.items.length == 0 : MdCard {
+        if root.items.length == 0 : VerticalLayout {
             vertical-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-sm;
 
-            Text {
-                text: "还没有通知、剪贴板或文件记录";
-                color: Theme.on-surface-variant;
-                font-size: Theme.font-body-large;
+            MdIcon {
+                icon-size: 36px;
+                name: root.search-text != "" ? "search" : "clipboard";
+                icon-color: Theme.on-surface-variant;
+            }
+            MdText {
+                text: root.search-text != "" ? "没有匹配的记录" : "暂无历史记录";
+                type-size: Theme.type-title-medium-size;
+                type-line-height-factor: Theme.type-title-medium-line-height-factor;
+                type-weight: Theme.type-title-medium-weight;
+                type-emph-weight: Theme.type-title-medium-emph-weight;
+                type-letter-spacing: Theme.type-title-medium-letter-spacing;
+                type-emph-letter-spacing: Theme.type-title-medium-emph-letter-spacing;
+                color: Theme.on-surface;
                 horizontal-alignment: center;
-                vertical-alignment: center;
+            }
+            MdText {
+                text: "通知、剪贴板与文件记录会出现在这里";
+                type-size: Theme.type-body-small-size;
+                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                type-weight: Theme.type-body-small-weight;
+                type-emph-weight: Theme.type-body-small-emph-weight;
+                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                color: Theme.on-surface-variant;
+                horizontal-alignment: center;
             }
         }
 
         if root.items.length > 0 : ListView {
             vertical-stretch: 1;
 
-            for item[idx] in root.items : MdCard {
-                height: 96px;
-                interactive: true;
-                clicked => { root.item-clicked(idx); }
+            for item[idx] in root.items : wrap := Rectangle {
+                property <int> last-idx: root.items.length - 1;
+                property <bool> is-first: idx == 0;
+                property <bool> is-last: idx == wrap.last-idx;
+                property <length> row-h: item.slots <= 1 ? 56px : item.slots == 2 ? 72px : 88px;
+                property <color> icon-bg: item.kind == "clip" ? Theme.primary-container
+                    : item.kind == "notif" ? Theme.secondary-container
+                    : Theme.tertiary-container;
+                property <color> icon-fg: item.kind == "clip" ? Theme.on-primary-container
+                    : item.kind == "notif" ? Theme.on-secondary-container
+                    : Theme.on-tertiary-container;
 
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    padding-top: 10px;
-                    padding-bottom: 10px;
-                    spacing: 12px;
+                height: wrap.row-h + (wrap.is-last ? 0px : 2px);
+                width: 100%;
+                background: transparent;
 
-                    VerticalLayout {
-                        spacing: 4px;
-                        horizontal-stretch: 1;
+                row := Rectangle {
+                    x: 0; y: 0;
+                    width: parent.width;
+                    height: wrap.row-h;
+                    property <bool> hot: item-state.has-hover || item-state.has-focus;
+                    background: item-state.has-hover ? Theme.surface-container-high : Theme.surface-container-low;
+                    // 分组外角 12 / 内角 4；hover/focus 时圆角平滑过渡为 12
+                    border-top-left-radius: self.hot || wrap.is-first ? Theme.card-radius : Theme.shape-xs;
+                    border-top-right-radius: self.hot || wrap.is-first ? Theme.card-radius : Theme.shape-xs;
+                    border-bottom-left-radius: self.hot || wrap.is-last ? Theme.card-radius : Theme.shape-xs;
+                    border-bottom-right-radius: self.hot || wrap.is-last ? Theme.card-radius : Theme.shape-xs;
+                    clip: true;
 
-                        HorizontalLayout {
-                            spacing: 8px;
+                    animate border-top-left-radius, border-top-right-radius, border-bottom-left-radius, border-bottom-right-radius, background {
+                        duration: Theme.motion-fast-effects;
+                        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+                    }
 
-                            Text {
-                                text: item.kind;
-                                color: Theme.primary;
-                                font-size: Theme.font-label-small;
-                                font-weight: 600;
+                    // 条目主体：鼠标点击 / Space / Return 触发主体动作；FocusRing 内缩 -5px、radius = 12 - 2
+                    item-state := MdStateLayer {
+                        state-color: Theme.on-surface;
+                        layer-radius: 0px;
+                        clicked => { root.item-clicked(idx); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-lg;
+                        padding-right: Theme.space-lg;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: Theme.space-md;
+                        alignment: start;
+
+                        // 左侧类型图标（不使用文字角标）
+                        VerticalLayout {
+                            width: 36px;
+                            alignment: center;
+
+                            Rectangle {
+                                width: 36px;
+                                height: 36px;
+                                border-radius: 10px;
+                                background: wrap.icon-bg;
+
+                                MdIcon {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    name: item.icon;
+                                    icon-size: 20px;
+                                    icon-color: wrap.icon-fg;
+                                }
                             }
+                        }
 
-                            Text {
-                                text: item.meta;
-                                color: Theme.outline;
-                                font-size: Theme.font-label-small;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+
+                            MdText {
+                                text: item.title;
+                                type-size: Theme.type-title-small-size;
+                                type-line-height-factor: Theme.type-title-small-line-height-factor;
+                                type-weight: Theme.type-title-small-weight;
+                                type-emph-weight: Theme.type-title-small-emph-weight;
+                                type-letter-spacing: Theme.type-title-small-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
+                                color: Theme.on-surface;
                                 overflow: elide;
-                                horizontal-stretch: 1;
+                                wrap: no-wrap;
+                            }
+
+                            if item.summary != "" : MdText {
+                                text: item.summary;
+                                type-size: Theme.type-body-small-size;
+                                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                                type-weight: Theme.type-body-small-weight;
+                                type-emph-weight: Theme.type-body-small-emph-weight;
+                                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                                color: Theme.on-surface-variant;
+                                overflow: elide;
+                                wrap: no-wrap;
+                            }
+
+                            MdText {
+                                text: item.meta;
+                                type-size: Theme.type-label-small-size;
+                                type-line-height-factor: Theme.type-label-small-line-height-factor;
+                                type-weight: Theme.type-label-small-weight;
+                                type-emph-weight: Theme.type-label-small-emph-weight;
+                                type-letter-spacing: Theme.type-label-small-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-label-small-emph-letter-spacing;
+                                color: Theme.on-surface-variant;
+                                overflow: elide;
+                                wrap: no-wrap;
                             }
                         }
 
-                        Text {
-                            text: item.title;
-                            color: Theme.on-surface;
-                            font-size: Theme.font-title-small;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
+                        // 右侧仅单个 32x32 Copy IconButton，无文字角标
+                        VerticalLayout {
+                            width: 32px;
+                            alignment: center;
 
-                        Text {
-                            text: item.summary;
-                            color: Theme.on-surface-variant;
-                            font-size: Theme.font-body-small;
-                            overflow: elide;
-                            wrap: word-wrap;
+                            MdIconButton {
+                                button-size: 32px;
+                                icon-size: 18px;
+                                icon: "copy";
+                                clicked => { root.copy-clicked(idx); }
+                            }
                         }
                     }
 
-                    Text {
-                        text: item.action-hint;
-                        color: Theme.primary;
-                        font-size: Theme.font-label-small;
-                        vertical-alignment: center;
+                    MdFocusRing {
+                        active: item-state.has-focus;
+                        ring-offset: Theme.focus-ring-list-offset;
+                        ring-radius: Theme.card-radius - Theme.focus-ring-list-radius-sub;
+                        target-width: row.width;
+                        target-height: row.height;
                     }
                 }
             }

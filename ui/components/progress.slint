@@ -1,0 +1,30 @@
+import { Theme } from "../theme/tokens.slint";
+
+// MD3 线性进度条（短时加载指示器，替代无限旋转圆环）
+export component MdLinearProgress inherits Rectangle {
+    in property <bool> busy: true;
+    height: 4px;
+    background: Theme.secondary-container;
+    border-radius: Theme.shape-full;
+    clip: true;
+
+    property <bool> phase: false;
+
+    Timer {
+        interval: 900ms;
+        running: root.busy;
+        triggered => { root.phase = !root.phase; }
+    }
+
+    Rectangle {
+        width: 40%;
+        height: parent.height;
+        border-radius: Theme.shape-full;
+        background: Theme.primary;
+        x: root.busy ? (root.phase ? parent.width * 0.6 : 0px) : 0px;
+        animate x {
+            duration: Theme.motion-default-effects;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        }
+    }
+}

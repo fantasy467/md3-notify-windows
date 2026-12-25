@@ -7,15 +7,20 @@
 //!   `MonitorFromPoint` + `GetMonitorInfoW(rcWork)`，失败时退回 `SPI_GETWORKAREA`），
 //!   把卡片坐标钳制在工作区内，保证任务栏、多屏、不同 DPI 下都不被裁切。
 
+use crate::theme::{self, ThemeSnapshot};
 use crate::toast_ui::ToastWindow;
-use slint::{Color, ComponentHandle, PhysicalPosition, Timer, TimerMode};
+use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 /// 与 `ui/toast.slint` 中的窗口尺寸保持一致（逻辑像素，含 12px 阴影留白）
 const CARD_W_LOGICAL: f32 = 384.0;
-const CARD_H_LOGICAL: f32 = 116.0;
+const CARD_H_LOGICAL: f32 = 104.0;
+/// MD3E 视觉卡尺寸：360 宽、80 高（min-h 64 约束下正好容纳单行标题 + 最多 2 行正文）
+const VISUAL_W_LOGICAL: f32 = 360.0;
+const VISUAL_H_LOGICAL: f32 = 80.0;
+const SHADOW_MARGIN_LOGICAL: f32 = 12.0;
 const TICK_MS: u64 = 20;
 const COLLAPSE_STEP_LOGICAL: f32 = 14.0;
 const COLLAPSE_SCALE_STEP: f32 = 0.045;
@@ -50,6 +55,7 @@ struct ToastEntry {
     target_x: f32,
     target_y: f32,
     applied_scale: f32,
+    applied_hovered: bool,
     applied_pos: Option<(i32, i32)>,
     shown: bool,
 }
@@ -70,6 +76,7 @@ pub struct ToastManager {
     timer: Rc<Timer>,
     settings: Rc<RefCell<ToastSettings>>,
     timer_running: Rc<Cell<bool>>,
+    theme: Rc<RefCell<ThemeSnapshot>>,
 }
 
 impl ToastManager {
@@ -91,6 +98,15 @@ impl ToastManager {
             timer,
             settings: Rc::new(RefCell::new(settings)),
             timer_running,
+            theme: Rc::new(RefCell::new(theme::snapshot())),
+        }
+    }
+
+    /// 深浅主题 / 系统字体 / 阴影开关变化时，热更新所有在屏卡片
+    pub fn apply_theme(&self, snap: &ThemeSnapshot) {
+        *self.theme.borrow_mut() = snap.clone();
+        for entry in &self.state.borrow().entries {
+            theme::apply_to_toast(&entry.win, snap);
         }
     }
 
@@ -118,37 +134,34 @@ impl ToastManager {
         self.state.borrow().entries.len()
     }
 
-    /// 弹出一张 MD3 卡片；`duration_ms` 为自动消失时长（悬停时会暂停计时）。
+    /// 弹出一张 MD3 卡片；`badge` 仅用于映射左侧图标（不再渲染文字角标）。
     pub fn show(&self, title: &str, body: &str, badge: &str, duration_ms: u64) {
-        self.show_with_colors(title, body, badge, duration_ms, None, None);
+        self.show_toned(title, body, icon_for_badge(badge), duration_ms, 0);
     }
 
-    /// 可指定强调色与容器色的 MD3 卡片（发送成功绿色卡片、关机提醒等）。
-    pub fn show_with_colors(
+    /// 按 MD3E tone 弹卡：0=默认信息，1=成功（绿色卡），2=错误（红色卡）。
+    pub fn show_toned(
         &self,
         title: &str,
         body: &str,
-        badge: &str,
+        icon: &str,
         duration_ms: u64,
-        accent: Option<Color>,
-        container: Option<Color>,
+        tone: i32,
     ) {
         let settings = self.settings.borrow().clone();
+        let theme_snap = self.theme.borrow().clone();
         let win = match ToastWindow::new() {
             Ok(win) => win,
             Err(_) => return,
         };
         win.set_toast_title(title.into());
         win.set_toast_body(body.into());
-        win.set_badge_text(badge.into());
-        if let Some(accent) = accent {
-            win.set_accent(accent);
-        }
-        if let Some(container) = container {
-            win.set_container(container);
-        }
+        win.set_toast_icon(icon.into());
+        win.set_tone(tone);
         win.set_card_radius(settings.corner_radius as f32);
         win.set_stack_scale(1.0);
+        win.set_hovered(false);
+        theme::apply_to_toast(&win, &theme_snap);
 
         let dismiss_requested = Rc::new(Cell::new(false));
         {
@@ -179,6 +192,7 @@ impl ToastManager {
                     target_x: 0.0,
                     target_y: 0.0,
                     applied_scale: 1.0,
+                    applied_hovered: false,
                     applied_pos: None,
                     shown: false,
                 },
@@ -216,6 +230,19 @@ impl ToastManager {
                 },
             );
         }
+    }
+}
+
+fn icon_for_badge(badge: &str) -> &'static str {
+    match badge {
+        "剪贴板" => "clipboard",
+        "通知" => "bell",
+        "文件" => "folder",
+        "关机" | "定时关机" => "timer",
+        "成功" | "已发送" | "已复制" => "check",
+        "失败" | "错误" => "error",
+        "投屏" | "热键" | "设置" | "历史" | "Syncthing" | "系统" => "app",
+        _ => "bell",
     }
 }
 
@@ -313,8 +340,11 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
         .fold(0.0f32, f32::max)
         .max(0.5);
 
-    let card_w = CARD_W_LOGICAL * scale;
-    let card_h = CARD_H_LOGICAL * scale;
+    let window_w = CARD_W_LOGICAL * scale;
+    let window_h = CARD_H_LOGICAL * scale;
+    let visual_w = VISUAL_W_LOGICAL * scale;
+    let visual_h = VISUAL_H_LOGICAL * scale;
+    let margin = SHADOW_MARGIN_LOGICAL * scale;
     let edge = (settings.edge_offset_px.max(0) as f32) * scale;
     let top_offset = (settings.top_offset_px.max(0) as f32) * scale;
     let gap = (settings.toast_gap_px.max(0) as f32) * scale;
@@ -329,31 +359,33 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
     let work_right = work.right as f32;
     let work_bottom = work.bottom as f32;
 
+    // 视觉卡片距工作区边缘 = edge（默认 16px），窗口四周有 12px 透明阴影留白需补偿
     let base_x = if anchor_left {
-        work_left + edge
+        work_left + edge - margin
     } else {
-        work_right - edge - card_w
+        work_right - edge - visual_w - margin
     };
-    let max_x = (work_right - card_w).max(work_left);
-    let max_y = (work_bottom - card_h).max(work_top);
+    let max_x = (work_right - window_w).max(work_left);
+    let max_y = (work_bottom - window_h).max(work_top);
+    let hover_expand = st.expanded;
 
     for (depth, entry) in st.entries.iter_mut().enumerate() {
         let d = depth as f32;
         let target_x = base_x.clamp(work_left, max_x);
-        let target_y_raw = if st.expanded {
+        let target_y_raw = if hover_expand {
             if anchor_top {
-                work_top + top_offset + d * (card_h + gap)
+                work_top + top_offset - margin + d * (visual_h + gap)
             } else {
-                work_bottom - edge - card_h - d * (card_h + gap)
+                work_bottom - edge - visual_h - margin - d * (visual_h + gap)
             }
         } else if anchor_top {
-            work_top + top_offset + d * collapse_step
+            work_top + top_offset - margin + d * collapse_step
         } else {
-            work_bottom - edge - card_h - d * collapse_step
+            work_bottom - edge - visual_h - margin - d * collapse_step
         };
         let target_y = target_y_raw.clamp(work_top, max_y);
 
-        let visual_scale = if st.expanded {
+        let visual_scale = if hover_expand {
             1.0
         } else {
             (1.0 - COLLAPSE_SCALE_STEP * d).max(COLLAPSE_SCALE_MIN)
@@ -361,6 +393,10 @@ fn apply_layout(st: &mut StackState, settings: &ToastSettings, animate: bool) {
         if (entry.applied_scale - visual_scale).abs() > 0.001 {
             entry.win.set_stack_scale(visual_scale);
             entry.applied_scale = visual_scale;
+        }
+        if entry.applied_hovered != hover_expand {
+            entry.win.set_hovered(hover_expand);
+            entry.applied_hovered = hover_expand;
         }
 
         entry.target_x = target_x;
@@ -506,10 +542,10 @@ mod tests {
     fn settings_are_debuggable() {
         let s = ToastSettings {
             card_position: "BottomRight".into(),
-            top_offset_px: 42,
-            edge_offset_px: 6,
-            toast_gap_px: 10,
-            corner_radius: 20,
+            top_offset_px: 16,
+            edge_offset_px: 16,
+            toast_gap_px: 8,
+            corner_radius: 12,
             max_stacked_toasts: 5,
         };
         assert!(format!("{s:?}").contains("BottomRight"));

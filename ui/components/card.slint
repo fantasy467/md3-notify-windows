@@ -1,22 +1,48 @@
 import { Theme } from "../theme/tokens.slint";
 
-// MD3 通用卡片容器（圆角 / 描边 / 表面色由 Token 统一控制）
+// MD3E Card：radius 12、padding 16、gap 8
+// Filled: surface-container-highest (L0) · Elevated: surface-container-low (L1，hover L2)
+// Outlined: surface + 1px outline-variant (L0)
 export component MdCard inherits Rectangle {
+    in property <bool> filled: false;
+    in property <bool> elevated: false;
+    in property <bool> outlined: false;
     in property <bool> interactive: false;
-    in property <bool> selected: false;
+    in property <length> content-padding: Theme.space-lg;
+    in property <length> content-spacing: Theme.space-sm;
     callback clicked();
 
-    background: root.selected ? Theme.secondary-container
-        : root.interactive && touch.has-hover ? Theme.surface-container-high
+    background: root.filled ? Theme.surface-container-highest
+        : root.outlined ? Theme.surface
         : Theme.surface-container-low;
-    border-radius: Theme.shape-xl;
-    border-width: 1px;
+    border-radius: Theme.card-radius;
+    border-width: root.outlined ? 1px : 0px;
     border-color: Theme.outline-variant;
+
+    // 单层阴影：Elevated 使用 L1，交互 hover 时切 L2；软件渲染时关闭
+    property <bool> shadow-visible: root.elevated && Theme.enable-shadows;
+    drop-shadow-color: root.shadow-visible ? Theme.elevation-color : transparent;
+    drop-shadow-blur: !root.shadow-visible ? 0px : (root.interactive && touch.has-hover ? Theme.elevation-blur-2 : Theme.elevation-blur-1);
+    drop-shadow-offset-y: !root.shadow-visible ? 0px : (root.interactive && touch.has-hover ? Theme.elevation-y-2 : Theme.elevation-y-1);
+    drop-shadow-offset-x: 0px;
+
+    animate background {
+        duration: Theme.motion-fast-effects;
+        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+    }
+    animate drop-shadow-blur, drop-shadow-offset-y {
+        duration: Theme.motion-fast-effects;
+        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+    }
 
     touch := TouchArea {
         enabled: root.interactive;
         clicked => { root.clicked(); }
     }
 
-    @children
+    VerticalLayout {
+        padding: root.content-padding;
+        spacing: root.content-spacing;
+        @children
+    }
 }

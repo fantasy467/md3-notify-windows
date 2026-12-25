@@ -1,0 +1,27 @@
+import { Theme } from "../theme/tokens.slint";
+
+// FocusRing：仅 Theme.keyboard-focus-mode && active 时显示；3px Theme.secondary，无填充
+export component MdFocusRing inherits Rectangle {
+    in property <bool> active: false;
+    in property <length> ring-radius: 17px;
+    /// 正值向外扩张 2px（独立控件），负值向内收缩 5px（列表项内部）
+    in property <length> ring-offset: Theme.focus-ring-control-offset;
+    in property <length> target-width: 0px;
+    in property <length> target-height: 0px;
+
+    x: -root.ring-offset;
+    y: -root.ring-offset;
+    width: root.target-width + 2 * root.ring-offset;
+    height: root.target-height + 2 * root.ring-offset;
+    border-radius: root.ring-radius;
+    border-width: Theme.focus-ring-width;
+    border-color: Theme.secondary;
+    background: transparent;
+    z: 100;
+
+    opacity: root.active && Theme.keyboard-focus-mode ? 1.0 : 0.0;
+    animate opacity {
+        duration: Theme.motion-fast-effects;
+        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+    }
+}

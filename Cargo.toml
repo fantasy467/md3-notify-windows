@@ -5,7 +5,8 @@ edition = "2024"
 description = "Lightweight native Windows Material Design 3 notification & companion tool (Rust + Slint + windows-rs, no WebView)"
 
 [dependencies]
-slint = "1.19.1"
+slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
+raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 notify = "9.0.1"
@@ -24,6 +25,7 @@ windows = { version = "0.101.0", features = [
     "Win32_UI_Shell",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Threading",
@@ -32,6 +34,7 @@ windows = { version = "0.101.0", features = [
     "Win32_System_WinRT",
     "Win32_Media_Audio",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_Registry",
 ] }
 
 [build-dependencies]

@@ -1,72 +1,240 @@
-// MD3E 共享设计 Token：颜色、ShapeScale 圆角、间距、字阶、StateLayer 透明度与动效时长。
-// 后续按精确 MD3E 规范校准数值时，只需集中修改本文件，无需改动各业务界面。
+// MD3E 确定性设计 Token（TonalSpot Spec2025，seed #6750A4，contrast 0.0）。
+// 所有颜色、ShapeScale、TypeScale、Spacing、StateLayer、Elevation、FocusRing 与 Motion
+// 都集中在此；业务页面与组件禁止写死数值或字体名。
+// 字体族由 Rust 读取 HKCU\Control Panel\Desktop\WindowMetrics\MessageFont 后注入；
+// keyboard-focus-mode 仅在非修饰键 KeyPress 时置 true，鼠标/触控点击置 false。
 export global Theme {
-    // ── Color tokens（Material 3 baseline light）────────────────────────────
-    out property <color> primary: #6750A4;
-    out property <color> on-primary: #FFFFFF;
-    out property <color> primary-container: #EADDFF;
-    out property <color> on-primary-container: #21005D;
-    out property <color> secondary-container: #E8DEF8;
-    out property <color> on-secondary-container: #1D192B;
-    out property <color> surface: #FEF7FF;
-    out property <color> surface-container-lowest: #FFFFFF;
-    out property <color> surface-container-low: #F7F2FA;
-    out property <color> surface-container: #F3EDF7;
-    out property <color> surface-container-high: #ECE6F0;
-    out property <color> surface-container-highest: #E6E0E9;
-    out property <color> on-surface: #1D1B20;
-    out property <color> on-surface-variant: #49454F;
-    out property <color> outline: #79747E;
-    out property <color> outline-variant: #CAC4D0;
-    out property <color> error: #B3261E;
-    out property <color> on-error: #FFFFFF;
-    out property <color> error-container: #F9DEDC;
-    out property <color> on-error-container: #410E0B;
-    out property <color> success: #146C2E;
-    out property <color> on-success: #FFFFFF;
-    out property <color> success-container: #C8F7CE;
-    out property <color> on-success-container: #00210A;
-    out property <color> inverse-surface: #313033;
-    out property <color> inverse-on-surface: #F4EFF4;
-    out property <color> shadow: #00000024;
+    // 系统主题与输入模式（Rust 注入）
+    in-out property <bool> dark: false;
+    in-out property <bool> keyboard-focus-mode: false;
+    in-out property <bool> enable-shadows: true;
+    in-out property <string> font-family: "";
 
-    // ── ShapeScale 圆角 ─────────────────────────────────────────────────────
+    // ── Color tokens（Light / Dark）───────────────────────────────────────
+    out property <color> primary: dark ? #D0BCFF : #65558F;
+    out property <color> on-primary: dark ? #381E72 : #FFFFFF;
+    out property <color> primary-container: dark ? #4F378B : #EADDFF;
+    out property <color> on-primary-container: dark ? #EADDFF : #4F378A;
+    out property <color> secondary: dark ? #CCC2DC : #625B71;
+    out property <color> on-secondary: dark ? #332D41 : #FFFFFF;
+    out property <color> secondary-container: dark ? #4A4458 : #E8DEF8;
+    out property <color> on-secondary-container: dark ? #E8DEF8 : #4A4458;
+    out property <color> tertiary: dark ? #EFB8C8 : #7D5260;
+    out property <color> on-tertiary: dark ? #492532 : #FFFFFF;
+    out property <color> tertiary-container: dark ? #633B48 : #FFD8E4;
+    out property <color> on-tertiary-container: dark ? #FFD8E4 : #633B48;
+    out property <color> error: dark ? #F2B8B5 : #B3261E;
+    out property <color> on-error: dark ? #601410 : #FFFFFF;
+    out property <color> error-container: dark ? #8C1D18 : #F9DEDC;
+    out property <color> on-error-container: dark ? #F9DEDC : #8C1D18;
+    out property <color> surface: dark ? #141218 : #FEF7FF;
+    out property <color> surface-container-lowest: dark ? #0F0D13 : #FFFFFF;
+    out property <color> surface-container-low: dark ? #1D1B20 : #F7F2FA;
+    out property <color> surface-container: dark ? #211F26 : #F3EDF7;
+    out property <color> surface-container-high: dark ? #2B2930 : #ECE6F0;
+    out property <color> surface-container-highest: dark ? #36343B : #E6E0E9;
+    out property <color> on-surface: dark ? #E6E0E9 : #1D1B20;
+    out property <color> on-surface-variant: dark ? #CAC4D0 : #49454F;
+    out property <color> outline: dark ? #938F99 : #79747E;
+    out property <color> outline-variant: dark ? #49454F : #CAC4D0;
+    out property <color> shadow: #000000;
+    out property <color> scrim: #000000;
+
+    // 发送成功绿色卡片扩展色（与 MD3E 色板协调）
+    out property <color> success: dark ? #7DDA8E : #146C2E;
+    out property <color> on-success: dark ? #003915 : #FFFFFF;
+    out property <color> success-container: dark ? #005319 : #C8F7CE;
+    out property <color> on-success-container: dark ? #C8F7CE : #00210A;
+
+    // ── ShapeScale 圆角（1dp == 1px）──────────────────────────────────────
+    out property <length> shape-none: 0px;
     out property <length> shape-xs: 4px;
     out property <length> shape-sm: 8px;
     out property <length> shape-md: 12px;
     out property <length> shape-lg: 16px;
-    out property <length> shape-xl: 20px;
-    out property <length> shape-xxl: 28px;
-    out property <length> shape-full: 999px;
+    out property <length> shape-lg-inc: 20px;
+    out property <length> shape-xl: 28px;
+    out property <length> shape-xl-inc: 32px;
+    out property <length> shape-xxl: 48px;
+    out property <length> shape-full: 9999px;
+    // 桌面语义默认
+    out property <length> card-radius: 12px;
+    out property <length> input-radius: 12px;
+    out property <length> menu-radius: 8px;
+    out property <length> dialog-radius: 20px;
+    out property <length> pill-radius: 9999px;
 
-    // ── 间距 ────────────────────────────────────────────────────────────────
+    // ── TypeScale（15 项：font-size / line-height / weight / letter-spacing）──
+    // display-large: 57 / 64 / 400 / -0.2 (Emphasized 500 / 0.0)
+    out property <length> type-display-large-size: 57px;
+    out property <length> type-display-large-line-height: 64px;
+    out property <float> type-display-large-line-height-factor: 1.122807;
+    out property <int> type-display-large-weight: 400;
+    out property <int> type-display-large-emph-weight: 500;
+    out property <length> type-display-large-letter-spacing: -0.2px;
+    out property <length> type-display-large-emph-letter-spacing: 0px;
+    // display-medium: 45 / 52 / 400 / 0.0 (Emphasized 500 / 0.0)
+    out property <length> type-display-medium-size: 45px;
+    out property <length> type-display-medium-line-height: 52px;
+    out property <float> type-display-medium-line-height-factor: 1.155556;
+    out property <int> type-display-medium-weight: 400;
+    out property <int> type-display-medium-emph-weight: 500;
+    out property <length> type-display-medium-letter-spacing: 0px;
+    out property <length> type-display-medium-emph-letter-spacing: 0px;
+    // display-small: 36 / 44 / 400 / 0.0 (Emphasized 500 / 0.0)
+    out property <length> type-display-small-size: 36px;
+    out property <length> type-display-small-line-height: 44px;
+    out property <float> type-display-small-line-height-factor: 1.222222;
+    out property <int> type-display-small-weight: 400;
+    out property <int> type-display-small-emph-weight: 500;
+    out property <length> type-display-small-letter-spacing: 0px;
+    out property <length> type-display-small-emph-letter-spacing: 0px;
+    // headline-large: 32 / 40 / 400 / 0.0 (Emphasized 500 / 0.0)
+    out property <length> type-headline-large-size: 32px;
+    out property <length> type-headline-large-line-height: 40px;
+    out property <float> type-headline-large-line-height-factor: 1.25;
+    out property <int> type-headline-large-weight: 400;
+    out property <int> type-headline-large-emph-weight: 500;
+    out property <length> type-headline-large-letter-spacing: 0px;
+    out property <length> type-headline-large-emph-letter-spacing: 0px;
+    // headline-medium: 28 / 36 / 400 / 0.0 (Emphasized 500 / 0.0)
+    out property <length> type-headline-medium-size: 28px;
+    out property <length> type-headline-medium-line-height: 36px;
+    out property <float> type-headline-medium-line-height-factor: 1.285714;
+    out property <int> type-headline-medium-weight: 400;
+    out property <int> type-headline-medium-emph-weight: 500;
+    out property <length> type-headline-medium-letter-spacing: 0px;
+    out property <length> type-headline-medium-emph-letter-spacing: 0px;
+    // headline-small: 24 / 32 / 400 / 0.0 (Emphasized 500 / 0.0)
+    out property <length> type-headline-small-size: 24px;
+    out property <length> type-headline-small-line-height: 32px;
+    out property <float> type-headline-small-line-height-factor: 1.333333;
+    out property <int> type-headline-small-weight: 400;
+    out property <int> type-headline-small-emph-weight: 500;
+    out property <length> type-headline-small-letter-spacing: 0px;
+    out property <length> type-headline-small-emph-letter-spacing: 0px;
+    // title-large: 22 / 28 / 400 / 0.0 (Emphasized 500 / 0.0)
+    out property <length> type-title-large-size: 22px;
+    out property <length> type-title-large-line-height: 28px;
+    out property <float> type-title-large-line-height-factor: 1.272727;
+    out property <int> type-title-large-weight: 400;
+    out property <int> type-title-large-emph-weight: 500;
+    out property <length> type-title-large-letter-spacing: 0px;
+    out property <length> type-title-large-emph-letter-spacing: 0px;
+    // title-medium: 16 / 24 / 500 / 0.2 (Emphasized 700 / 0.15)
+    out property <length> type-title-medium-size: 16px;
+    out property <length> type-title-medium-line-height: 24px;
+    out property <float> type-title-medium-line-height-factor: 1.5;
+    out property <int> type-title-medium-weight: 500;
+    out property <int> type-title-medium-emph-weight: 700;
+    out property <length> type-title-medium-letter-spacing: 0.2px;
+    out property <length> type-title-medium-emph-letter-spacing: 0.15px;
+    // title-small: 14 / 20 / 500 / 0.1 (Emphasized 700 / 0.10)
+    out property <length> type-title-small-size: 14px;
+    out property <length> type-title-small-line-height: 20px;
+    out property <float> type-title-small-line-height-factor: 1.428571;
+    out property <int> type-title-small-weight: 500;
+    out property <int> type-title-small-emph-weight: 700;
+    out property <length> type-title-small-letter-spacing: 0.1px;
+    out property <length> type-title-small-emph-letter-spacing: 0.10px;
+    // body-large: 16 / 24 / 400 / 0.5 (Emphasized 500 / 0.15)
+    out property <length> type-body-large-size: 16px;
+    out property <length> type-body-large-line-height: 24px;
+    out property <float> type-body-large-line-height-factor: 1.5;
+    out property <int> type-body-large-weight: 400;
+    out property <int> type-body-large-emph-weight: 500;
+    out property <length> type-body-large-letter-spacing: 0.5px;
+    out property <length> type-body-large-emph-letter-spacing: 0.15px;
+    // body-medium: 14 / 20 / 400 / 0.2 (Emphasized 500 / 0.25)
+    out property <length> type-body-medium-size: 14px;
+    out property <length> type-body-medium-line-height: 20px;
+    out property <float> type-body-medium-line-height-factor: 1.428571;
+    out property <int> type-body-medium-weight: 400;
+    out property <int> type-body-medium-emph-weight: 500;
+    out property <length> type-body-medium-letter-spacing: 0.2px;
+    out property <length> type-body-medium-emph-letter-spacing: 0.25px;
+    // body-small: 12 / 16 / 400 / 0.4 (Emphasized 500 / 0.40)
+    out property <length> type-body-small-size: 12px;
+    out property <length> type-body-small-line-height: 16px;
+    out property <float> type-body-small-line-height-factor: 1.333333;
+    out property <int> type-body-small-weight: 400;
+    out property <int> type-body-small-emph-weight: 500;
+    out property <length> type-body-small-letter-spacing: 0.4px;
+    out property <length> type-body-small-emph-letter-spacing: 0.40px;
+    // label-large: 14 / 20 / 500 / 0.1 (Emphasized 700 / 0.10)
+    out property <length> type-label-large-size: 14px;
+    out property <length> type-label-large-line-height: 20px;
+    out property <float> type-label-large-line-height-factor: 1.428571;
+    out property <int> type-label-large-weight: 500;
+    out property <int> type-label-large-emph-weight: 700;
+    out property <length> type-label-large-letter-spacing: 0.1px;
+    out property <length> type-label-large-emph-letter-spacing: 0.10px;
+    // label-medium: 12 / 16 / 500 / 0.5 (Emphasized 700 / 0.50)
+    out property <length> type-label-medium-size: 12px;
+    out property <length> type-label-medium-line-height: 16px;
+    out property <float> type-label-medium-line-height-factor: 1.333333;
+    out property <int> type-label-medium-weight: 500;
+    out property <int> type-label-medium-emph-weight: 700;
+    out property <length> type-label-medium-letter-spacing: 0.5px;
+    out property <length> type-label-medium-emph-letter-spacing: 0.50px;
+    // label-small: 11 / 16 / 500 / 0.5 (Emphasized 700 / 0.50)
+    out property <length> type-label-small-size: 11px;
+    out property <length> type-label-small-line-height: 16px;
+    out property <float> type-label-small-line-height-factor: 1.454545;
+    out property <int> type-label-small-weight: 500;
+    out property <int> type-label-small-emph-weight: 700;
+    out property <length> type-label-small-letter-spacing: 0.5px;
+    out property <length> type-label-small-emph-letter-spacing: 0.50px;
+
+    // ── Spacing（4px 基准）───────────────────────────────────────────────
+    out property <length> space-xxs: 2px;
     out property <length> space-xs: 4px;
     out property <length> space-sm: 8px;
     out property <length> space-md: 12px;
     out property <length> space-lg: 16px;
     out property <length> space-xl: 20px;
-    out property <length> space-2xl: 24px;
+    out property <length> space-xxl: 24px;
 
-    // ── 字阶（Type Scale）───────────────────────────────────────────────────
-    out property <length> font-title-large: 22px;
-    out property <length> font-title-medium: 16px;
-    out property <length> font-title-small: 14px;
-    out property <length> font-body-large: 14px;
-    out property <length> font-body-medium: 13px;
-    out property <length> font-body-small: 12px;
-    out property <length> font-label-large: 14px;
-    out property <length> font-label-medium: 12px;
-    out property <length> font-label-small: 11px;
-
-    // ── StateLayer 透明度 ───────────────────────────────────────────────────
+    // ── StateLayer 透明度（dragged > pressed > focused > hovered > none）──
     out property <float> state-hover: 0.08;
     out property <float> state-focus: 0.10;
-    out property <float> state-pressed: 0.12;
+    out property <float> state-pressed: 0.10;
     out property <float> state-dragged: 0.16;
-    out property <float> disabled-opacity: 0.38;
+    out property <float> disabled-content: 0.38;
+    out property <float> disabled-container: 0.12;
 
-    // ── 动效时长 ────────────────────────────────────────────────────────────
-    out property <duration> motion-fast: 120ms;
-    out property <duration> motion-medium: 180ms;
-    out property <duration> motion-slow: 240ms;
+    // ── Elevation 单层阴影公式 ─────────────────────────────────────────────
+    // offset-y = 0.5 + level*0.5；blur = 1.0 + level*1.6
+    // L0 none | L1 y=1.0 blur=2.6 | L2 y=2.0 blur=5.8 | L3 y=3.5 blur=10.6
+    // L4 y=4.5 blur=13.8 | L5 y=6.5 blur=20.2
+    out property <length> elevation-y-1: 1.0px;
+    out property <length> elevation-y-2: 2.0px;
+    out property <length> elevation-y-3: 3.5px;
+    out property <length> elevation-y-4: 4.5px;
+    out property <length> elevation-y-5: 6.5px;
+    out property <length> elevation-blur-1: 2.6px;
+    out property <length> elevation-blur-2: 5.8px;
+    out property <length> elevation-blur-3: 10.6px;
+    out property <length> elevation-blur-4: 13.8px;
+    out property <length> elevation-blur-5: 20.2px;
+    out property <color> elevation-color: dark ? #0000008C : #00000038;
+
+    // ── FocusRing ─────────────────────────────────────────────────────────
+    out property <length> focus-ring-width: 3px;
+    out property <length> focus-ring-control-offset: 2px;
+    out property <length> focus-ring-control-radius-add: 5px;
+    out property <length> focus-ring-list-offset: -5px;
+    out property <length> focus-ring-list-radius-sub: 2px;
+
+    // ── Motion 动效曲线与时长 ──────────────────────────────────────────────
+    out property <duration> motion-fast-effects: 100ms;
+    out property <duration> motion-default-effects: 200ms;
+    out property <duration> motion-fast-spatial: 250ms;
+    out property <duration> motion-default-spatial: 350ms;
+    // 曲线（Slint 要求 cubic-bezier 参数为字面量，动画处直接写标准曲线）：
+    // fast/default effects: cubic-bezier(0.2, 0.0, 0.0, 1.0)
+    // fast-spatial: cubic-bezier(0.38, 1.21, 0.22, 1.0)
+    // default-spatial: cubic-bezier(0.27, 1.06, 0.18, 1.0)
+    out property <float> menu-open-scale: 0.85;
+    out property <float> dialog-open-scale: 0.95;
 }

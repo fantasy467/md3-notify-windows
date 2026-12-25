@@ -1,8 +1,28 @@
-# md3-notify-rust（Phase 3）
+# md3-notify-rust（Phase 4 · MD3E 确定性换皮）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
+
+## Phase 4：全量 MD3E 确定性换皮
+
+- **精确 Token（`ui/theme/tokens.slint`）**：MD3E Light/Dark 配色（含成功/错误扩展色）、10项 ShapeScale + 语义圆角、15项 TypeScale（含 Emphasized）、7项 Spacing、StateLayer 透明度、L1–L5 单层 Elevation 公式与阴影色、FocusRing 参数、Motion 时长与曲线说明
+- **共享组件（`ui/components/`）**：
+  - 新增 `typography.slint`（`MdText` + 15 个字阶组件）、`icon.slint`（`MdIcon` 24px 图标集）、`state_layer.slint`（StateLayer + FocusScope）、`focus_ring.slint`（仅 `keyboard-focus-mode && active` 显示 3px `Theme.secondary` 无填充）、`progress.slint`（线性不确定进度条）
+  - 重写 `button.slint`（S/XS/M、Filled/Tonal/Outlined/Text/Elevated、Connected ButtonGroup、IconButton）、`card.slint`、`switch.slint`、`tabs.slint`、`text_field.slint`、`text_area.slint`、`select.slint`
+  - 禁用已废弃 M3 语义（无 SegmentedButton / NavigationDrawer / 无限旋转圆环），无冗余文字角标，统一左侧图标
+- **系统字体与深浅主题（`src/theme.rs`）**：
+  - 读取 `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont`（REG_BINARY / LOGFONTW，字节偏移 28..92 为 UTF-16LE `lfFaceName`，遇 `\0` 截断）注入 `Theme.font-family`，失败/为空回退 `Segoe UI`；`noMeiryoUI` 改字体重启后全界面跟随
+  - 读取 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`（0=Dark / 1=Light / 失败 Light）注入 `Theme.dark`，主循环每2秒热更新主题
+  - 软件渲染（`SLINT_BACKEND` 含 software/-sw/sw、RDP 会话）自动将 `Theme.enable-shadows = false`
+- **键盘焦点模式**：`Theme.keyboard-focus-mode` 全局默认 `false`；非修饰键 KeyPress 置 `true`，鼠标/触控按下置 `false`；FocusRing 仅在键盘模式且控件聚焦时显示
+- **独立窗口 DWM 圆角（`src/theme.rs` `apply_dwm_round_corners`）**：通过 `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)` 为按需创建的 history / settings 窗口启用 Win11 原生圆角，不在 Slint 根布局画假透明留白
+- **业务页面重写**：
+  - `ui/toast.slint`：360x80 视觉卡 + 12px 阴影留白 = 384x104 窗口；pad 12/16、gap 12、radius 12、L2 hover L3；36x36 图标容器、title-small 单行、body-small 最多2行；成功/错误色调卡片
+  - `ui/history.slint`：MD3E 搜索框 + 3-slot 分组列表（56/72/88）、外角 12 / 内角 4（hover/focus 过渡 12）、右侧仅 32x32 Copy IconButton；示例折叠保留完整正文操作
+  - `ui/settings.slint`：5标签页 MD3E 布局（pad 20、tabs 48、内容上距 16、设置行 min-h 56 + 1px 分隔线、分组 outlined card）
+  - `ui/shutdown_pill.slint`：固定高40、radius 9999、pad 0 12 0 16、gap 8、表面容器高 + 1px outline-variant + L2、图标18（预警 tertiary）、等宽 label-large、28x28 取消 IconButton
+- **默认视觉配置**：`TopOffsetPx=16`、`EdgeOffsetPx=16`、`CornerRadius=12`、`ToastGapPx=8`、`ShadowMarginPx=12`
 
 ## Phase 3 新增
 
@@ -77,7 +97,7 @@
 
 ## 配置字段
 
-Phase 3 未新增配置字段，复用现有 `AppConfig` 全部字段。Phase 2 新增字段：
+Phase 3 / Phase 4 未新增配置字段，复用现有 `AppConfig` 全部字段（Phase 4 仅更新下述视觉默认值：`TopOffsetPx=16`、`EdgeOffsetPx=16`、`CornerRadius=12`、`ToastGapPx=8`、`ShadowMarginPx=12`）。Phase 2 新增字段：
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
