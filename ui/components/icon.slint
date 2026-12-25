@@ -105,6 +105,12 @@ export component MdIcon inherits Rectangle {
         fill: transparent; stroke: root.icon-color; stroke-width: 1.8px;
         commands: "M 10 14 L 14 10 M 9 7 H 7 V 17 H 9 M 15 7 H 17 V 17 H 15";
     }
+    if root.name == "send" : Path {
+        width: root.width; height: root.height;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: transparent; stroke: root.icon-color; stroke-width: 1.9px;
+        commands: "M 4 12 L 20 4 L 14 20 L 11 13 Z";
+    }
     if root.name == "phone" : Path {
         width: root.width; height: root.height;
         viewbox-width: 24; viewbox-height: 24;

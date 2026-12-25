@@ -2,212 +2,326 @@ import { Theme } from "theme/tokens.slint";
 export { Theme }
 import { MdIcon } from "components/icon.slint";
 import { MdText } from "components/typography.slint";
+import { MdLinearProgress } from "components/progress.slint";
 
-// MD3E 通知卡片（固定360px基准宽 + 四周各16px安全留白 = 392px 窗口；
-// 卡片高随标题/正文自动撑开，min-height 68px；窗口高 = 卡片高 + 上下各16px）
-// 纯白/深色 #211F26 无边框；悬浮层极轻单层阴影：
-// 常态 offset_y 2 / blur 8（Light #00000014 / Dark #00000052），
-// 悬停 150ms 过渡至 offset_y 4 / blur 12（Light #0000001F / Dark #00000066）
-// 动画：弹出 opacity 0->1 140ms + y +20->0 320ms 弹性；退出 opacity 1->0 + x 0->+36px 180ms。
-// 统一内部布局：左16 padding → 36x36 圆角10图标容器 → 12 gap → 文本列 → 右16 padding
-// 标题 title-small 单行省略；正文 body-small 最多 2 行；tone: 0=默认,1=成功,2=错误
-export component ToastWindow inherits Window {
-    in property <string> toast-title: "MD3 Notify";
-    in property <string> toast-body: "";
-    in property <string> toast-icon: "bell";
-    in property <int> tone: 0;
+// 单个透明无框 ToastStackWindow 承载全部活动卡片：
+// - 所有 y 让位 / 弹出（opacity + y +24px→0）/ 退出（opacity + x +36px）由 Slint 原生 animate 合成；
+// - 发送中常驻卡片在左侧图标位播放 MD3E 变形加载动画（胶囊/椭圆/圆角方块柔和变形 + 缓慢旋转）；
+// - 卡片颜色、图标、成功对勾切换原地过渡；纯白/深色无边框 + 极轻单层阴影（hover 150ms 过渡）
+export struct ToastCard {
+    id: int,
+    active: bool,
+    entered: bool,
+    exiting: bool,
+    hovered: bool,
+    loading: bool,
+    show_progress: bool,
+    tone: int,
+    icon: string,
+    title: string,
+    body: string,
+    /// 窗口内逻辑 y（px）与估算高度（px），由 Rust 按工作区与堆叠规则计算
+    card_y: float,
+    card_height: float,
+    animate_y: bool,
+}
+
+component MorphLoader inherits Rectangle {
+    in property <bool> loading: false;
+    in property <bool> animations-enabled: true;
+    in property <color> tint: Theme.primary;
+    property <int> phase: 0;
+    property <float> spin: 0;
+
+    Timer {
+        interval: 650ms;
+        running: root.loading && root.animations-enabled;
+        triggered => { root.phase = Math.mod(root.phase + 1, 4); }
+    }
+    Timer {
+        interval: 2600ms;
+        running: root.loading && root.animations-enabled;
+        triggered => { root.spin += 360; }
+    }
+    changed loading => {
+        if (root.loading) {
+            root.spin = 360;
+        } else {
+            root.spin = 0;
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.phase == 1 ? 20px : root.phase == 3 ? 12px : 15px;
+        height: root.phase == 1 ? 12px : root.phase == 3 ? 20px : 15px;
+        border-radius: root.phase == 0 ? 8px : root.phase == 2 ? 4px : 6px;
+        background: root.tint;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: root.spin * 1deg;
+
+        animate width, height, border-radius {
+            duration: root.animations-enabled ? 650ms : 0ms;
+            easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+        }
+        animate transform-rotation {
+            duration: root.animations-enabled ? 2600ms : 0ms;
+            easing: linear;
+        }
+    }
+}
+
+export component ToastStackWindow inherits Window {
+    in property <[ToastCard]> cards;
+    in property <length> card-width: 360px;
     in property <length> card-radius: Theme.card-radius;
-    /// 鼠标悬停卡片区域时抬升阴影像素档并暂停自动消失计时
-    in property <bool> hovered: false;
-    /// 弹出动画：show() 前置 false，show() 后下一帧置 true
-    in-out property <bool> entered: false;
-    /// 退出动画：置 true 后播放 opacity+x 滑出，190ms 后由 Rust 销毁窗口
-    in-out property <bool> closing: false;
+    in property <length> stack-height: 0px;
+    in property <bool> animations-enabled: true;
 
-    callback clicked();
-    callback dismissed();
+    callback card-clicked(int);
+    callback card-dismissed(int);
+    callback card-height-changed(int, float);
 
-    property <length> card-h: Math.max(68px, content-row.preferred-height + 24px);
-
-    width: 392px;
-    height: card-h + 32px;
+    width: root.card-width + 32px;
+    height: root.stack-height + 32px;
     no-frame: true;
     always-on-top: true;
     background: transparent;
 
-    property <color> card-bg: root.tone == 1 ? Theme.success-container
-        : root.tone == 2 ? Theme.error-container
-        : Theme.card-bg;
-    property <color> icon-bg: root.tone == 1 ? Theme.success
-        : root.tone == 2 ? Theme.error
-        : Theme.primary-container;
-    property <color> icon-fg: root.tone == 1 ? Theme.on-success
-        : root.tone == 2 ? Theme.on-error
-        : Theme.on-primary-container;
-    property <color> title-fg: root.tone == 1 ? Theme.on-success-container
-        : root.tone == 2 ? Theme.on-error-container
-        : Theme.on-surface;
-    property <color> body-fg: root.tone == 1 ? Theme.on-success-container.with-alpha(0.80)
-        : root.tone == 2 ? Theme.on-error-container.with-alpha(0.80)
-        : Theme.on-surface-variant;
-    property <bool> shadow-visible: Theme.enable-shadows;
-
-    // 弹出层：y +20->0（320ms 弹性）+ opacity 0->1（140ms）
-    pop-layer := Rectangle {
+    for card in root.cards : Rectangle {
+        visible: card.active;
         x: 16px;
-        y: 16px + (root.entered ? 0px : 20px);
-        width: 360px;
-        height: root.card-h;
-        opacity: root.entered ? 1.0 : 0.0;
+        y: (card.card_y * 1px) + (card.entered ? 0px : 24px);
+        width: root.card-width;
+        height: shell.height;
+        opacity: card.entered ? 1.0 : 0.0;
         background: transparent;
+        clip: false;
+
+        changed height => { root.card-height-changed(card.id, self.height / 1px); }
 
         animate y {
-            duration: 320ms;
+            duration: (card.animate_y && root.animations-enabled) ? 280ms : 0ms;
             easing: Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
         }
         animate opacity {
-            duration: 140ms;
-            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+            duration: root.animations-enabled ? 280ms : 0ms;
+            easing: Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
         }
 
-        // 退出层：x 0->+36px + opacity 1->0（180ms）
         exit-layer := Rectangle {
-            x: root.closing ? 36px : 0px;
+            x: card.exiting ? 36px : 0px;
             y: 0px;
             width: parent.width;
             height: parent.height;
-            opacity: root.closing ? 0.0 : 1.0;
+            opacity: card.exiting ? 0.0 : 1.0;
             background: transparent;
 
             animate x, opacity {
-                duration: 180ms;
+                duration: root.animations-enabled ? 180ms : 0ms;
                 easing: Easing.cubic-bezier(0.3, 0.0, 0.8, 0.15);
             }
 
-            card := Rectangle {
+            shell := Rectangle {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
-                height: parent.height;
+                height: Math.max(68px, card-layout.preferred-height);
                 border-radius: root.card-radius;
-                background: root.card-bg;
+                background: card.tone == 1 ? Theme.success-container
+                    : card.tone == 2 ? Theme.error-container
+                    : Theme.card-bg;
                 border-width: 0px;
 
-                // 悬浮层阴影：常态与 hover 档 150ms 平滑过渡；软件渲染自动关闭
-                drop-shadow-color: !root.shadow-visible ? transparent
-                    : (root.hovered ? Theme.floating-shadow-hover-color : Theme.floating-shadow-color);
-                drop-shadow-blur: !root.shadow-visible ? 0px
-                    : (root.hovered ? Theme.floating-shadow-hover-blur : Theme.floating-shadow-blur);
-                drop-shadow-offset-y: !root.shadow-visible ? 0px
-                    : (root.hovered ? Theme.floating-shadow-hover-y : Theme.floating-shadow-y);
+                animate background {
+                    duration: root.animations-enabled ? 220ms : 0ms;
+                    easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+                }
+
+                drop-shadow-color: !Theme.enable-shadows ? transparent
+                    : (card.hovered ? Theme.floating-shadow-hover-color : Theme.floating-shadow-color);
+                drop-shadow-blur: !Theme.enable-shadows ? 0px
+                    : (card.hovered ? Theme.floating-shadow-hover-blur : Theme.floating-shadow-blur);
+                drop-shadow-offset-y: !Theme.enable-shadows ? 0px
+                    : (card.hovered ? Theme.floating-shadow-hover-y : Theme.floating-shadow-y);
                 drop-shadow-offset-x: 0px;
 
                 animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y {
                     duration: 150ms;
                     easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
                 }
-                animate background {
-                    duration: Theme.motion-fast-effects;
-                    easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-                }
 
-                content-row := HorizontalLayout {
-                    x: 16px;
-                    y: (card.height - self.height) / 2;
-                    // 右侧为关闭按钮预留 24px + 间距，确保右上角 × 不遮挡文本
-                    width: card.width - 16px - 40px;
-                    height: self.preferred-height;
-                    spacing: Theme.space-md;
-                    alignment: start;
-                    cross-axis-alignment: start;
+                card-layout := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
 
-                    Rectangle {
-                        width: 36px;
-                        height: 36px;
-                        border-radius: 10px;
-                        background: root.icon-bg;
-                        clip: false;
+                    content-row := HorizontalLayout {
+                        width: parent.width - 32px;
+                        height: self.preferred-height;
+                        spacing: 12px;
+                        alignment: start;
+                        cross-axis-alignment: start;
 
-                        MdIcon {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            name: root.toast-icon;
-                            icon-size: 20px;
-                            icon-color: root.icon-fg;
+                        Rectangle {
+                            width: 36px;
+                            height: 36px;
+                            border-radius: 10px;
+                            clip: false;
+                            background: card.tone == 1 ? Theme.success
+                                : card.tone == 2 ? Theme.error
+                                : Theme.primary-container;
+
+                            animate background {
+                                duration: root.animations-enabled ? 220ms : 0ms;
+                                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+                            }
+
+                            // 加载态：圆角形状柔和变形 + 缓慢旋转（无老式细圆环）
+                            loader := Rectangle {
+                                x: 0px; y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                opacity: card.loading ? 1.0 : 0.0;
+                                background: transparent;
+                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                transform-scale-x: card.loading ? 100% : 60%;
+                                transform-scale-y: card.loading ? 100% : 60%;
+                                animate opacity, transform-scale-x, transform-scale-y {
+                                    duration: root.animations-enabled ? 220ms : 0ms;
+                                    easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+                                }
+
+                                MorphLoader {
+                                    x: 0px; y: 0px;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    loading: card.loading;
+                                    animations-enabled: root.animations-enabled;
+                                    tint: Theme.primary;
+                                }
+                            }
+
+                            // 结果态：成功 ✓ / 错误图标弹性切出（0.6 → 1.0）
+                            result-icon := Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: 22px;
+                                height: 22px;
+                                opacity: card.loading ? 0.0 : 1.0;
+                                background: transparent;
+                                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                transform-scale-x: card.loading ? 60% : 100%;
+                                transform-scale-y: card.loading ? 60% : 100%;
+                                animate opacity, transform-scale-x, transform-scale-y {
+                                    duration: root.animations-enabled ? 220ms : 0ms;
+                                    easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+                                }
+
+                                MdIcon {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    name: card.icon;
+                                    icon-size: 22px;
+                                    icon-color: card.tone == 1 ? Theme.on-success
+                                        : card.tone == 2 ? Theme.on-error
+                                        : Theme.on-primary-container;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            alignment: center;
+                            spacing: Theme.space-xs;
+
+                            MdText {
+                                text: card.title;
+                                type-size: Theme.type-title-small-size;
+                                type-line-height-factor: Theme.type-title-small-line-height-factor;
+                                type-weight: Theme.type-title-small-weight;
+                                type-emph-weight: Theme.type-title-small-emph-weight;
+                                type-letter-spacing: Theme.type-title-small-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
+                                color: card.tone == 1 ? Theme.on-success-container
+                                    : card.tone == 2 ? Theme.on-error-container
+                                    : Theme.on-surface;
+                                overflow: elide;
+                                wrap: no-wrap;
+                            }
+
+                            if card.body != "" : MdText {
+                                text: card.body;
+                                type-size: Theme.type-body-small-size;
+                                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                                type-weight: Theme.type-body-small-weight;
+                                type-emph-weight: Theme.type-body-small-emph-weight;
+                                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                                color: card.tone == 1 ? Theme.on-success-container.with-alpha(0.80)
+                                    : card.tone == 2 ? Theme.on-error-container.with-alpha(0.80)
+                                    : Theme.on-surface-variant;
+                                overflow: elide;
+                                wrap: word-wrap;
+                                max-lines: 2;
+                            }
                         }
                     }
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        spacing: Theme.space-xs;
-
-                        MdText {
-                            text: root.toast-title;
-                            type-size: Theme.type-title-small-size;
-                            type-line-height-factor: Theme.type-title-small-line-height-factor;
-                            type-weight: Theme.type-title-small-weight;
-                            type-emph-weight: Theme.type-title-small-emph-weight;
-                            type-letter-spacing: Theme.type-title-small-letter-spacing;
-                            type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
-                            color: root.title-fg;
-                            overflow: elide;
-                            wrap: no-wrap;
-                        }
-
-                        if root.toast-body != "" : MdText {
-                            text: root.toast-body;
-                            type-size: Theme.type-body-small-size;
-                            type-line-height-factor: Theme.type-body-small-line-height-factor;
-                            type-weight: Theme.type-body-small-weight;
-                            type-emph-weight: Theme.type-body-small-emph-weight;
-                            type-letter-spacing: Theme.type-body-small-letter-spacing;
-                            type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
-                            color: root.body-fg;
-                            overflow: elide;
-                            wrap: word-wrap;
-                            max-lines: 2;
-                        }
+                    if card.show_progress : MdLinearProgress {
+                        width: parent.width - 32px;
+                        busy: true;
                     }
                 }
 
+                // 卡片主体点击区域
                 TouchArea {
-                    x: 0; y: 0;
+                    x: 0px; y: 0px;
                     width: parent.width;
                     height: parent.height;
+                    enabled: !card.exiting;
+                    mouse-cursor: pointer;
                     pointer-event(ev) => {
                         if (ev.kind == PointerEventKind.down) {
                             Theme.keyboard-focus-mode = false;
                         }
                     }
-                    mouse-cursor: pointer;
-                    clicked => { root.clicked(); }
+                    clicked => { root.card-clicked(card.id); }
                 }
 
-                // 右上角 ×：悬停时 120ms 渐显；仅关闭卡片，不触发卡片主体动作
+                // 右上角 ×：悬停时 120ms 渐显；仅关闭卡片不触发主体动作
                 close-touch := TouchArea {
-                    x: card.width - 16px - 24px;
+                    x: shell.width - 16px - 24px;
                     y: 8px;
                     width: 24px;
                     height: 24px;
-                    enabled: root.hovered;
-                    opacity: root.hovered ? 1.0 : 0.0;
+                    enabled: card.hovered && !card.exiting;
+                    opacity: card.hovered ? 1.0 : 0.0;
                     mouse-cursor: pointer;
                     animate opacity {
-                        duration: 120ms;
+                        duration: root.animations-enabled ? 120ms : 0ms;
                         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
                     }
-                    clicked => { root.dismissed(); }
+                    clicked => { root.card-dismissed(card.id); }
                     Rectangle {
                         width: parent.width; height: parent.height;
                         border-radius: Theme.shape-full;
-                        background: close-touch.has-hover ? root.title-fg.with-alpha(Theme.state-hover) : transparent;
+                        background: close-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
                         MdIcon {
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
                             name: "close";
                             icon-size: 16px;
-                            icon-color: root.body-fg;
+                            icon-color: card.tone == 1 ? Theme.on-success-container
+                                : card.tone == 2 ? Theme.on-error-container
+                                : Theme.on-surface-variant;
                         }
                     }
                 }

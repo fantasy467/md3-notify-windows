@@ -181,7 +181,7 @@ macro_rules! inject_theme {
     }};
 }
 
-pub fn apply_to_toast(win: &crate::toast_ui::ToastWindow, snap: &ThemeSnapshot) {
+pub fn apply_to_toast(win: &crate::toast_ui::ToastStackWindow, snap: &ThemeSnapshot) {
     inject_theme!(win.global::<crate::toast_ui::Theme>(), snap);
 }
 
@@ -238,6 +238,81 @@ pub fn apply_dwm_round_corners<H: ComponentHandle>(_handle: &H) -> bool {
     false
 }
 
+/// 统一把独立窗口（settings / history / editor）带到最前台：
+/// - 最小化或未显示时先 SW_RESTORE，否则 SW_SHOW；
+/// - HWND_TOPMOST → HWND_NOTOPMOST 瞬态抬升，配合短时 AttachThreadInput + BringWindowToTop + SetForegroundWindow，
+///   突破 Windows 前台激活限制，避免从后台托盘 / 无焦点 Toast 触发时只闪任务栏。
+#[cfg(windows)]
+pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+    };
+
+    let window_handle = handle.window().window_handle();
+    let Ok(raw) = window_handle.window_handle() else {
+        return false;
+    };
+    match raw.as_raw() {
+        RawWindowHandle::Win32(win) => {
+            let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
+            unsafe {
+                let visible = IsWindowVisible(hwnd).as_bool();
+                if IsIconic(hwnd).as_bool() || !visible {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
+                // 瞬态 TOPMOST → NOTOPMOST 解除其它置顶窗口/前台锁定，不激活也不改几何
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_NOTOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
+
+                let foreground = GetForegroundWindow();
+                let fg_thread = if foreground.0.is_null() {
+                    0
+                } else {
+                    GetWindowThreadProcessId(foreground, None)
+                };
+                let our_thread = GetCurrentThreadId();
+                let attached = fg_thread != 0 && fg_thread != our_thread
+                    && AttachThreadInput(fg_thread, our_thread, true).as_bool();
+                let _ = BringWindowToTop(hwnd);
+                let _ = SetForegroundWindow(hwnd);
+                if attached {
+                    let _ = AttachThreadInput(fg_thread, our_thread, false);
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn bring_window_to_front<H: ComponentHandle>(_handle: &H) -> bool {
+    false
+}
+
 /// 为设置 / 历史等普通窗口显式设置与可执行文件资源（build.rs 嵌入的 `assets/app_icon.ico`，资源 ID 1）
 /// 一致的大/小窗口图标，确保任务栏按钮与 Alt+Tab 显示蓝色铃铛图标。
 #[cfg(windows)]
@@ -248,8 +323,10 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, LoadIconW, LoadImageW, SendMessageW, HICON, ICON_BIG, ICON_SMALL,
-        IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, SM_CXICON, SM_CXSMICON, WM_SETICON,
+        GetSystemMetrics, LoadIconW, LoadImageW, SendMessageW, SetClassLongPtrW, SetWindowPos,
+        HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE,
+        SM_CXICON, SM_CXSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, WM_SETICON, GCLP_HICON, GCLP_HICONSM,
     };
 
     let window_handle = handle.window().window_handle();
@@ -265,30 +342,25 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
             let hinst = HINSTANCE(module.0);
             let big_w = unsafe { GetSystemMetrics(SM_CXICON) }.max(32);
             let small_w = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
-            let icon_file = std::env::current_exe()
+            let exe_dir = std::env::current_exe()
                 .ok()
-                .and_then(|exe| exe.parent().map(|p| p.join("app_icon.ico")))
-                .filter(|p| p.is_file());
-            let load_at = |cx: i32, cy: i32| -> Option<HICON> {
-                unsafe {
-                    // 1. 优先从 EXE 嵌入资源（build.rs embed-resource，资源 ID 1）按指定尺寸加载
-                    if let Ok(handle) = LoadImageW(
-                        Some(hinst),
-                        PCWSTR(1 as *const u16),
-                        IMAGE_ICON,
-                        cx,
-                        cy,
-                        LR_DEFAULTCOLOR,
-                    ) {
-                        return Some(HICON(handle.0));
+                .and_then(|exe| exe.parent().map(|p| p.to_path_buf()));
+            let mut icon_files: Vec<std::path::PathBuf> = Vec::new();
+            if let Some(dir) = exe_dir.as_ref() {
+                icon_files.push(dir.join("app_icon.ico"));
+                icon_files.push(dir.join("assets").join("app_icon.ico"));
+            }
+            let load_from_file = |cx: i32, cy: i32| -> Option<HICON> {
+                for file in &icon_files {
+                    if !file.is_file() {
+                        continue;
                     }
-                    // 2. 嵌入资源失败时回退程序目录 assets 同名 app_icon.ico
-                    if let Some(file) = icon_file.as_ref() {
-                        let wide: Vec<u16> = file
-                            .as_os_str()
-                            .encode_wide()
-                            .chain(std::iter::once(0))
-                            .collect();
+                    let wide: Vec<u16> = file
+                        .as_os_str()
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    unsafe {
                         if let Ok(handle) = LoadImageW(
                             None,
                             PCWSTR(wide.as_ptr()),
@@ -297,7 +369,54 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
                             cy,
                             LR_LOADFROMFILE | LR_DEFAULTCOLOR,
                         ) {
+                            // LoadImageW 失败会返回 Err；0 句柄同样视为失败
+                            if !handle.0.is_null() {
+                                return Some(HICON(handle.0));
+                            }
+                        }
+                    }
+                }
+                None
+            };
+            let load_at = |cx: i32, cy: i32| -> Option<HICON> {
+                unsafe {
+                    // 1. EXE 嵌入资源（build.rs 资源 ID 1）按目标尺寸加载；0 句柄视为失败
+                    if let Ok(handle) = LoadImageW(
+                        Some(hinst),
+                        PCWSTR(1 as *const u16),
+                        IMAGE_ICON,
+                        cx,
+                        cy,
+                        LR_DEFAULTCOLOR,
+                    ) {
+                        if !handle.0.is_null() {
                             return Some(HICON(handle.0));
+                        }
+                    }
+                    // 2. 回退程序目录同目录 / assets 下的 app_icon.ico（按 16x16 / 32x32 加载）
+                    if let Some(icon) = load_from_file(cx, cy) {
+                        return Some(icon);
+                    }
+                    // 3. 再回退默认尺寸文件图标与内嵌图标资源
+                    for file in &icon_files {
+                        if file.is_file() {
+                            let wide: Vec<u16> = file
+                                .as_os_str()
+                                .encode_wide()
+                                .chain(std::iter::once(0))
+                                .collect();
+                            if let Ok(handle) = LoadImageW(
+                                None,
+                                PCWSTR(wide.as_ptr()),
+                                IMAGE_ICON,
+                                0,
+                                0,
+                                LR_LOADFROMFILE | LR_DEFAULTSIZE | LR_DEFAULTCOLOR,
+                            ) {
+                                if !handle.0.is_null() {
+                                    return Some(HICON(handle.0));
+                                }
+                            }
                         }
                     }
                     LoadIconW(Some(hinst), PCWSTR(1 as *const u16)).ok()
@@ -316,6 +435,7 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
                         Some(WPARAM(ICON_BIG as usize)),
                         Some(LPARAM(icon.0 as isize)),
                     );
+                    let _ = SetClassLongPtrW(hwnd, GCLP_HICON, icon.0 as isize);
                 }
                 if let Some(icon) = small {
                     SendMessageW(
@@ -324,7 +444,18 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
                         Some(WPARAM(ICON_SMALL as usize)),
                         Some(LPARAM(icon.0 as isize)),
                     );
+                    let _ = SetClassLongPtrW(hwnd, GCLP_HICONSM, icon.0 as isize);
                 }
+                // 强制刷新非客户区标题栏图标（不移动、不改大小、不抢焦点）
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
             }
             true
         }

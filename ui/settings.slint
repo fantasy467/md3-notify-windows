@@ -11,9 +11,27 @@ import { MdText } from "components/typography.slint";
 import { MdLinearProgress } from "components/progress.slint";
 import { MdStateLayer } from "components/state_layer.slint";
 
+component GroupTitle inherits MdText {
+    in property <string> label: "";
+    text <=> root.label;
+    type-size: Theme.type-label-medium-size;
+    type-line-height-factor: Theme.type-label-medium-line-height-factor;
+    type-weight: Theme.type-label-medium-weight;
+    type-emph-weight: Theme.type-label-medium-emph-weight;
+    type-letter-spacing: Theme.type-label-medium-letter-spacing;
+    type-emph-letter-spacing: Theme.type-label-medium-emph-letter-spacing;
+    color: Theme.on-surface-variant;
+    horizontal-alignment: left;
+    height: 20px;
+}
+
+component GroupBox inherits VerticalLayout {
+    spacing: 2px;
+    @children
+}
+
 // 全局视觉铁律设置行：独立圆角分组项（无边框/无分隔线/静止无阴影）
-// 单行 min-height 48（pad 8）、双行 min-height 58（pad 9，标题与副说明 gap 2）
-// 左/右 padding 16，文本列 flex-1，与右侧控件 gap 24；副说明 body-small 最多 2 行 elide 防孤行
+// 单行 min-height 48（pad 8）、双行 min-height 58（pad 9）；左右 padding 16，文本列 flex-1
 // corner: 0=单行四角12；1=首项上12下4；2=中间四角4；3=末项上4下12
 component SettingRow inherits Rectangle {
     in property <string> title;
@@ -32,7 +50,6 @@ component SettingRow inherits Rectangle {
     border-width: 0px;
     clip: true;
 
-    // hover 叠加 0.08 on-surface StateLayer，不画边框/不抢焦点
     row-state := MdStateLayer {
         focusable: false;
         state-color: Theme.on-surface;
@@ -49,12 +66,12 @@ component SettingRow inherits Rectangle {
         padding-right: 16px;
         padding-top: root.description != "" ? 9px : 8px;
         padding-bottom: root.description != "" ? 9px : 8px;
-        spacing: 24px;
+        spacing: 20px;
         cross-axis-alignment: center;
 
         VerticalLayout {
             horizontal-stretch: 1;
-            min-width: 0px;
+            min-width: 140px;
             alignment: center;
             spacing: 2px;
 
@@ -113,11 +130,16 @@ component AreaText inherits MdTextArea {
 component FieldSelect inherits MdSelect {
     width: Theme.field-width;
 }
+component SmallBtn inherits MdBarButton {
+    height: 34px;
+}
 
 export component SettingsWindow inherits Window {
     title: "MD3 Notify 设置";
-    width: 900px;
-    height: 700px;
+    min-width: 720px;
+    min-height: 520px;
+    preferred-width: 900px;
+    preferred-height: 700px;
     background: Theme.page-bg;
 
     // ── 当前标签页 ─────────────────────────────────────────────────────────
@@ -127,6 +149,9 @@ export component SettingsWindow inherits Window {
     in-out property <string> primary-serial: "";
     in-out property <bool> phone-scrcpy-enabled: true;
     in-out property <bool> auto-open-scrcpy: true;
+    in-out property <bool> allow-multi-scrcpy: true;
+    in-out property <string> adb-path: "";
+    in-out property <string> scrcpy-args-text: "";
     in-out property <bool> turn-screen-off: false;
     in-out property <bool> stay-awake: false;
     in-out property <bool> power-off-on-close: false;
@@ -139,6 +164,10 @@ export component SettingsWindow inherits Window {
     in-out property <string> window-title-text: "";
     in-out property <string> scrcpy-exe-path: "";
     in-out property <string> toggle-hotkey: "";
+    in property <[string]> adb-device-labels: [];
+    in-out property <int> adb-device-index: -1;
+    in property <bool> adb-loading: false;
+    in property <string> adb-status: "点击「刷新 ADB」读取已连接设备";
 
     // ── 画质与控制 ─────────────────────────────────────────────────────────
     in-out property <bool> no-audio: false;
@@ -160,7 +189,12 @@ export component SettingsWindow inherits Window {
     in-out property <string> extra-args: "";
 
     // ── 通知卡片 ───────────────────────────────────────────────────────────
+    in-out property <bool> pause-clipboard-notifications: false;
+    in-out property <bool> pause-other-notifications: false;
+    in-out property <bool> mute-notification-sounds: false;
+    in-out property <bool> autostart-enabled: false;
     in-out property <int> card-position-index: 0;
+    in-out property <string> card-width-text: "360";
     in-out property <string> corner-radius-text: "12";
     in-out property <string> top-offset-text: "16";
     in-out property <string> edge-offset-text: "16";
@@ -169,12 +203,21 @@ export component SettingsWindow inherits Window {
     in-out property <string> max-stacked-text: "5";
     in-out property <string> toast-gap-text: "8";
     in-out property <string> history-max-items-text: "50";
+    in-out property <bool> replace-same-key-toast: true;
+    in-out property <bool> pin-sticky-toast-bottom: true;
+    in-out property <bool> disable-animations: false;
     in-out property <bool> notif-sound-enabled: true;
     in-out property <bool> clip-sound-enabled: false;
     in-out property <string> notif-sound-file: "";
 
     // ── 应用与跳转 ─────────────────────────────────────────────────────────
+    in-out property <bool> watch-app-kde: true;
+    in-out property <bool> watch-app-telegram: true;
+    in-out property <bool> watch-app-ayu: true;
+    in-out property <bool> watch-app-syncthing: true;
     in-out property <string> watched-apps-text: "";
+    in property <string> notif-status-text: "正在检测系统通知监听权限…";
+    in property <int> notif-status-code: 0;
     in-out property <bool> watch-folders-enabled: true;
     in-out property <bool> watch-folders-include-subdirs: false;
     in-out property <string> watch-folders-text: "";
@@ -183,15 +226,25 @@ export component SettingsWindow inherits Window {
     in-out property <string> syncthing-exe-path: "";
     in-out property <string> syncthing-web-url: "";
     in-out property <bool> auto-start-syncthing: false;
+    in-out property <int> folder-click-index: 0;
+    in-out property <int> clip-click-index: 0;
 
     // ── KDE Connect ────────────────────────────────────────────────────────
     in-out property <string> device-id: "";
     in-out property <string> device-label: "My Phone";
     in-out property <string> send-success-ms-text: "2600";
+    in-out property <string> send-failure-ms-text: "6000";
+    in-out property <bool> send-show-progress-card: true;
+    in-out property <bool> send-pin-progress-bottom: true;
+    in-out property <bool> send-sound-enabled: true;
+    in-out property <string> kdeconnect-cli-path: "";
+    in property <string> kde-cli-status: "自动检测 kdeconnect-cli";
     in property <[string]> kde-device-labels: [];
     in-out property <int> kde-device-index: -1;
     in property <bool> kde-loading: false;
     in property <string> kde-status: "切换到本页时自动加载设备列表";
+    in property <string> sendto-status-text: "正在检测右键「发送到手机」快捷方式…";
+    in property <bool> sendto-status-ok: false;
 
     callback apply-clicked();
     callback save-clicked();
@@ -200,6 +253,18 @@ export component SettingsWindow inherits Window {
     callback kde-device-picked(int);
     callback kde-refresh();
     callback pick-watch-folder();
+    callback refresh-adb();
+    callback adb-device-picked(int);
+    callback browse-scrcpy-path();
+    callback browse-adb-path();
+    callback browse-syncthing-path();
+    callback browse-kde-cli-path();
+    callback request-notif-access();
+    callback open-notif-settings();
+    callback create-sendto-shortcut();
+    callback open-kde-connect();
+    callback preview-notification();
+    callback preview-send-progress();
 
     private property <[string]> render-driver-options: [
         "默认（自动）",
@@ -242,8 +307,17 @@ export component SettingsWindow inherits Window {
     ];
     private property <[string]> card-position-options: [
         "右下角 (BottomRight)",
+        "左下角 (BottomLeft)",
         "右上角 (TopRight)",
         "上方居中 (TopCenter)",
+    ];
+    private property <[string]> click-folder-options: [
+        "在资源管理器中选中文件",
+        "直接打开文件",
+    ];
+    private property <[string]> click-clip-options: [
+        "打开编辑器",
+        "仅复制到剪贴板",
     ];
 
     // 点击窗口空白处退出键盘焦点模式
@@ -303,32 +377,105 @@ export component SettingsWindow inherits Window {
                     horizontal-stretch: 1;
                     spacing: 12px;
 
-                    VerticalLayout {
-                        spacing: 2px;
-                        SettingRow {
+                    GroupTitle { label: "连接与启动"; }
+
+                    GroupBox {
+                        SettingsSwitchRow {
                             corner: 1;
-                            title: "主力机";
-                            description: "留空打开全部已连接设备，填写序列号限定主力机";
-                            FieldText {
-                                text <=> root.primary-serial;
-                                placeholder: "ScrcpySerial";
-                            }
+                            title: "连接时自动投屏";
+                            description: "发现 ADB 设备连接后自动拉起 scrcpy";
+                            checked <=> root.auto-open-scrcpy;
                         }
                         SettingsSwitchRow {
                             corner: 2;
-                            title: "启用 scrcpy 投屏集成";
-                            checked <=> root.phone-scrcpy-enabled;
+                            title: "允许同时投屏多台设备";
+                            description: "按 serial 维护多实例，点击第二台不会关闭第一台";
+                            checked <=> root.allow-multi-scrcpy;
                         }
-                        SettingsSwitchRow {
+                        SettingRow {
+                            corner: 2;
+                            title: "默认设备序列号";
+                            description: "留空打开全部已连接设备；填写后限定主力机，可刷新 ADB 选择";
+                            VerticalLayout {
+                                spacing: 6px;
+                                FieldText {
+                                    text <=> root.primary-serial;
+                                    placeholder: "ScrcpySerial";
+                                }
+                                FieldSelect {
+                                    options: root.adb-device-labels;
+                                    current-index <=> root.adb-device-index;
+                                    enabled: !root.adb-loading && root.adb-device-labels.length > 0;
+                                    placeholder: root.adb-loading ? "正在读取 ADB 设备…" : "从已连接设备中选择";
+                                    selected(idx) => { root.adb-device-picked(idx); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+                                    SmallBtn {
+                                        label: root.adb-loading ? "刷新中…" : "从 ADB 刷新/选择";
+                                        variant: 1;
+                                        enabled: !root.adb-loading;
+                                        clicked => { root.refresh-adb(); }
+                                    }
+                                    md-text := MdText {
+                                        horizontal-stretch: 1;
+                                        text: root.adb-status;
+                                        type-size: Theme.type-label-small-size;
+                                        type-line-height-factor: Theme.type-label-small-line-height-factor;
+                                        type-weight: Theme.type-label-small-weight;
+                                        type-emph-weight: Theme.type-label-small-emph-weight;
+                                        type-letter-spacing: Theme.type-label-small-letter-spacing;
+                                        type-emph-letter-spacing: Theme.type-label-small-emph-letter-spacing;
+                                        color: Theme.on-surface-variant;
+                                        horizontal-alignment: left;
+                                        overflow: elide;
+                                        wrap: no-wrap;
+                                    }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "scrcpy.exe 路径";
+                            description: "ScrcpyPath：留空按程序目录 scrcpy\\ → PATH → 常见位置自动查找";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                FieldText {
+                                    text <=> root.scrcpy-exe-path;
+                                    placeholder: "例如 C:\\tools\\scrcpy.exe";
+                                }
+                                SmallBtn {
+                                    label: "浏览…";
+                                    variant: 1;
+                                    clicked => { root.browse-scrcpy-path(); }
+                                }
+                            }
+                        }
+                        SettingRow {
                             corner: 3;
-                            title: "连接时自动投屏";
-                            description: "设置主力机后只打开主力机";
-                            checked <=> root.auto-open-scrcpy;
+                            title: "adb.exe 路径";
+                            description: "AdbPath：留空自动跟随 scrcpy 所在目录";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                FieldText {
+                                    text <=> root.adb-path;
+                                    placeholder: "留空自动跟随 scrcpy 目录";
+                                }
+                                SmallBtn {
+                                    label: "浏览…";
+                                    variant: 1;
+                                    clicked => { root.browse-adb-path(); }
+                                }
+                            }
                         }
                     }
 
-                    VerticalLayout {
-                        spacing: 2px;
+                    GroupTitle { label: "常用参数"; }
+
+                    GroupBox {
                         SettingsSwitchRow {
                             corner: 1;
                             title: "启动后熄灭手机屏幕";
@@ -341,11 +488,15 @@ export component SettingsWindow inherits Window {
                             description: "--stay-awake";
                             checked <=> root.stay-awake;
                         }
-                        SettingsSwitchRow {
+                        SettingRow {
                             corner: 2;
-                            title: "关闭窗口时锁屏手机";
-                            description: "--power-off-on-close";
-                            checked <=> root.power-off-on-close;
+                            title: "投屏窗口高度";
+                            description: "单位 px，例如 1080（--window-height）";
+                            FieldText {
+                                text <=> root.window-height-text;
+                                placeholder: "1080";
+                                suffix: "px";
+                            }
                         }
                         SettingsSwitchRow {
                             corner: 2;
@@ -367,29 +518,21 @@ export component SettingsWindow inherits Window {
                         }
                         SettingsSwitchRow {
                             corner: 2;
+                            title: "关闭窗口时锁屏手机";
+                            description: "--power-off-on-close";
+                            checked <=> root.power-off-on-close;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
                             title: "禁用电脑屏保";
                             description: "--disable-screensaver";
                             checked <=> root.disable-screensaver;
                         }
                         SettingsSwitchRow {
-                            corner: 3;
+                            corner: 2;
                             title: "显示触摸圆点";
                             description: "--show-touches";
                             checked <=> root.show-touches;
-                        }
-                    }
-
-                    VerticalLayout {
-                        spacing: 2px;
-                        SettingRow {
-                            corner: 1;
-                            title: "窗口高度";
-                            description: "单位 px，例如 1080";
-                            FieldText {
-                                text <=> root.window-height-text;
-                                placeholder: "1080";
-                                suffix: "px";
-                            }
                         }
                         SettingRow {
                             corner: 2;
@@ -401,21 +544,17 @@ export component SettingsWindow inherits Window {
                         }
                         SettingRow {
                             corner: 2;
-                            title: "自定义 scrcpy.exe 路径";
-                            description: "留空优先使用内置 scrcpy 目录";
-                            FieldText {
-                                text <=> root.scrcpy-exe-path;
-                                placeholder: "例如 C:\\tools\\scrcpy.exe";
-                            }
-                        }
-                        SettingRow {
-                            corner: 3;
                             title: "显隐投屏全局快捷键";
                             description: "如 Alt+. / Ctrl+Shift+M，留空禁用；修改后需重启程序生效";
                             FieldText {
                                 text <=> root.toggle-hotkey;
                                 placeholder: "Alt+.";
                             }
+                        }
+                        SettingsSwitchRow {
+                            corner: 3;
+                            title: "启用 scrcpy 投屏集成";
+                            checked <=> root.phone-scrcpy-enabled;
                         }
                     }
                 }
@@ -425,25 +564,87 @@ export component SettingsWindow inherits Window {
                     horizontal-stretch: 1;
                     spacing: 12px;
 
-                    VerticalLayout {
-                        spacing: 2px;
+                    GroupTitle { label: "常用画质参数"; }
+
+                    GroupBox {
+                        SettingRow {
+                            corner: 1;
+                            title: "视频码率";
+                            description: "--video-bit-rate；常用 8M / 12M / 15M / 20M / 30M，留空由 scrcpy 决定";
+                            FieldText {
+                                text <=> root.video-bit-rate;
+                                placeholder: "8M / 12M / 15M / 20M / 30M";
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "视频编码";
+                            description: "--video-codec";
+                            FieldSelect {
+                                options: root.video-codec-options;
+                                current-index <=> root.video-codec-index;
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "渲染驱动";
+                            description: "--render-driver";
+                            FieldSelect {
+                                options: root.render-driver-options;
+                                current-index <=> root.render-driver-index;
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "最大帧率";
+                            description: "--max-fps；留空默认 / 60 / 90 / 120";
+                            FieldText {
+                                text <=> root.max-fps-text;
+                                placeholder: "留空默认 / 60 / 90 / 120";
+                                suffix: "fps";
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "最高分辨率";
+                            description: "--max-size";
+                            FieldText {
+                                text <=> root.max-size-text;
+                                placeholder: "例如 1600";
+                                suffix: "px";
+                            }
+                        }
+                        SettingRow {
+                            corner: 3;
+                            title: "高级自定义参数（ScrcpyArgs）";
+                            description: "完整命令行参数；若修改此框则优先于上方结构化字段生效";
+                            FieldText {
+                                text <=> root.scrcpy-args-text;
+                                placeholder: "--turn-screen-off --stay-awake ...";
+                            }
+                        }
+                    }
+
+                    GroupTitle { label: "控制开关"; }
+
+                    GroupBox {
                         SettingsSwitchRow {
                             corner: 1;
-                            title: "不转发手机音频";
+                            title: "关闭手机音频转发";
                             description: "--no-audio";
                             checked <=> root.no-audio;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "关闭剪贴板自动同步";
+                            description: "--no-clipboard-autosync";
+                            checked <=> root.no-clipboard-autosync;
                         }
                         SettingsSwitchRow {
                             corner: 2;
                             title: "音频复制";
                             description: "--audio-dup，手机与电脑同时出声";
                             checked <=> root.audio-dup;
-                        }
-                        SettingsSwitchRow {
-                            corner: 2;
-                            title: "关闭自带剪贴板同步";
-                            description: "--no-clipboard-autosync";
-                            checked <=> root.no-clipboard-autosync;
                         }
                         SettingsSwitchRow {
                             corner: 2;
@@ -458,61 +659,10 @@ export component SettingsWindow inherits Window {
                             checked <=> root.no-mouse-hover;
                         }
                         SettingsSwitchRow {
-                            corner: 3;
+                            corner: 2;
                             title: "启动时不唤醒手机";
                             description: "--no-power-on";
                             checked <=> root.no-power-on;
-                        }
-                    }
-
-                    VerticalLayout {
-                        spacing: 2px;
-                        SettingRow {
-                            corner: 1;
-                            title: "最高分辨率";
-                            description: "--max-size";
-                            FieldText {
-                                text <=> root.max-size-text;
-                                placeholder: "例如 1600";
-                                suffix: "px";
-                            }
-                        }
-                        SettingRow {
-                            corner: 2;
-                            title: "最高帧率";
-                            description: "--max-fps";
-                            FieldText {
-                                text <=> root.max-fps-text;
-                                placeholder: "例如 60";
-                                suffix: "fps";
-                            }
-                        }
-                        SettingRow {
-                            corner: 2;
-                            title: "视频码率";
-                            description: "--video-bit-rate；单位提示：8M / 12M / 15M（数字 + M/G/k，默认由 scrcpy 决定）";
-                            FieldText {
-                                text <=> root.video-bit-rate;
-                                placeholder: "例如 15M";
-                            }
-                        }
-                        SettingRow {
-                            corner: 2;
-                            title: "渲染驱动";
-                            description: "--render-driver";
-                            FieldSelect {
-                                options: root.render-driver-options;
-                                current-index <=> root.render-driver-index;
-                            }
-                        }
-                        SettingRow {
-                            corner: 2;
-                            title: "视频编码";
-                            description: "--video-codec";
-                            FieldSelect {
-                                options: root.video-codec-options;
-                                current-index <=> root.video-codec-index;
-                            }
                         }
                         SettingRow {
                             corner: 2;
@@ -569,6 +719,44 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
+
+                    GroupTitle { label: "外部工具（Syncthing）"; }
+
+                    GroupBox {
+                        SettingsSwitchRow {
+                            corner: 1;
+                            title: "随主程序启动 Syncthing";
+                            description: "AutoStartSyncthing";
+                            checked <=> root.auto-start-syncthing;
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "syncthing.exe 路径";
+                            description: "留空按程序目录 → PATH → 常见安装位置查找";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                FieldText {
+                                    text <=> root.syncthing-exe-path;
+                                    placeholder: "例如 C:\\Program Files\\Syncthing\\syncthing.exe";
+                                }
+                                SmallBtn {
+                                    label: "浏览…";
+                                    variant: 1;
+                                    clicked => { root.browse-syncthing-path(); }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            corner: 3;
+                            title: "Syncthing 管理页地址";
+                            description: "SyncthingWebUrl，默认 http://127.0.0.1:8384";
+                            FieldText {
+                                text <=> root.syncthing-web-url;
+                                placeholder: "http://127.0.0.1:8384";
+                            }
+                        }
+                    }
                 }
 
                 // ── 标签页 2：通知卡片 ────────────────────────────────────
@@ -576,15 +764,75 @@ export component SettingsWindow inherits Window {
                     horizontal-stretch: 1;
                     spacing: 12px;
 
-                    VerticalLayout {
-                        spacing: 2px;
+                    GroupTitle { label: "开关与启动"; }
+
+                    GroupBox {
+                        SettingsSwitchRow {
+                            corner: 1;
+                            title: "暂停剪贴板通知";
+                            description: "暂停剪贴板监听卡片与提示音，立即生效";
+                            checked <=> root.pause-clipboard-notifications;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "暂停其它通知（截图/应用）";
+                            description: "暂停 WinRT 通知与文件夹监控，立即生效";
+                            checked <=> root.pause-other-notifications;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "静音所有通知提示音";
+                            description: "全局静音，优先于各卡片独立提示音开关";
+                            checked <=> root.mute-notification-sounds;
+                        }
+                        SettingsSwitchRow {
+                            corner: 3;
+                            title: "开机自启动";
+                            description: "写入 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+                            checked <=> root.autostart-enabled;
+                        }
+                    }
+
+                    GroupTitle { label: "位置、堆叠与动效"; }
+
+                    GroupBox {
                         SettingRow {
                             corner: 1;
-                            title: "弹窗位置";
+                            title: "弹出位置";
                             description: "CardPosition";
                             FieldSelect {
                                 options: root.card-position-options;
                                 current-index <=> root.card-position-index;
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "卡片宽度";
+                            description: "逻辑像素，默认 360px";
+                            FieldText {
+                                text <=> root.card-width-text;
+                                placeholder: "360";
+                                suffix: "px";
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "最多同时显示卡片数";
+                            description: "1–8 张；超出后淘汰最早的普通卡片";
+                            FieldText {
+                                text <=> root.max-stacked-text;
+                                placeholder: "5";
+                                suffix: "张";
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "卡片间距";
+                            description: "ToastGapPx，默认 8px";
+                            FieldText {
+                                text <=> root.toast-gap-text;
+                                placeholder: "8";
+                                suffix: "px";
                             }
                         }
                         SettingRow {
@@ -599,18 +847,8 @@ export component SettingsWindow inherits Window {
                         }
                         SettingRow {
                             corner: 2;
-                            title: "顶部偏移";
-                            description: "顶部对齐时的垂直偏移，单位 px";
-                            FieldText {
-                                text <=> root.top-offset-text;
-                                placeholder: "16";
-                                suffix: "px";
-                            }
-                        }
-                        SettingRow {
-                            corner: 2;
                             title: "边缘偏移";
-                            description: "距工作区边缘的间距，单位 px";
+                            description: "距工作区右/左边缘的间距，单位 px";
                             FieldText {
                                 text <=> root.edge-offset-text;
                                 placeholder: "16";
@@ -619,18 +857,41 @@ export component SettingsWindow inherits Window {
                         }
                         SettingRow {
                             corner: 2;
-                            title: "剪贴板通知停留 (ms)";
-                            description: "剪贴板卡片自动消失时长";
+                            title: "顶部偏移";
+                            description: "顶部对齐时的垂直偏移，单位 px";
                             FieldText {
-                                text <=> root.clip-display-ms-text;
-                                placeholder: "1500";
-                                suffix: "ms";
+                                text <=> root.top-offset-text;
+                                placeholder: "16";
+                                suffix: "px";
                             }
                         }
-                        SettingRow {
+                        SettingsSwitchRow {
                             corner: 2;
-                            title: "其它通知停留 (ms)";
-                            description: "其它通知卡片自动消失时长";
+                            title: "同类状态卡片原地替换";
+                            description: "ReplaceSameKeyToast：同 key 卡片原地更新并重置倒计时";
+                            checked <=> root.replace-same-key-toast;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "常驻卡片固定置底";
+                            description: "PinStickyToastBottom：发送中等常驻卡片固定底部，不被普通通知顶走";
+                            checked <=> root.pin-sticky-toast-bottom;
+                        }
+                        SettingsSwitchRow {
+                            corner: 3;
+                            title: "禁用动画（减少动效）";
+                            description: "关闭 Toast 弹出/让位/退出及加载变形动画";
+                            checked <=> root.disable-animations;
+                        }
+                    }
+
+                    GroupTitle { label: "停留时长与历史"; }
+
+                    GroupBox {
+                        SettingRow {
+                            corner: 1;
+                            title: "普通通知停留时长";
+                            description: "NotifDisplayMs，单位 ms";
                             FieldText {
                                 text <=> root.notif-display-ms-text;
                                 placeholder: "3000";
@@ -639,57 +900,63 @@ export component SettingsWindow inherits Window {
                         }
                         SettingRow {
                             corner: 2;
-                            title: "最大堆叠数";
-                            description: "同时显示的卡片上限";
+                            title: "剪贴板通知停留时长";
+                            description: "ClipDisplayMs，单位 ms";
                             FieldText {
-                                text <=> root.max-stacked-text;
-                                placeholder: "5";
-                                suffix: "条";
+                                text <=> root.clip-display-ms-text;
+                                placeholder: "1500";
+                                suffix: "ms";
                             }
                         }
                         SettingRow {
                             corner: 2;
-                            title: "卡片间距 (px)";
-                            description: "展开列表时的卡片间距";
-                            FieldText {
-                                text <=> root.toast-gap-text;
-                                placeholder: "8";
-                                suffix: "px";
-                            }
-                        }
-                        SettingRow {
-                            corner: 3;
-                            title: "历史记录上限 (HistoryMaxItems)";
-                            description: "默认50条；无启动预热，仅点击托盘「通知历史」时按需创建窗口";
+                            title: "通知历史最大条数";
+                            description: "HistoryMaxItems，默认 50 条；无启动预热，按需打开历史窗口";
                             FieldText {
                                 text <=> root.history-max-items-text;
                                 placeholder: "50";
                                 suffix: "条";
                             }
                         }
-                    }
-
-                    VerticalLayout {
-                        spacing: 2px;
                         SettingsSwitchRow {
-                            corner: 1;
+                            corner: 2;
                             title: "其它通知播放提示音";
-                            description: "NotifSoundEnabled";
+                            description: "NotifSoundEnabled（受全局静音约束）";
                             checked <=> root.notif-sound-enabled;
                         }
                         SettingsSwitchRow {
                             corner: 2;
                             title: "剪贴板更新播放提示音";
-                            description: "ClipSoundEnabled";
+                            description: "ClipSoundEnabled（受全局静音约束）";
                             checked <=> root.clip-sound-enabled;
                         }
                         SettingRow {
-                            corner: 3;
+                            corner: 2;
                             title: "提示音文件";
-                            description: "NotifSoundFile：相对程序目录或完整路径，留空使用系统默认提示音";
+                            description: "相对程序目录或完整路径，留空使用系统默认提示音";
                             FieldText {
                                 text <=> root.notif-sound-file;
                                 placeholder: "pixel_warm_soft.wav";
+                            }
+                        }
+                        SettingRow {
+                            corner: 3;
+                            title: "快捷操作";
+                            description: "预览当前设置下的通知卡片与发送中变形动画";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                cross-axis-alignment: center;
+                                SmallBtn {
+                                    label: "预览普通通知";
+                                    variant: 1;
+                                    clicked => { root.preview-notification(); }
+                                }
+                                SmallBtn {
+                                    label: "预览发送中变形动画";
+                                    variant: 1;
+                                    clicked => { root.preview-send-progress(); }
+                                }
                             }
                         }
                     }
@@ -700,25 +967,13 @@ export component SettingsWindow inherits Window {
                     horizontal-stretch: 1;
                     spacing: 12px;
 
-                    VerticalLayout {
-                        spacing: 2px;
-                        SettingRow {
-                            corner: 0;
-                            title: "监听并自动分组的应用";
-                            description: "每行一个 Windows 通知显示名，留空等同于 KDE Connect；修改后需重启程序生效";
-                            AreaText {
-                                text <=> root.watched-apps-text;
-                                placeholder: "KDE Connect\nAyuGram\nTelegram\nSyncTrayzor";
-                            }
-                        }
-                    }
+                    GroupTitle { label: "监视文件夹（WatchFolders）"; }
 
-                    VerticalLayout {
-                        spacing: 2px;
+                    GroupBox {
                         SettingsSwitchRow {
                             corner: 1;
                             title: "启用文件夹监控";
-                            description: "WatchFoldersEnabled：监控目录新增文件时弹出通知";
+                            description: "监控目录新增文件时弹出通知";
                             checked <=> root.watch-folders-enabled;
                         }
                         SettingsSwitchRow {
@@ -740,18 +995,103 @@ export component SettingsWindow inherits Window {
                                     text <=> root.watch-folders-text;
                                     placeholder: "例如 E:\\截图\nD:\\Pictures";
                                 }
-                                MdBarButton {
-                                    width: 140px;
-                                    label: "＋ 浏览添加…";
-                                    variant: 1;
-                                    clicked => { root.pick-watch-folder(); }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: end;
+                                    SmallBtn {
+                                        label: "浏览添加…";
+                                        variant: 1;
+                                        clicked => { root.pick-watch-folder(); }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    VerticalLayout {
-                        spacing: 2px;
+                    GroupTitle { label: "系统通知接管（WatchedApps）"; }
+
+                    GroupBox {
+                        SettingRow {
+                            corner: 1;
+                            title: "Windows 通知监听权限";
+                            description: root.notif-status-text;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                cross-axis-alignment: center;
+                                SmallBtn {
+                                    label: "重新申请";
+                                    variant: 1;
+                                    clicked => { root.request-notif-access(); }
+                                }
+                                SmallBtn {
+                                    label: "打开系统设置";
+                                    variant: 1;
+                                    clicked => { root.open-notif-settings(); }
+                                }
+                            }
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "KDE Connect";
+                            description: "接管 KDE Connect / kdeconnect 推送的手机通知";
+                            checked <=> root.watch-app-kde;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "Telegram";
+                            description: "按显示名与 AppUserModelId 大小写不敏感匹配";
+                            checked <=> root.watch-app-telegram;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "AyuGram";
+                            description: "按显示名与 AppUserModelId 大小写不敏感匹配";
+                            checked <=> root.watch-app-ayu;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "SyncTrayzor";
+                            description: "按显示名与 AppUserModelId 大小写不敏感匹配";
+                            checked <=> root.watch-app-syncthing;
+                        }
+                        SettingRow {
+                            corner: 3;
+                            title: "其他接管应用 / AUMID";
+                            description: "每行一个，增删后保存立即生效";
+                            AreaText {
+                                text <=> root.watched-apps-text;
+                                placeholder: "例如 Discord\ncom.example.App";
+                            }
+                        }
+                    }
+
+                    GroupTitle { label: "点击卡片默认行为"; }
+
+                    GroupBox {
+                        SettingRow {
+                            corner: 1;
+                            title: "文件 / 截图通知";
+                            description: "点击文件卡片时的默认动作";
+                            FieldSelect {
+                                options: root.click-folder-options;
+                                current-index <=> root.folder-click-index;
+                            }
+                        }
+                        SettingRow {
+                            corner: 3;
+                            title: "剪贴板通知";
+                            description: "点击剪贴板卡片时的默认动作";
+                            FieldSelect {
+                                options: root.click-clip-options;
+                                current-index <=> root.clip-click-index;
+                            }
+                        }
+                    }
+
+                    GroupTitle { label: "应用路径（兼容旧版配置）"; }
+
+                    GroupBox {
                         SettingRow {
                             corner: 1;
                             title: "SyncTrayzor 点击打开目录";
@@ -771,34 +1111,6 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
-
-                    VerticalLayout {
-                        spacing: 2px;
-                        SettingRow {
-                            corner: 1;
-                            title: "Syncthing.exe 路径";
-                            description: "SyncthingExePath：本地现有 syncthing.exe，留空按程序目录 → PATH → 常见安装位置查找";
-                            FieldText {
-                                text <=> root.syncthing-exe-path;
-                                placeholder: "例如 C:\\Program Files\\Syncthing\\syncthing.exe";
-                            }
-                        }
-                        SettingRow {
-                            corner: 2;
-                            title: "Syncthing Web 地址";
-                            description: "SyncthingWebUrl：Web 控制台地址";
-                            FieldText {
-                                text <=> root.syncthing-web-url;
-                                placeholder: "http://127.0.0.1:8384";
-                            }
-                        }
-                        SettingsSwitchRow {
-                            corner: 3;
-                            title: "启动时自动静默拉起 Syncthing";
-                            description: "AutoStartSyncthing";
-                            checked <=> root.auto-start-syncthing;
-                        }
-                    }
                 }
 
                 // ── 标签页 4：KDE Connect ─────────────────────────────────
@@ -806,43 +1118,62 @@ export component SettingsWindow inherits Window {
                     horizontal-stretch: 1;
                     spacing: 12px;
 
-                    VerticalLayout {
-                        spacing: 2px;
+                    GroupTitle { label: "设备与路径"; }
+
+                    GroupBox {
                         SettingRow {
                             corner: 1;
                             title: "已配对且在线的设备";
-                            description: "选择已配对设备后自动填入 ID";
-                            FieldSelect {
-                                options: root.kde-device-labels;
-                                current-index <=> root.kde-device-index;
-                                enabled: !root.kde-loading && root.kde-device-labels.length > 0;
-                                placeholder: root.kde-loading ? "正在加载设备…" : "请选择设备或手动填写 DeviceId";
-                                selected(idx) => { root.kde-device-picked(idx); }
+                            description: "选择已配对设备后自动填入 DeviceId 与显示设备名";
+                            VerticalLayout {
+                                spacing: 4px;
+                                alignment: center;
+                                cross-axis-alignment: end;
+                                FieldSelect {
+                                    options: root.kde-device-labels;
+                                    current-index <=> root.kde-device-index;
+                                    enabled: !root.kde-loading && root.kde-device-labels.length > 0;
+                                    placeholder: root.kde-loading ? "正在加载设备…" : "请选择设备或手动填写 DeviceId";
+                                    selected(idx) => { root.kde-device-picked(idx); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+                                    SmallBtn {
+                                        label: root.kde-loading ? "加载中…" : "刷新设备";
+                                        variant: 1;
+                                        enabled: !root.kde-loading;
+                                        clicked => { root.kde-refresh(); }
+                                    }
+                                    if root.kde-loading : MdLinearProgress {
+                                        busy: true;
+                                        width: 96px;
+                                    }
+                                }
                             }
                         }
                         SettingRow {
                             corner: 2;
                             title: "设备列表状态";
                             description: root.kde-status;
-                            VerticalLayout {
-                                alignment: center;
-                                spacing: 4px;
-                                MdBarButton {
-                                    label: root.kde-loading ? "加载中…" : "刷新设备";
-                                    variant: 1;
-                                    enabled: !root.kde-loading;
-                                    clicked => { root.kde-refresh(); }
-                                }
-                                if root.kde-loading : MdLinearProgress {
-                                    busy: true;
-                                    width: 120px;
-                                }
+                            MdText {
+                                text: root.kde-cli-status;
+                                type-size: Theme.type-label-small-size;
+                                type-line-height-factor: Theme.type-label-small-line-height-factor;
+                                type-weight: Theme.type-label-small-weight;
+                                type-emph-weight: Theme.type-label-small-emph-weight;
+                                type-letter-spacing: Theme.type-label-small-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-label-small-emph-letter-spacing;
+                                color: Theme.on-surface-variant;
+                                horizontal-alignment: right;
+                                overflow: elide;
+                                wrap: no-wrap;
                             }
                         }
                         SettingRow {
                             corner: 2;
                             title: "默认设备 ID";
-                            description: "用于右键发送到手机；选择上方设备后自动填入，也可手动填写";
+                            description: "DeviceId；已启用裁剪防溢出，粘贴长 ID 不会撑出输入框";
                             FieldText {
                                 text <=> root.device-id;
                                 placeholder: "选择上方设备后自动填入";
@@ -859,12 +1190,109 @@ export component SettingsWindow inherits Window {
                         }
                         SettingRow {
                             corner: 3;
+                            title: "kdeconnect-cli 路径";
+                            description: "留空自动检测 PATH / Store WindowsApps / 常见桌面版路径";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                FieldText {
+                                    text <=> root.kdeconnect-cli-path;
+                                    placeholder: "留空自动检测";
+                                }
+                                SmallBtn {
+                                    label: "浏览…";
+                                    variant: 1;
+                                    clicked => { root.browse-kde-cli-path(); }
+                                }
+                            }
+                        }
+                    }
+
+                    GroupTitle { label: "发送进度与反馈"; }
+
+                    GroupBox {
+                        SettingsSwitchRow {
+                            corner: 1;
+                            title: "发送前立即显示进度卡片";
+                            description: "SendShowProgressCard：0ms 弹出 MD3E 变形加载动画";
+                            checked <=> root.send-show-progress-card;
+                        }
+                        SettingsSwitchRow {
+                            corner: 2;
+                            title: "发送中卡片固定置底";
+                            description: "SendPinProgressBottom：固定在底部常驻区，不被普通通知顶走";
+                            checked <=> root.send-pin-progress-bottom;
+                        }
+                        SettingRow {
+                            corner: 2;
                             title: "发送成功卡片停留时长";
                             description: "SendSuccessMs，单位 ms";
                             FieldText {
                                 text <=> root.send-success-ms-text;
-                                suffix: "ms";
                                 placeholder: "2600";
+                                suffix: "ms";
+                            }
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "发送失败卡片停留时长";
+                            description: "单位 ms，默认 6000";
+                            FieldText {
+                                text <=> root.send-failure-ms-text;
+                                placeholder: "6000";
+                                suffix: "ms";
+                            }
+                        }
+                        SettingsSwitchRow {
+                            corner: 3;
+                            title: "发送完成播放提示音";
+                            description: "可单独控制，仍受全局静音约束";
+                            checked <=> root.send-sound-enabled;
+                        }
+                    }
+
+                    GroupTitle { label: "手机通知与右键集成"; }
+
+                    GroupBox {
+                        SettingsSwitchRow {
+                            corner: 1;
+                            title: "接管 KDE Connect 推送的手机通知";
+                            description: "与「应用与跳转」中的 WatchedApps 双向同步";
+                            checked <=> root.watch-app-kde;
+                        }
+                        SettingRow {
+                            corner: 2;
+                            title: "右键「发送到手机」快捷方式";
+                            description: root.sendto-status-text;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                SmallBtn {
+                                    label: root.sendto-status-ok ? "已就绪" : "一键创建 / 修复";
+                                    variant: 1;
+                                    enabled: !root.sendto-status-ok;
+                                    clicked => { root.create-sendto-shortcut(); }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            corner: 3;
+                            title: "快捷操作";
+                            description: "验证发送状态卡片原地变形与 KDE Connect 启动";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: end;
+                                cross-axis-alignment: center;
+                                SmallBtn {
+                                    label: "测试发送状态卡片";
+                                    variant: 1;
+                                    clicked => { root.preview-send-progress(); }
+                                }
+                                SmallBtn {
+                                    label: "打开 KDE Connect";
+                                    variant: 1;
+                                    clicked => { root.open-kde-connect(); }
+                                }
                             }
                         }
                     }

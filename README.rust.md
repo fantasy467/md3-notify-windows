@@ -4,6 +4,18 @@
 
 该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
 
+## 本轮收口：单窗口通知栈 + 全量设置页（2026-12-25 批测二）
+
+- **单窗口 ToastStackWindow（`ui/toast.slint`、`src/toast.rs`）**：全部活动卡片由同一个透明无框顶层窗口承载（单次渲染帧合成，动画期间不再逐帧 `SetWindowPos`）；窗口仅在增删卡片/高度变化时调整几何；卡片的 y 让位、弹出（opacity + y +24→0，280ms 弹性）与退出（opacity + x +36，180ms）全部交给 Slint 原生 animate；窗口收缩延迟到让位动画结束后一次性完成
+- **常驻分区与 replace_key**：`sticky` 卡片（发送中）固定在最底部常驻区，多条并发在底部常驻区按先后堆叠，不被普通通知顶走；完成后保持槽位倒计时直至淡出；`replace_key` 同类状态卡片原地更新并重置倒计时（scrcpy 状态统一用 `scrcpy_state`）
+- **发送中 MD3E 变形加载卡片**：`--send` 0ms 立即弹出常驻卡片，左侧 36x36 图标位为圆角形状柔和变形 + 缓慢旋转的加载动画（650ms 形态切换 / 2600ms 旋转，无老式细圆环），下方线性不确定进度条，副文案显示文件名与大小；后台线程执行 `kdeconnect-cli --share`，完成后同一卡片原地 220ms 过渡到浅绿成功容器 + 弹性 ✓ 图标（失败浅红错误容器），开始 `SendSuccessMs` 倒计时；命令行进度卡受 `SendShowProgressCard` / `SendPinProgressBottom` 控制，完成播放提示音受 `SendSoundEnabled` 与全局静音约束
+- **全窗口前台恢复（`src/theme.rs`、`src/main.rs`）**：新增 `bring_window_to_front(hwnd)`（最小化/隐藏先 `SW_RESTORE`，TOPMOST→NOTOPMOST 瞬态抬升 + 短时 AttachThreadInput + BringWindowToTop + SetForegroundWindow），settings/history/editor 首次与复用 show 后均调用；编辑窗实例持久保存并显式报告创建/show 失败；标题栏图标改为资源失败时回退同目录/assets 的 16/32 图标文件、双 WM_SETICON + class icon + 延迟 120ms 校准
+- **通知历史搜索框（`ui/history.slint`）**：纯白圆角 40px 容器，整块区域点击可聚焦，占位符不拦截点击；点击窗口空白 / 点击行 / Esc 自动 clear-focus
+- **设置窗口**：支持拖动边缘缩放（`preferred-width/height` + min 720x520，关闭时保存 `SettingsWindowW/H` 并在下次打开居中恢复）；`投屏`/`画质与控制`/`通知卡片`/`应用与跳转`/`KDE Connect` 5 个标签页全量补齐真实读写配置项（含 ADB 刷新/选择、adb/scrcpy/syncthing/kdeconnect-cli 文件浏览、文件夹监控、通知权限状态与重新申请/打开系统设置、WatchedApps 开关+自定义行、点击卡片默认行为、KDE 发送进度/失败时长/提示音、右键 SendTo 快捷方式检测与一键修复、测试发送状态卡片、打开 KDE Connect）
+- **多设备投屏共存（`src/scrcpy.rs`）**：按 normalized serial 维护 `HashMap<String, ScrcpyInstance>`，启动第二台不关闭第一台；同一 serial 已运行则恢复/置顶；`AllowMultiScrcpy=false` 时恢复单实例；退出/重启时 `shutdown_all()` 统一清理托管子进程；`AdbPath` 可单独指定 adb.exe
+- **WinRT 通知接管修复（`src/notif_watch.rs`）**：同时用 DisplayName 与 AppUserModelId 做大小写不敏感归一化匹配（兼容 `KDE Connect` / `kdeconnect` / `Telegram` / `AyuGram`）；持续 `GetNotificationsAsync` 轮询 + NotificationChanged 唤醒双保险；权限未授权/不支持/异常通过 channel 弹一次提示并写入 `%TEMP%\md3-notify-rust-notif.log`；元数据或文本字段为空不丢弃整条通知；WatchedApps 保存后热更新
+- **新增配置字段（均 `#[serde(default)]` 兼容旧配置）**：`AllowMultiScrcpy`、`AdbPath`、`ReplaceSameKeyToast`、`PinStickyToastBottom`、`DisableAnimations`、`CardWidthPx`、`FolderClickAction`、`ClipClickAction`、`SendFailureMs`、`SendShowProgressCard`、`SendPinProgressBottom`、`SendSoundEnabled`、`KdeconnectCliPath`、`SettingsWindowW/H`
+
 ## 本轮合并修复与视觉铁律（2026-12-25 实机批测）
 
 ### 功能修复

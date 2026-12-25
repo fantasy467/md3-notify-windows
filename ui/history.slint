@@ -34,11 +34,15 @@ export component HistoryWindow inherits Window {
     callback item-clicked(int);
     callback copy-clicked(int);
 
-    // 点击窗口空白处退出键盘焦点模式
+    // 点击窗口空白处：退出键盘焦点模式并取消搜索框聚焦
     TouchArea {
         z: -10;
         x: 0; y: 0;
         width: parent.width; height: parent.height;
+        clicked => {
+            Theme.keyboard-focus-mode = false;
+            search-input.clear-focus();
+        }
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.down) {
                 Theme.keyboard-focus-mode = false;
@@ -46,21 +50,46 @@ export component HistoryWindow inherits Window {
         }
     }
 
+    FocusScope {
+        x: 0px; y: 0px;
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                search-input.clear-focus();
+                Theme.keyboard-focus-mode = false;
+                return accept;
+            }
+            return reject;
+        }
+
     VerticalLayout {
         padding: Theme.space-lg;
         spacing: Theme.space-md;
 
-        // 搜索栏：放大镜（左16px）与 TextInput 严格放在同一个居中的 HorizontalLayout 中
+        // 搜索栏：纯白圆角容器（高40、radius12），容器任意位置点击都可 focus 到 TextInput；
+        // 占位符不拦截点击（独立 TouchArea 转发 focus），Esc / 点击空白处 clear-focus()
         Rectangle {
-            height: Theme.field-height;
+            height: 40px;
             width: 100%;
             horizontal-stretch: 1;
-            border-radius: Theme.field-radius;
-            background: Theme.field-bg;
+            border-radius: 12px;
+            background: Theme.card-bg;
             border-width: search-input.has-focus ? 1.5px : 0px;
             border-color: search-input.has-focus ? Theme.primary : transparent;
+            clip: true;
+
+            // 容器底层点击热区：点击任意空白/图标区域均可聚焦
+            TouchArea {
+                z: 0;
+                x: 0px; y: 0px;
+                width: parent.width; height: parent.height;
+                mouse-cursor: text;
+                clicked => { search-input.focus(); }
+            }
 
             HorizontalLayout {
+                z: 1;
                 x: 0px; y: 0px;
                 width: parent.width;
                 height: parent.height;
@@ -78,7 +107,7 @@ export component HistoryWindow inherits Window {
 
                 search-input := TextInput {
                     horizontal-stretch: 1;
-                    height: Theme.field-height;
+                    height: 40px;
                     text <=> root.search-text;
                     color: Theme.on-surface;
                     font-family: Theme.font-family;
@@ -92,6 +121,11 @@ export component HistoryWindow inherits Window {
                     horizontal-alignment: left;
                     edited => { root.search-changed(root.search-text); }
                     key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            search-input.clear-focus();
+                            Theme.keyboard-focus-mode = false;
+                            return accept;
+                        }
                         if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
                             Theme.keyboard-focus-mode = true;
                         }
@@ -100,23 +134,44 @@ export component HistoryWindow inherits Window {
                 }
             }
 
-            // 占位符左对齐并与 TextInput 文本起点一致（16 + 20 + 8 = 44px）
-            if root.search-text == "" && !search-input.has-focus : MdText {
+            // 占位符仅作视觉展示，不拦截点击；独立 TouchArea 点击转发聚焦
+            if root.search-text == "" && !search-input.has-focus : Rectangle {
+                z: 2;
                 x: 44px;
                 y: 0px;
                 width: parent.width - 44px - 12px;
                 height: parent.height;
-                text: "搜索类型、来源、时间或内容…";
-                type-size: Theme.field-font-size;
-                type-line-height-factor: Theme.type-body-medium-line-height-factor;
-                type-weight: Theme.type-body-medium-weight;
-                type-emph-weight: Theme.type-body-medium-emph-weight;
-                type-letter-spacing: Theme.type-body-medium-letter-spacing;
-                type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
-                color: Theme.on-surface-variant;
-                horizontal-alignment: left;
-                vertical-alignment: center;
-                overflow: elide;
+                background: transparent;
+                MdText {
+                    x: 0px; y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    text: "搜索类型、来源、时间或内容…";
+                    type-size: Theme.field-font-size;
+                    type-line-height-factor: Theme.type-body-medium-line-height-factor;
+                    type-weight: Theme.type-body-medium-weight;
+                    type-emph-weight: Theme.type-body-medium-emph-weight;
+                    type-letter-spacing: Theme.type-body-medium-letter-spacing;
+                    type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+                    color: Theme.on-surface-variant;
+                    horizontal-alignment: left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                TouchArea {
+                    x: 0px; y: 0px;
+                    width: parent.width; height: parent.height;
+                    mouse-cursor: text;
+                    clicked => { search-input.focus(); }
+                }
+            }
+            // 放大镜区域独立热区（防止图标覆盖区域吃不到点击）
+            TouchArea {
+                z: 2;
+                x: 0px; y: 0px;
+                width: 44px; height: parent.height;
+                mouse-cursor: text;
+                clicked => { search-input.focus(); }
             }
         }
 
@@ -210,7 +265,7 @@ export component HistoryWindow inherits Window {
                     item-state := MdStateLayer {
                         state-color: Theme.on-surface;
                         layer-radius: 0px;
-                        clicked => { root.item-clicked(idx); }
+                        clicked => { search-input.clear-focus(); root.item-clicked(idx); }
                     }
 
                     // 严格3列：左图标固定宽 + 中间文本列弹性伸缩 + 右侧 Copy 按钮固定靠右
@@ -301,6 +356,7 @@ export component HistoryWindow inherits Window {
                             icon: "copy";
                             checked: wrap.copied;
                             clicked => {
+                                search-input.clear-focus();
                                 wrap.copied = true;
                                 root.copy-clicked(idx);
                             }
@@ -317,5 +373,6 @@ export component HistoryWindow inherits Window {
                 }
             }
         }
+    }
     }
 }

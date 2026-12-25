@@ -15,6 +15,14 @@ pub struct AppConfig {
     pub clip_display_ms: u64,
     pub notif_display_ms: u64,
     pub send_success_ms: u64,
+    /// 发送失败卡片停留时长（ms）
+    pub send_failure_ms: u64,
+    /// 发送前立即显示 MD3E 变形加载进度卡片
+    pub send_show_progress_card: bool,
+    /// 发送中卡片固定底部置底
+    pub send_pin_progress_bottom: bool,
+    /// 发送完成播放提示音（受全局静音约束）
+    pub send_sound_enabled: bool,
     pub corner_radius: i32,
     pub max_stacked_toasts: usize,
     pub toast_gap_px: i32,
@@ -37,10 +45,26 @@ pub struct AppConfig {
     pub watch_folders_include_subdirs: bool,
     pub phone_scrcpy_enabled: bool,
     pub auto_open_scrcpy: bool,
+    /// 是否允许同时投屏多台设备（按 serial 维护多实例表；默认 true）
+    pub allow_multi_scrcpy: bool,
     pub scrcpy_exe_path: String,
+    /// adb.exe 路径；留空时自动跟随 scrcpy.exe 所在目录
+    pub adb_path: String,
     pub scrcpy_serial: String,
     pub scrcpy_args: String,
     pub toggle_hotkey: String,
+    /// 同类状态卡片原地替换（默认 true，例如 scrcpy_state / kde_send_<hash>）
+    pub replace_same_key_toast: bool,
+    /// 常驻卡片（发送中等 sticky）固定底部置底分区（默认 true）
+    pub pin_sticky_toast_bottom: bool,
+    /// 禁用动画（减少动效）
+    pub disable_animations: bool,
+    /// 通知卡片宽度（逻辑像素，默认 360）
+    pub card_width_px: i32,
+    /// 点击文件/截图通知卡片的默认行为：reveal / open
+    pub folder_click_action: String,
+    /// 点击剪贴板通知卡片的默认行为：editor / copy
+    pub clip_click_action: String,
     /// 历史记录默认上限：50 条（不再预热窗口，打开更快、常驻更省内存）
     pub history_max_items: usize,
     /// 通知历史窗口上次关闭时的位置与大小（物理像素，下次打开自动恢复并钳制在工作区内）
@@ -54,6 +78,11 @@ pub struct AppConfig {
     pub syncthing_web_url: String,
     /// 启动时是否自动静默拉起本地 `syncthing.exe`（默认关闭，按需手动开启）
     pub auto_start_syncthing: bool,
+    /// kdeconnect-cli 路径；留空自动检测 PATH / Store WindowsApps / 常见安装目录
+    pub kdeconnect_cli_path: String,
+    /// 设置窗口上次关闭时的大小（物理像素），下次打开恢复并居中
+    pub settings_window_w: Option<i32>,
+    pub settings_window_h: Option<i32>,
     /// 保留原有 `_说明_*` 注释键及未来扩展字段，保存时不丢失
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
@@ -68,6 +97,10 @@ impl Default for AppConfig {
             clip_display_ms: 1500,
             notif_display_ms: 3000,
             send_success_ms: 2600,
+            send_failure_ms: 6000,
+            send_show_progress_card: true,
+            send_pin_progress_bottom: true,
+            send_sound_enabled: true,
             corner_radius: 12,
             max_stacked_toasts: 5,
             toast_gap_px: 8,
@@ -82,6 +115,7 @@ impl Default for AppConfig {
             device_label: "My Phone".to_string(),
             watched_apps: vec![
                 "KDE Connect".to_string(),
+                "kdeconnect".to_string(),
                 "AyuGram".to_string(),
                 "Telegram".to_string(),
                 "SyncTrayzor".to_string(),
@@ -93,10 +127,18 @@ impl Default for AppConfig {
             watch_folders_include_subdirs: false,
             phone_scrcpy_enabled: true,
             auto_open_scrcpy: true,
+            allow_multi_scrcpy: true,
             scrcpy_exe_path: String::new(),
+            adb_path: String::new(),
             scrcpy_serial: String::new(),
             scrcpy_args: "--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080".to_string(),
             toggle_hotkey: "Alt+.".to_string(),
+            replace_same_key_toast: true,
+            pin_sticky_toast_bottom: true,
+            disable_animations: false,
+            card_width_px: 360,
+            folder_click_action: "reveal".to_string(),
+            clip_click_action: "editor".to_string(),
             history_max_items: DEFAULT_HISTORY_MAX_ITEMS,
             history_window_x: None,
             history_window_y: None,
@@ -105,6 +147,9 @@ impl Default for AppConfig {
             syncthing_exe_path: String::new(),
             syncthing_web_url: "http://127.0.0.1:8384".to_string(),
             auto_start_syncthing: false,
+            kdeconnect_cli_path: String::new(),
+            settings_window_w: None,
+            settings_window_h: None,
             extra: BTreeMap::new(),
         }
     }

@@ -28,7 +28,7 @@ export component MdTextField inherits VerticalLayout {
         border-color: root.invalid ? Theme.error
             : field-box.focused ? Theme.primary
             : transparent;
-        clip: false;
+        clip: true;
 
         property <bool> focused: input.has-focus;
 
