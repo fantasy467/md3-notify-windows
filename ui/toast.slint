@@ -4,283 +4,272 @@ import { MdIcon } from "components/icon.slint";
 import { MdText } from "components/typography.slint";
 import { MdExpressiveLoader } from "components/loading_indicator.slint";
 
-// 单个透明无框 ToastStackWindow 承载全部活动卡片（最多 5 个固定槽位）：
-// - 每个槽位是独立具名组件，不在 VecModel 行更新时重建，因此 y 让位 / 弹出 / 退出均稳定走原生 animate；
-// - 同一张卡片 replace_key 原地切换两态内容时，内容先 110ms 淡出、更新后 160ms 淡入，避免瞬切；
-// - 加载态使用 MD3 Expressive 12 条环形加载器，不再使用横向进度条；
+// 单个透明无框 ToastStackWindow 承载全部活动卡片：
+// - 所有卡片使用 VecModel + 绝对定位（显式 x / y，绝不放入 VerticalLayout / ListView，避免布局容器吞掉 animate y）；
+// - Rust 侧维护稳定递增 id 与每张卡片的 target-y，所有卡片在同一渲染帧内由 Slint 原生 animate 合成；
+// - 两阶段 mounted 入场：初始 y = target-y + 28px、opacity = 0，下一 tick 置 mounted = true 触发
+//   y 320ms cubic-bezier(0.27, 1.06, 0.18, 1.0) / opacity 220ms 淡入；
+// - 两阶段 exiting 退场：先 opacity -> 0、y -> target-y - 12px（220ms），240ms 后从 VecModel 移除；
+// - 同一张卡片 replace_key 原地切换两态内容时，内容淡出 110ms 更新后再淡入；
 // - 纯白/深色无边框 + 极轻单层阴影（hover 150ms 过渡），窗口固定预留高度不随增删卡片移动。
 export struct ToastCard {
     id: int,
-    active: bool,
-    entered: bool,
-    exiting: bool,
-    hovered: bool,
-    loading: bool,
-    show_progress: bool,
-    tone: int,
-    icon: string,
     title: string,
     body: string,
-    card_y: float,
-    card_height: float,
-    animate_y: bool,
+    icon: string,
+    tone: int,
+    loading: bool,
+    content-visible: bool,
+    hovered: bool,
+    exiting: bool,
+    mounted: bool,
+    target-y: float,
 }
 
-component ToastSlotCard inherits Rectangle {
+component ToastCardView inherits Rectangle {
     in property <int> card-id: -1;
-    in property <bool> active: false;
-    in property <bool> entered: false;
-    in property <bool> exiting: false;
-    in property <bool> hovered: false;
-    in property <bool> loading: false;
+    in property <bool> animations-enabled: true;
     in property <bool> content-visible: true;
     in property <int> tone: 0;
     in property <string> icon: "";
     in property <string> title: "";
     in property <string> body: "";
-    in property <float> card-y: 0.0;
+    in property <bool> loading: false;
+    in property <bool> hovered: false;
+    in property <bool> exiting: false;
+    in property <bool> mounted: false;
+    in property <float> target-y: 0.0;
     in property <length> card-width: 360px;
     in property <length> card-radius: Theme.card-radius;
-    in property <bool> animations-enabled: true;
 
     callback card-clicked(int);
     callback card-dismissed(int);
     callback card-height-changed(int, float);
 
-    visible: root.active;
+    // 绝对定位：基准 target-y + 纯垂直偏移（未 mounted +28px；exiting -12px 上浮淡出）
+    property <length> slide-offset: root.exiting ? -12px : (root.mounted ? 0px : 28px);
+    visible: true;
     x: 16px;
-    y: (root.card-y * 1px) + (root.entered ? 0px : 24px);
+    y: (root.target-y * 1px) + root.slide-offset;
     width: root.card-width;
     height: shell.height;
-    opacity: root.entered ? 1.0 : 0.0;
+    opacity: root.exiting ? 0.0 : (root.mounted ? 1.0 : 0.0);
     background: transparent;
     clip: false;
 
     changed height => { root.card-height-changed(root.card-id, self.height / 1px); }
 
     animate y {
-        duration: (root.animations-enabled ? 320ms : 0ms);
-        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        duration: !root.animations-enabled ? 0ms : (root.exiting ? 220ms : 320ms);
+        easing: root.exiting
+            ? Easing.cubic-bezier(0.3, 0.0, 0.8, 0.15)
+            : Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
     }
     animate opacity {
-        duration: root.animations-enabled ? 240ms : 0ms;
+        duration: !root.animations-enabled ? 0ms : (root.exiting ? 220ms : 220ms);
         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
     }
 
-    exit-layer := Rectangle {
-        x: root.exiting ? 36px : 0px;
+    shell := Rectangle {
+        x: 0px;
         y: 0px;
         width: parent.width;
-        height: parent.height;
-        opacity: root.exiting ? 0.0 : 1.0;
-        background: transparent;
+        height: Math.max(68px, card-layout.preferred-height);
+        border-radius: root.card-radius;
+        background: root.tone == 1 ? Theme.success-container
+            : root.tone == 2 ? Theme.error-container
+            : Theme.floating-bg;
+        border-width: 0px;
 
-        animate x, opacity {
-            duration: root.animations-enabled ? 180ms : 0ms;
-            easing: Easing.cubic-bezier(0.3, 0.0, 0.8, 0.15);
+        animate background {
+            duration: root.animations-enabled ? 220ms : 0ms;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
 
-        shell := Rectangle {
+        drop-shadow-color: !Theme.enable-shadows ? transparent
+            : (root.hovered ? Theme.floating-shadow-hover-color : Theme.floating-shadow-color);
+        drop-shadow-blur: !Theme.enable-shadows ? 0px
+            : (root.hovered ? Theme.floating-shadow-hover-blur : Theme.floating-shadow-blur);
+        drop-shadow-offset-y: !Theme.enable-shadows ? 0px
+            : (root.hovered ? Theme.floating-shadow-hover-y : Theme.floating-shadow-y);
+        drop-shadow-offset-x: 0px;
+
+        animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y {
+            duration: 150ms;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        }
+
+        card-layout := VerticalLayout {
             x: 0px;
             y: 0px;
             width: parent.width;
-            height: Math.max(68px, card-layout.preferred-height);
-            border-radius: root.card-radius;
-            background: root.tone == 1 ? Theme.success-container
-                : root.tone == 2 ? Theme.error-container
-                : Theme.floating-bg;
-            border-width: 0px;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 8px;
 
-            animate background {
-                duration: root.animations-enabled ? 220ms : 0ms;
-                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-            }
+            content-row := HorizontalLayout {
+                width: parent.width - 32px;
+                height: self.preferred-height;
+                spacing: 12px;
+                alignment: start;
+                cross-axis-alignment: start;
+                opacity: root.content-visible ? 1.0 : 0.0;
 
-            drop-shadow-color: !Theme.enable-shadows ? transparent
-                : (root.hovered ? Theme.floating-shadow-hover-color : Theme.floating-shadow-color);
-            drop-shadow-blur: !Theme.enable-shadows ? 0px
-                : (root.hovered ? Theme.floating-shadow-hover-blur : Theme.floating-shadow-blur);
-            drop-shadow-offset-y: !Theme.enable-shadows ? 0px
-                : (root.hovered ? Theme.floating-shadow-hover-y : Theme.floating-shadow-y);
-            drop-shadow-offset-x: 0px;
+                animate opacity {
+                    duration: root.animations-enabled ? 140ms : 0ms;
+                    easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+                }
 
-            animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y {
-                duration: 150ms;
-                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-            }
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 10px;
+                    clip: false;
+                    background: root.tone == 1 ? Theme.success
+                        : root.tone == 2 ? Theme.error
+                        : Theme.primary-container;
 
-            card-layout := VerticalLayout {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 12px;
-                padding-bottom: 12px;
-                spacing: 8px;
-
-                content-row := HorizontalLayout {
-                    width: parent.width - 32px;
-                    height: self.preferred-height;
-                    spacing: 12px;
-                    alignment: start;
-                    cross-axis-alignment: start;
-                    opacity: root.content-visible ? 1.0 : 0.0;
-
-                    animate opacity {
-                        duration: root.animations-enabled ? 140ms : 0ms;
+                    animate background {
+                        duration: root.animations-enabled ? 220ms : 0ms;
                         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
                     }
 
-                    Rectangle {
-                        width: 36px;
-                        height: 36px;
-                        border-radius: 10px;
-                        clip: false;
-                        background: root.tone == 1 ? Theme.success
-                            : root.tone == 2 ? Theme.error
-                            : Theme.primary-container;
-
-                        animate background {
+                    // 加载态：Material 3 Expressive 环形加载指示器（原生连续动画）
+                    loader := Rectangle {
+                        x: 0px; y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        opacity: root.loading ? 1.0 : 0.0;
+                        background: transparent;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        transform-scale-x: root.loading ? 100% : 72%;
+                        transform-scale-y: root.loading ? 100% : 72%;
+                        animate opacity, transform-scale-x, transform-scale-y {
                             duration: root.animations-enabled ? 220ms : 0ms;
-                            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+                            easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
                         }
 
-                        // 加载态：Material 3 Expressive 环形加载指示器（原生连续动画）
-                        loader := Rectangle {
+                        MdExpressiveLoader {
                             x: 0px; y: 0px;
-                            width: parent.width;
-                            height: parent.height;
-                            opacity: root.loading ? 1.0 : 0.0;
-                            background: transparent;
-                            transform-origin: { x: self.width / 2, y: self.height / 2 };
-                            transform-scale-x: root.loading ? 100% : 72%;
-                            transform-scale-y: root.loading ? 100% : 72%;
-                            animate opacity, transform-scale-x, transform-scale-y {
-                                duration: root.animations-enabled ? 220ms : 0ms;
-                                easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
-                            }
-
-                            MdExpressiveLoader {
-                                x: 0px; y: 0px;
-                                width: 36px;
-                                height: 36px;
-                                busy: root.loading;
-                                animations-enabled: root.animations-enabled;
-                                tint: Theme.primary;
-                            }
-                        }
-
-                        // 结果态：成功 ✓ / 错误图标弹性切出（0.72 → 1.0）
-                        result-icon := Rectangle {
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            width: 22px;
-                            height: 22px;
-                            opacity: root.loading ? 0.0 : 1.0;
-                            background: transparent;
-                            transform-origin: { x: self.width / 2, y: self.height / 2 };
-                            transform-scale-x: root.loading ? 72% : 100%;
-                            transform-scale-y: root.loading ? 72% : 100%;
-                            animate opacity, transform-scale-x, transform-scale-y {
-                                duration: root.animations-enabled ? 220ms : 0ms;
-                                easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
-                            }
-
-                            MdIcon {
-                                width: parent.width;
-                                height: parent.height;
-                                name: root.icon;
-                                icon-size: 22px;
-                                icon-color: root.tone == 1 ? Theme.on-success
-                                    : root.tone == 2 ? Theme.on-error
-                                    : Theme.on-primary-container;
-                            }
+                            width: 36px;
+                            height: 36px;
+                            busy: root.loading;
+                            animations-enabled: root.animations-enabled;
+                            tint: Theme.primary;
                         }
                     }
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        alignment: center;
-                        spacing: Theme.space-xs;
-
-                        MdText {
-                            text: root.title;
-                            type-size: Theme.type-title-small-size;
-                            type-line-height-factor: Theme.type-title-small-line-height-factor;
-                            type-weight: Theme.type-title-small-weight;
-                            type-emph-weight: Theme.type-title-small-emph-weight;
-                            type-letter-spacing: Theme.type-title-small-letter-spacing;
-                            type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
-                            color: root.tone == 1 ? Theme.on-success-container
-                                : root.tone == 2 ? Theme.on-error-container
-                                : Theme.on-surface;
-                            overflow: elide;
-                            wrap: no-wrap;
-                        }
-
-                        if root.body != "" : MdText {
-                            text: root.body;
-                            type-size: Theme.type-body-small-size;
-                            type-line-height-factor: Theme.type-body-small-line-height-factor;
-                            type-weight: Theme.type-body-small-weight;
-                            type-emph-weight: Theme.type-body-small-emph-weight;
-                            type-letter-spacing: Theme.type-body-small-letter-spacing;
-                            type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
-                            color: root.tone == 1 ? Theme.on-success-container.with-alpha(0.80)
-                                : root.tone == 2 ? Theme.on-error-container.with-alpha(0.80)
-                                : Theme.on-surface-variant;
-                            overflow: elide;
-                            wrap: word-wrap;
-                            max-lines: 2;
-                        }
-                    }
-                }
-            }
-
-            // 卡片主体点击区域
-            TouchArea {
-                x: 0px; y: 0px;
-                width: parent.width;
-                height: parent.height;
-                enabled: !root.exiting;
-                mouse-cursor: pointer;
-                pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.down) {
-                        Theme.keyboard-focus-mode = false;
-                    }
-                }
-                clicked => { root.card-clicked(root.card-id); }
-            }
-
-            // 右上角 ×：悬停时 120ms 渐显；仅关闭卡片不触发主体动作
-            close-touch := TouchArea {
-                x: shell.width - 16px - 24px;
-                y: 8px;
-                width: 24px;
-                height: 24px;
-                enabled: root.hovered && !root.exiting;
-                opacity: root.hovered ? 1.0 : 0.0;
-                mouse-cursor: pointer;
-                animate opacity {
-                    duration: root.animations-enabled ? 120ms : 0ms;
-                    easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-                }
-                clicked => { root.card-dismissed(root.card-id); }
-                Rectangle {
-                    width: parent.width; height: parent.height;
-                    border-radius: Theme.shape-full;
-                    background: close-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
-                    MdIcon {
+                    // 结果态：成功 ✓ / 错误图标弹性切出（0.72 → 1.0）
+                    result-icon := Rectangle {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
-                        name: "close";
-                        icon-size: 16px;
-                        icon-color: root.tone == 1 ? Theme.on-success-container
-                            : root.tone == 2 ? Theme.on-error-container
-                            : Theme.on-surface-variant;
+                        width: 22px;
+                        height: 22px;
+                        opacity: root.loading ? 0.0 : 1.0;
+                        background: transparent;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        transform-scale-x: root.loading ? 72% : 100%;
+                        transform-scale-y: root.loading ? 72% : 100%;
+                        animate opacity, transform-scale-x, transform-scale-y {
+                            duration: root.animations-enabled ? 220ms : 0ms;
+                            easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+                        }
+
+                        MdIcon {
+                            width: parent.width;
+                            height: parent.height;
+                            name: root.icon;
+                            icon-size: 22px;
+                            icon-color: root.tone == 1 ? Theme.on-success
+                                : root.tone == 2 ? Theme.on-error
+                                : Theme.on-primary-container;
+                        }
                     }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    spacing: Theme.space-xs;
+
+                    MdText {
+                        text: root.title;
+                        type-size: Theme.type-title-small-size;
+                        type-line-height-factor: Theme.type-title-small-line-height-factor;
+                        type-weight: Theme.type-title-small-weight;
+                        type-emph-weight: Theme.type-title-small-emph-weight;
+                        type-letter-spacing: Theme.type-title-small-letter-spacing;
+                        type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
+                        color: root.tone == 1 ? Theme.on-success-container
+                            : root.tone == 2 ? Theme.on-error-container
+                            : Theme.on-surface;
+                        overflow: elide;
+                        wrap: no-wrap;
+                    }
+
+                    if root.body != "" : MdText {
+                        text: root.body;
+                        type-size: Theme.type-body-small-size;
+                        type-line-height-factor: Theme.type-body-small-line-height-factor;
+                        type-weight: Theme.type-body-small-weight;
+                        type-emph-weight: Theme.type-body-small-emph-weight;
+                        type-letter-spacing: Theme.type-body-small-letter-spacing;
+                        type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                        color: root.tone == 1 ? Theme.on-success-container.with-alpha(0.80)
+                            : root.tone == 2 ? Theme.on-error-container.with-alpha(0.80)
+                            : Theme.on-surface-variant;
+                        overflow: elide;
+                        wrap: word-wrap;
+                        max-lines: 2;
+                    }
+                }
+            }
+        }
+
+        // 卡片主体点击区域
+        TouchArea {
+            x: 0px; y: 0px;
+            width: parent.width;
+            height: parent.height;
+            enabled: !root.exiting;
+            mouse-cursor: pointer;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    Theme.keyboard-focus-mode = false;
+                }
+            }
+            clicked => { root.card-clicked(root.card-id); }
+        }
+
+        // 右上角 ×：悬停时 120ms 渐显；仅关闭卡片不触发主体动作
+        close-touch := TouchArea {
+            x: shell.width - 16px - 24px;
+            y: 8px;
+            width: 24px;
+            height: 24px;
+            enabled: root.hovered && !root.exiting;
+            opacity: root.hovered ? 1.0 : 0.0;
+            mouse-cursor: pointer;
+            animate opacity {
+                duration: root.animations-enabled ? 120ms : 0ms;
+                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+            }
+            clicked => { root.card-dismissed(root.card-id); }
+            Rectangle {
+                width: parent.width; height: parent.height;
+                border-radius: Theme.shape-full;
+                background: close-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
+                MdIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    name: "close";
+                    icon-size: 16px;
+                    icon-color: root.tone == 1 ? Theme.on-success-container
+                        : root.tone == 2 ? Theme.on-error-container
+                        : Theme.on-surface-variant;
                 }
             }
         }
@@ -289,81 +278,11 @@ component ToastSlotCard inherits Rectangle {
 
 export component ToastStackWindow inherits Window {
     default-font-family: Theme.font-family;
+    in property <[ToastCard]> cards: [];
     in property <length> card-width: 360px;
     in property <length> card-radius: Theme.card-radius;
     in property <length> stack-height: 0px;
     in property <bool> animations-enabled: true;
-
-    // 5 个固定槽位，全部为独立标量属性（逐属性更新不会重建卡片组件，原生 animate 稳定生效）
-    in property <int> s0-id: -1;
-    in property <bool> s0-active: false;
-    in property <bool> s0-entered: false;
-    in property <bool> s0-exiting: false;
-    in property <bool> s0-hovered: false;
-    in property <bool> s0-loading: false;
-    in property <bool> s0-content-visible: true;
-    in property <int> s0-tone: 0;
-    in property <string> s0-icon: "";
-    in property <string> s0-title: "";
-    in property <string> s0-body: "";
-    in property <float> s0-card-y: 0.0;
-    in property <float> s0-card-height: 0.0;
-
-    in property <int> s1-id: -1;
-    in property <bool> s1-active: false;
-    in property <bool> s1-entered: false;
-    in property <bool> s1-exiting: false;
-    in property <bool> s1-hovered: false;
-    in property <bool> s1-loading: false;
-    in property <bool> s1-content-visible: true;
-    in property <int> s1-tone: 0;
-    in property <string> s1-icon: "";
-    in property <string> s1-title: "";
-    in property <string> s1-body: "";
-    in property <float> s1-card-y: 0.0;
-    in property <float> s1-card-height: 0.0;
-
-    in property <int> s2-id: -1;
-    in property <bool> s2-active: false;
-    in property <bool> s2-entered: false;
-    in property <bool> s2-exiting: false;
-    in property <bool> s2-hovered: false;
-    in property <bool> s2-loading: false;
-    in property <bool> s2-content-visible: true;
-    in property <int> s2-tone: 0;
-    in property <string> s2-icon: "";
-    in property <string> s2-title: "";
-    in property <string> s2-body: "";
-    in property <float> s2-card-y: 0.0;
-    in property <float> s2-card-height: 0.0;
-
-    in property <int> s3-id: -1;
-    in property <bool> s3-active: false;
-    in property <bool> s3-entered: false;
-    in property <bool> s3-exiting: false;
-    in property <bool> s3-hovered: false;
-    in property <bool> s3-loading: false;
-    in property <bool> s3-content-visible: true;
-    in property <int> s3-tone: 0;
-    in property <string> s3-icon: "";
-    in property <string> s3-title: "";
-    in property <string> s3-body: "";
-    in property <float> s3-card-y: 0.0;
-    in property <float> s3-card-height: 0.0;
-
-    in property <int> s4-id: -1;
-    in property <bool> s4-active: false;
-    in property <bool> s4-entered: false;
-    in property <bool> s4-exiting: false;
-    in property <bool> s4-hovered: false;
-    in property <bool> s4-loading: false;
-    in property <bool> s4-content-visible: true;
-    in property <int> s4-tone: 0;
-    in property <string> s4-icon: "";
-    in property <string> s4-title: "";
-    in property <string> s4-body: "";
-    in property <float> s4-card-y: 0.0;
-    in property <float> s4-card-height: 0.0;
 
     callback card-clicked(int);
     callback card-dismissed(int);
@@ -375,54 +294,33 @@ export component ToastStackWindow inherits Window {
     always-on-top: true;
     background: transparent;
 
-    ToastSlotCard {
-        card-id: root.s0-id; active: root.s0-active; entered: root.s0-entered; exiting: root.s0-exiting;
-        hovered: root.s0-hovered; loading: root.s0-loading; content-visible: root.s0-content-visible;
-        tone: root.s0-tone; icon: root.s0-icon; title: root.s0-title; body: root.s0-body;
-        card-y: root.s0-card-y;
-        card-width: root.card-width; card-radius: root.card-radius; animations-enabled: root.animations-enabled;
-        card-clicked(id) => { root.card-clicked(id); }
-        card-dismissed(id) => { root.card-dismissed(id); }
-        card-height-changed(id, h) => { root.card-height-changed(id, h); }
-    }
-    ToastSlotCard {
-        card-id: root.s1-id; active: root.s1-active; entered: root.s1-entered; exiting: root.s1-exiting;
-        hovered: root.s1-hovered; loading: root.s1-loading; content-visible: root.s1-content-visible;
-        tone: root.s1-tone; icon: root.s1-icon; title: root.s1-title; body: root.s1-body;
-        card-y: root.s1-card-y;
-        card-width: root.card-width; card-radius: root.card-radius; animations-enabled: root.animations-enabled;
-        card-clicked(id) => { root.card-clicked(id); }
-        card-dismissed(id) => { root.card-dismissed(id); }
-        card-height-changed(id, h) => { root.card-height-changed(id, h); }
-    }
-    ToastSlotCard {
-        card-id: root.s2-id; active: root.s2-active; entered: root.s2-entered; exiting: root.s2-exiting;
-        hovered: root.s2-hovered; loading: root.s2-loading; content-visible: root.s2-content-visible;
-        tone: root.s2-tone; icon: root.s2-icon; title: root.s2-title; body: root.s2-body;
-        card-y: root.s2-card-y;
-        card-width: root.card-width; card-radius: root.card-radius; animations-enabled: root.animations-enabled;
-        card-clicked(id) => { root.card-clicked(id); }
-        card-dismissed(id) => { root.card-dismissed(id); }
-        card-height-changed(id, h) => { root.card-height-changed(id, h); }
-    }
-    ToastSlotCard {
-        card-id: root.s3-id; active: root.s3-active; entered: root.s3-entered; exiting: root.s3-exiting;
-        hovered: root.s3-hovered; loading: root.s3-loading; content-visible: root.s3-content-visible;
-        tone: root.s3-tone; icon: root.s3-icon; title: root.s3-title; body: root.s3-body;
-        card-y: root.s3-card-y;
-        card-width: root.card-width; card-radius: root.card-radius; animations-enabled: root.animations-enabled;
-        card-clicked(id) => { root.card-clicked(id); }
-        card-dismissed(id) => { root.card-dismissed(id); }
-        card-height-changed(id, h) => { root.card-height-changed(id, h); }
-    }
-    ToastSlotCard {
-        card-id: root.s4-id; active: root.s4-active; entered: root.s4-entered; exiting: root.s4-exiting;
-        hovered: root.s4-hovered; loading: root.s4-loading; content-visible: root.s4-content-visible;
-        tone: root.s4-tone; icon: root.s4-icon; title: root.s4-title; body: root.s4-body;
-        card-y: root.s4-card-y;
-        card-width: root.card-width; card-radius: root.card-radius; animations-enabled: root.animations-enabled;
-        card-clicked(id) => { root.card-clicked(id); }
-        card-dismissed(id) => { root.card-dismissed(id); }
-        card-height-changed(id, h) => { root.card-height-changed(id, h); }
+    // 普通容器（非布局容器）：只负责承载绝对定位的卡片列表，不参与坐标计算
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        clip: false;
+
+        for card in root.cards : ToastCardView {
+            card-id: card.id;
+            title: card.title;
+            body: card.body;
+            icon: card.icon;
+            tone: card.tone;
+            loading: card.loading;
+            content-visible: card.content-visible;
+            hovered: card.hovered;
+            exiting: card.exiting;
+            mounted: card.mounted;
+            target-y: card.target-y;
+            card-width: root.card-width;
+            card-radius: root.card-radius;
+            animations-enabled: root.animations-enabled;
+            card-clicked(id) => { root.card-clicked(id); }
+            card-dismissed(id) => { root.card-dismissed(id); }
+            card-height-changed(id, h) => { root.card-height-changed(id, h); }
+        }
     }
 }

@@ -120,6 +120,7 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_disable_screensaver(st.disable_screensaver);
     window.set_show_touches(st.show_touches);
     window.set_window_height_text(SharedString::from(st.window_height.as_str()));
+    window.set_screen_off_timeout_text(SharedString::from(st.screen_off_timeout.as_str()));
     window.set_window_title_text(SharedString::from(st.window_title.as_str()));
     window.set_scrcpy_exe_path(SharedString::from(cfg.scrcpy_exe_path.as_str()));
     window.set_toggle_hotkey(SharedString::from(cfg.toggle_hotkey.as_str()));
@@ -275,6 +276,7 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
         st.disable_screensaver = window.get_disable_screensaver();
         st.show_touches = window.get_show_touches();
         st.window_height = text(window.get_window_height_text()).trim().to_string();
+        st.screen_off_timeout = text(window.get_screen_off_timeout_text()).trim().to_string();
         st.window_title = text(window.get_window_title_text());
         st.no_audio = window.get_no_audio();
         st.audio_dup = window.get_audio_dup();

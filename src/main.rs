@@ -4124,23 +4124,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .to_string();
-                    let (display_ms, paused) = {
+                    let (display_ms, paused, sound_enabled, sound_file) = {
                         let cfg_now = poll_cfg.borrow();
                         (
-                            cfg_now.clip_display_ms.max(1800),
+                            cfg_now.notif_display_ms,
                             cfg_now.pause_other_notifications,
+                            cfg_now.notif_sound_enabled && !cfg_now.mute_notification_sounds,
+                            cfg_now.notif_sound_file.clone(),
                         )
                     };
                     if paused {
                         continue;
                     }
-                    poll_history.borrow_mut().push(
+                    poll_history.borrow_mut().push_with(
                         "folder",
+                        "文件",
                         &name,
+                        &parent,
                         &parent,
                         Some(path.to_string_lossy().to_string()),
                     );
                     refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
+                    if sound_enabled {
+                        play_alert_sound(&sound_file, &poll_base_dir);
+                    }
                     let path_string = path.to_string_lossy().to_string();
                     poll_toasts.show_actionable(
                         &format!("新文件：{name}"),

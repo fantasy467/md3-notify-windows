@@ -1134,6 +1134,7 @@ pub struct ScrcpyArgsState {
     pub no_mouse_hover: bool,
     pub no_power_on: bool,
     pub window_height: String,
+    pub screen_off_timeout: String,
     pub window_title: String,
     pub max_size: String,
     pub max_fps: String,
@@ -1205,6 +1206,8 @@ impl ScrcpyArgsState {
             let mut matched = true;
             if let Some(v) = token.strip_prefix("--window-height=") {
                 state.window_height = v.to_string();
+            } else if let Some(v) = token.strip_prefix("--screen-off-timeout=") {
+                state.screen_off_timeout = v.to_string();
             } else if let Some(v) = token.strip_prefix("--window-title=") {
                 state.window_title = v.to_string();
             } else if let Some(v) = token.strip_prefix("--max-size=") {
@@ -1278,6 +1281,7 @@ impl ScrcpyArgsState {
         }
 
         push_number(&mut parts, "--window-height", &self.window_height, 200, 5);
+        push_number(&mut parts, "--screen-off-timeout", &self.screen_off_timeout, 1, 6);
         // 允许纯空格标题（用于隐藏标题栏文字）：仅去除外层引号，不 trim 内部空格
         let title = self.window_title.trim_matches('"').replace('"', "");
         if !title.is_empty() {
@@ -1342,7 +1346,17 @@ mod tests {
     }
 
     #[test]
-    fn window_title_spaces_roundtrip_preserved() {
+    fn screen_off_timeout_roundtrip() {
+        let state = ScrcpyArgsState::parse("--stay-awake --screen-off-timeout=1800 --no-audio");
+        assert_eq!(state.screen_off_timeout, "1800");
+        assert!(state.to_args().contains("--screen-off-timeout=1800"));
+        let empty = ScrcpyArgsState::parse("--stay-awake --stay-awake");
+        assert!(empty.screen_off_timeout.is_empty());
+        assert!(!empty.to_args().contains("--screen-off-timeout"));
+    }
+
+    #[test]
+    fn window_title_spaces_preserved() {
         let state = ScrcpyArgsState { window_title: "   ".to_string(), ..Default::default() };
         let rebuilt = state.to_args();
         assert_eq!(rebuilt, "--window-title=\"   \"");

@@ -964,6 +964,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> disable-screensaver: false;
     in-out property <bool> show-touches: false;
     in-out property <string> window-height-text: "";
+    in-out property <string> screen-off-timeout-text: "";
     in-out property <string> window-title-text: "";
     in-out property <string> scrcpy-exe-path: "";
     in-out property <string> toggle-hotkey: "";
@@ -1377,7 +1378,7 @@ export component SettingsWindow inherits Window {
                                 SwitchCell {
                                     outer-tr: true;
                                     title: "保持不锁屏";
-                                    subtitle: "--stay-awake";
+                                    subtitle: "--stay-awake · 插电有效";
                                     checked <=> root.stay-awake;
                                 }
                             }
@@ -1399,14 +1400,23 @@ export component SettingsWindow inherits Window {
                                 spacing: 2px;
                                 height: 44px;
                                 SwitchCell {
-                                    outer-bl: true;
                                     title: "无边框窗口";
                                     subtitle: "--window-borderless";
                                     checked <=> root.window-borderless;
                                 }
                                 HeightCell {
-                                    outer-br: true;
                                     value <=> root.window-height-text;
+                                }
+                            }
+                            FieldRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "投屏时保持亮屏";
+                                subtitle: "--screen-off-timeout（秒）";
+                                FieldInput {
+                                    text <=> root.screen-off-timeout-text;
+                                    placeholder: "留空跟随手机原超时，例如 1800";
+                                    suffix: "秒";
                                 }
                             }
                         }

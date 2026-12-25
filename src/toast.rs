@@ -8,8 +8,8 @@
 //!   MD3 Expressive 环形加载动画（无横向进度条），完成后原地切成功/失败态。
 
 use crate::theme::{self, ThemeSnapshot};
-use crate::toast_ui::ToastStackWindow;
-use slint::{ComponentHandle, LogicalSize, PhysicalPosition, SharedString, Timer, TimerMode};
+use crate::toast_ui::{ToastCard, ToastStackWindow};
+use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 const MARGIN: f32 = 16.0;
 const TICK_MS: u64 = 16;
-const EXIT_MS: u64 = 190;
+const EXIT_MS: u64 = 240;
 const SWAP_MS: u64 = 110;
 const SLOT_COUNT: usize = 5;
 const MAX_CARD_HEIGHT_LOGICAL: f32 = 100.0;
@@ -73,7 +73,6 @@ struct PendingContent {
 
 struct ToastItem {
     id: u64,
-    slot: usize,
     seq: u64,
     title: String,
     body: String,
@@ -90,17 +89,19 @@ struct ToastItem {
     remaining_ms: f64,
     exiting: bool,
     exit_due: Option<Instant>,
-    entered: bool,
+    enter_ticks: u8,
+    mounted: bool,
     hovered: bool,
     height_log: f32,
-    model_y: f32,
     target_y: f32,
+    in_model: bool,
     action_requested: bool,
     dismiss_requested: bool,
 }
 
 struct ToastRuntime {
     win: ToastStackWindow,
+    cards: Rc<VecModel<ToastCard>>,
     hit_test_installed: bool,
 }
 
@@ -120,7 +121,6 @@ struct StackState {
     win_w: f32,
     win_h: f32,
     win_scale: f32,
-    pending_enter: Vec<u64>,
     last_tick: Option<Instant>,
 }
 
@@ -151,7 +151,6 @@ impl ToastManager {
             win_w: 0.0,
             win_h: 0.0,
             win_scale: 1.0,
-            pending_enter: Vec::new(),
             last_tick: None,
         }));
         Self {
@@ -327,24 +326,6 @@ impl ToastManager {
             }
         }
 
-        let used_slots: Vec<usize> = st.items.iter().map(|i| i.slot).collect();
-        let mut slot = (0..SLOT_COUNT).find(|s| !used_slots.contains(s));
-        if slot.is_none() {
-            let idx = st
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, i)| i.exiting)
-                .min_by_key(|(_, i)| i.seq)
-                .or_else(|| st.items.iter().enumerate().min_by_key(|(_, i)| i.seq))
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-            let removed = st.items.remove(idx);
-            deactivate_row(&st, removed.slot);
-            slot = Some(removed.slot);
-        }
-        let Some(slot) = slot else { return };
-
         st.next_id += 1;
         st.next_seq += 1;
         let id = st.next_id;
@@ -353,7 +334,6 @@ impl ToastManager {
         let duration = if opts.loading { 0.0 } else { duration_ms.max(600) as f64 };
         st.items.push(ToastItem {
             id,
-            slot,
             seq,
             title: title.to_string(),
             body: body.to_string(),
@@ -370,11 +350,12 @@ impl ToastManager {
             remaining_ms: duration,
             exiting: false,
             exit_due: None,
-            entered: false,
+            enter_ticks: 2,
+            mounted: false,
             hovered: false,
             height_log: height,
-            model_y: 0.0,
             target_y: 0.0,
+            in_model: false,
             action_requested: false,
             dismiss_requested: false,
         });
@@ -405,7 +386,6 @@ impl ToastManager {
         }
 
         st.work_area = Some(screen_work_area());
-        st.pending_enter.push(id);
         relayout(&mut st, &settings);
         ensure_timer(self, &mut st);
     }
@@ -482,6 +462,8 @@ fn create_runtime(
     settings: &ToastSettings,
 ) -> Result<ToastRuntime, slint::PlatformError> {
     let win = ToastStackWindow::new()?;
+    let cards = Rc::new(VecModel::from(Vec::<ToastCard>::new()));
+    win.set_cards(ModelRc::from(cards.clone()));
     win.set_card_width(settings.visual_width_px.clamp(280.0, 640.0));
     win.set_stack_height(0.0);
     win.set_card_radius(settings.corner_radius.max(0) as f32);
@@ -519,128 +501,54 @@ fn create_runtime(
     }
     Ok(ToastRuntime {
         win,
+        cards,
         hit_test_installed: false,
     })
 }
 
-struct SlotRow {
-    id: i32,
-    active: bool,
-    entered: bool,
-    exiting: bool,
-    hovered: bool,
-    loading: bool,
-    content_visible: bool,
-    tone: i32,
-    icon: String,
-    title: String,
-    body: String,
-    card_y: f32,
-    card_height: f32,
-}
-
-macro_rules! write_slot_props {
-    ($w:expr, $r:expr, $set_id:ident, $set_active:ident, $set_entered:ident, $set_exiting:ident,
-     $set_hovered:ident, $set_loading:ident, $set_visible:ident, $set_tone:ident, $set_icon:ident,
-     $set_title:ident, $set_body:ident, $set_y:ident, $set_height:ident) => {{
-        let w = &$w;
-        let r: &SlotRow = &$r;
-        w.$set_id(r.id);
-        w.$set_active(r.active);
-        w.$set_entered(r.entered);
-        w.$set_exiting(r.exiting);
-        w.$set_hovered(r.hovered);
-        w.$set_loading(r.loading);
-        w.$set_visible(r.content_visible);
-        w.$set_tone(r.tone);
-        w.$set_icon(SharedString::from(r.icon.as_str()));
-        w.$set_title(SharedString::from(r.title.as_str()));
-        w.$set_body(SharedString::from(r.body.as_str()));
-        w.$set_y(r.card_y);
-        w.$set_height(r.card_height);
-    }};
-}
-
-fn write_slot(win: &ToastStackWindow, slot: usize, row: &SlotRow) {
-    match slot {
-        0 => write_slot_props!(
-            *win, *row,
-            set_s0_id, set_s0_active, set_s0_entered, set_s0_exiting, set_s0_hovered,
-            set_s0_loading, set_s0_content_visible, set_s0_tone, set_s0_icon,
-            set_s0_title, set_s0_body, set_s0_card_y, set_s0_card_height
-        ),
-        1 => write_slot_props!(
-            *win, *row,
-            set_s1_id, set_s1_active, set_s1_entered, set_s1_exiting, set_s1_hovered,
-            set_s1_loading, set_s1_content_visible, set_s1_tone, set_s1_icon,
-            set_s1_title, set_s1_body, set_s1_card_y, set_s1_card_height
-        ),
-        2 => write_slot_props!(
-            *win, *row,
-            set_s2_id, set_s2_active, set_s2_entered, set_s2_exiting, set_s2_hovered,
-            set_s2_loading, set_s2_content_visible, set_s2_tone, set_s2_icon,
-            set_s2_title, set_s2_body, set_s2_card_y, set_s2_card_height
-        ),
-        3 => write_slot_props!(
-            *win, *row,
-            set_s3_id, set_s3_active, set_s3_entered, set_s3_exiting, set_s3_hovered,
-            set_s3_loading, set_s3_content_visible, set_s3_tone, set_s3_icon,
-            set_s3_title, set_s3_body, set_s3_card_y, set_s3_card_height
-        ),
-        _ => write_slot_props!(
-            *win, *row,
-            set_s4_id, set_s4_active, set_s4_entered, set_s4_exiting, set_s4_hovered,
-            set_s4_loading, set_s4_content_visible, set_s4_tone, set_s4_icon,
-            set_s4_title, set_s4_body, set_s4_card_y, set_s4_card_height
-        ),
-    }
-}
-
-fn row_data(item: &ToastItem) -> SlotRow {
-    SlotRow {
+fn to_model_card(item: &ToastItem) -> ToastCard {
+    ToastCard {
         id: item.id as i32,
-        active: true,
-        entered: item.entered,
-        exiting: item.exiting,
-        hovered: item.hovered,
+        title: SharedString::from(item.title.as_str()),
+        body: SharedString::from(item.body.as_str()),
+        icon: SharedString::from(item.icon.as_str()),
+        tone: item.tone,
         loading: item.loading,
         content_visible: item.content_visible,
-        tone: item.tone,
-        icon: item.icon.clone(),
-        title: item.title.clone(),
-        body: item.body.clone(),
-        card_y: item.model_y,
-        card_height: item.height_log,
+        hovered: item.hovered,
+        exiting: item.exiting,
+        mounted: item.mounted,
+        target_y: item.target_y,
     }
 }
 
+/// 将 Rust 侧某张卡片的最新字段写入 VecModel 同一行（不重置模型、不重建其它行）。
 fn write_row(st: &StackState, item_idx: usize) {
     let Some(rt) = st.runtime.as_ref() else { return };
     let Some(item) = st.items.get(item_idx) else { return };
-    if item.slot < SLOT_COUNT {
-        write_slot(&rt.win, item.slot, &row_data(item));
+    if item.in_model && item_idx < rt.cards.row_count() {
+        rt.cards.set_row_data(item_idx, to_model_card(item));
     }
 }
 
-fn deactivate_row(st: &StackState, slot: usize) {
-    let Some(rt) = st.runtime.as_ref() else { return };
-    if slot < SLOT_COUNT {
-        let empty = SlotRow {
-            id: -1,
-            active: false,
-            entered: false,
-            exiting: false,
-            hovered: false,
-            loading: false,
-            content_visible: true,
-            tone: 0,
-            icon: String::new(),
-            title: String::new(),
-            body: String::new(),
-            card_y: 0.0,
-            card_height: 0.0,
-        };
-        write_slot(&rt.win, slot, &empty);
+fn push_missing_model_rows(st: &mut StackState) {
+    for idx in 0..st.items.len() {
+        if st.items[idx].in_model {
+            continue;
+        }
+        let card = to_model_card(&st.items[idx]);
+        if let Some(rt) = st.runtime.as_ref() {
+            rt.cards.push(card);
+        }
+        st.items[idx].in_model = true;
+    }
+}
+
+fn remove_model_row(st: &StackState, row: usize) {
+    if let Some(rt) = st.runtime.as_ref() {
+        if row < rt.cards.row_count() {
+            rt.cards.remove(row);
+        }
     }
 }
 
@@ -708,6 +616,8 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
     let win_w = visual_w + MARGIN * 2.0;
     let gap = settings.toast_gap_px.max(0) as f32;
     let max_cards = settings.max_stacked_toasts.clamp(1, SLOT_COUNT) as f32;
+    // 预留一个额外槽位给 240ms 退场动画中的卡片，窗口尺寸保持固定、不在动画中调整
+    let reserve_cards = max_cards + 1.0;
     let pos = settings.card_position.to_ascii_lowercase();
     let anchor_top = pos.contains("top");
     let anchor_left = pos.contains("left");
@@ -717,7 +627,7 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
     let wr = work.right as f32 / scale;
     let wb = work.bottom as f32 / scale;
     let work_h = (wb - wt).max(160.0);
-    let reserve_h = (MARGIN * 2.0 + max_cards * MAX_CARD_HEIGHT_LOGICAL + (max_cards - 1.0) * gap)
+    let reserve_h = (MARGIN * 2.0 + reserve_cards * MAX_CARD_HEIGHT_LOGICAL + max_cards * gap)
         .min(work_h)
         .max(MARGIN * 2.0 + MAX_CARD_HEIGHT_LOGICAL);
     let edge = settings.edge_offset_px.max(0) as f32;
@@ -805,19 +715,18 @@ fn refresh_hit_regions(st: &StackState, settings: &ToastSettings) {
     let scale = st.win_scale.max(0.5);
     let mut rects: Vec<(i32, i32, i32, i32)> = Vec::new();
     for item in &st.items {
-        let low = item.model_y.min(item.target_y);
-        let high = item.model_y.max(item.target_y) + item.height_log;
+        // 覆盖入场 +28px / 退场 -12px 的滑行范围与阴影余量（Rust 不逐帧写位置）
+        let top = (st.win_y + item.target_y - 16.0) * scale;
+        let bottom = (st.win_y + item.target_y + item.height_log + 32.0) * scale;
         let left = (st.win_x + MARGIN) * scale;
-        let top = (st.win_y + low - 4.0) * scale;
         let right = (st.win_x + MARGIN + visual_w + 4.0) * scale;
-        let bottom = (st.win_y + high + 6.0) * scale;
         rects.push((left.floor() as i32, top.floor() as i32, right.ceil() as i32, bottom.ceil() as i32));
     }
     theme::set_toast_hit_regions(rects);
 }
 
-/// 统一重排：窗口几何仅首次显示/设置变化/工作区切换时调整；其余只逐槽位更新属性，
-/// 由 Slint 原生 animate 在固定窗口内完成让位。
+/// 统一重排：窗口几何仅首次显示/设置变化/工作区切换时调整；其余只更新每张卡片的目标 target_y，
+/// 由 Slint 原生 animate 在固定窗口内完成上推让位、入场与退场（绝不逐帧 SetWindowPos）。
 fn relayout(st: &mut StackState, settings: &ToastSettings) {
     if st.items.is_empty() || st.runtime.is_none() {
         return;
@@ -845,19 +754,17 @@ fn relayout(st: &mut StackState, settings: &ToastSettings) {
             }
         }
         let map: HashMap<u64, f32> = plan.targets.iter().copied().collect();
-        for idx in 0..st.items.len() {
-            let target = map.get(&st.items[idx].id).copied().unwrap_or(MARGIN);
-            let item = &mut st.items[idx];
-            item.target_y = target;
-            item.model_y = target;
-            if item.entered {
-                item.entered = false;
-                if !st.pending_enter.contains(&item.id) {
-                    st.pending_enter.push(item.id);
-                }
-            }
-            write_row(st, idx);
+        for item in &mut st.items {
+            item.target_y = map.get(&item.id).copied().unwrap_or(MARGIN);
+            item.mounted = false;
         }
+        // 首帧：VecModel 行直接以最终 target_y + mounted=false 推入，保证首帧位于 +28px 处
+        for idx in 0..st.items.len() {
+            if st.items[idx].in_model {
+                write_row(st, idx);
+            }
+        }
+        push_missing_model_rows(st);
         st.win_shown = true;
         st.win_x = plan.win_x;
         st.win_y = plan.win_y;
@@ -886,26 +793,27 @@ fn relayout(st: &mut StackState, settings: &ToastSettings) {
         st.win_scale = plan.scale;
         for idx in 0..st.items.len() {
             let target = map.get(&st.items[idx].id).copied().unwrap_or(MARGIN);
-            let item = &mut st.items[idx];
-            item.target_y = target;
-            item.model_y = target;
-            write_row(st, idx);
+            st.items[idx].target_y = target;
+            if st.items[idx].in_model {
+                write_row(st, idx);
+            }
         }
+        push_missing_model_rows(st);
         refresh_hit_regions(st, settings);
         return;
     }
 
-    // 窗口固定：仅更新各槽位 card-y 属性，Slint 原生 animate 在固定窗口内平滑让位
+    // 窗口固定：先更新已有行的 target_y（旧卡平滑上推），再把新卡以最终 target_y + mounted=false 推入模型
     for idx in 0..st.items.len() {
         let target = map.get(&st.items[idx].id).copied().unwrap_or(MARGIN);
-        let item = &mut st.items[idx];
-        let changed_y = (item.model_y - target).abs() > 0.25;
-        item.target_y = target;
-        if changed_y {
-            item.model_y = target;
-            write_row(st, idx);
+        if (st.items[idx].target_y - target).abs() > 0.25 {
+            st.items[idx].target_y = target;
+            if st.items[idx].in_model {
+                write_row(st, idx);
+            }
         }
     }
+    push_missing_model_rows(st);
     refresh_hit_regions(st, settings);
 }
 
@@ -981,8 +889,8 @@ fn tick(
         let due = st.items[i].exiting
             && st.items[i].exit_due.map(|d| d <= now).unwrap_or(false);
         if due {
-            let removed = st.items.remove(i);
-            deactivate_row(&st, removed.slot);
+            remove_model_row(&st, i);
+            st.items.remove(i);
             removed_any = true;
         } else {
             i += 1;
@@ -1018,7 +926,6 @@ fn tick(
         st.win_shown = false;
         st.work_area = None;
         st.hovered = false;
-        st.pending_enter.clear();
         st.last_tick = None;
         st.win_h = 0.0;
         st.win_w = 0.0;
@@ -1049,8 +956,8 @@ fn tick(
             let left = ((st.win_x + MARGIN) * scale).floor() as i32;
             let right = ((st.win_x + MARGIN + visual_w) * scale).ceil() as i32;
             cx >= left - 2 && cx <= right + 2 && st.items.iter().any(|item| {
-                let top = ((st.win_y + item.target_y - 4.0) * scale).floor() as i32;
-                let bottom = ((st.win_y + item.target_y + item.height_log + 6.0) * scale).ceil() as i32;
+                let top = ((st.win_y + item.target_y - 12.0) * scale).floor() as i32;
+                let bottom = ((st.win_y + item.target_y + item.height_log + 28.0) * scale).ceil() as i32;
                 cy >= top && cy <= bottom
             })
         }
@@ -1064,12 +971,15 @@ fn tick(
         }
     }
 
-    // 6. 新卡片下一帧触发 entered=true（Slint 播 opacity + y +24→0）
-    if !st.pending_enter.is_empty() {
-        let ids = std::mem::take(&mut st.pending_enter);
-        for idx in 0..st.items.len() {
-            if ids.contains(&st.items[idx].id) && !st.items[idx].entered {
-                st.items[idx].entered = true;
+    // 6. 两阶段入场：等待 2 个 16ms tick（约 32ms，保证 mounted=false 的首帧已渲染）后置 mounted=true，
+    //    触发 Slint 可打断的 y +28→target_y（320ms 弹簧曲线）与 opacity 0→1（220ms）过渡
+    for idx in 0..st.items.len() {
+        if !st.items[idx].mounted && !st.items[idx].exiting {
+            if st.items[idx].enter_ticks > 1 {
+                st.items[idx].enter_ticks -= 1;
+            } else {
+                st.items[idx].enter_ticks = 0;
+                st.items[idx].mounted = true;
                 write_row(&st, idx);
             }
         }

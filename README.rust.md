@@ -1,8 +1,14 @@
-# md3-notify-rust 开发与架构记录（v2.2.0）
+# md3-notify-rust 开发与架构记录（v2.2.1）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
+
+## v2.2.1（2026-12-26）：通知卡片两阶段动画重构 + 文件夹通知提示音 + 熄屏超时设置
+
+- **通知卡片动画重构**（`ui/toast.slint`、`src/toast.rs`）：改为单窗口 `VecModel` + 绝对定位（显式 `x` / `y`，不放入 `VerticalLayout` / `ListView`），Rust 侧稳定递增 `id` 与 `target_y` 计算；新卡片两阶段 `mounted` 入场（首帧 `y = target_y + 28px`、`opacity = 0`，约 32ms 后置 `mounted = true` 触发 `y` 320ms `cubic-bezier(0.27, 1.06, 0.18, 1.0)` + `opacity` 220ms 淡入）；连续添加时旧卡 `target_y` 实时平滑上推可打断；`exiting` 退场 `y -12px` + `opacity -> 0`（220ms）后 240ms 移除并让其余卡片下落补位；无逐帧 `SetWindowPos`。
+- **文件夹监控通知**（`src/main.rs`）：修复漏接提示音与停留时长误用问题；现受「其它通知播放提示音」`NotifSoundEnabled` / `NotifSoundFile` / 全局静音控制，停留时长改用 `NotifDisplayMs`，历史记录来源补为「文件」。
+- **scrcpy 投屏时保持亮屏**（`src/scrcpy.rs`、`src/settings.rs`、`ui/settings.slint`）：新增 `--screen-off-timeout=秒` 解析、配置与设置页「投屏时保持亮屏」输入（留空跟随手机原超时）；「保持不锁屏」标注仅插电有效。
 
 ## v2.2.0（2026-12-26）：独立 Syncthing 设置页（REST API 直连）
 
