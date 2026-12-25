@@ -4,16 +4,20 @@ import { MdIcon } from "components/icon.slint";
 import { MdText } from "components/typography.slint";
 import { MdExpressiveLoader } from "components/loading_indicator.slint";
 
-// 单个透明无框 ToastStackWindow 承载全部活动卡片：
-// - 所有卡片使用 VecModel + 绝对定位（显式 x / y，绝不放入 VerticalLayout / ListView，避免布局容器吞掉 animate y）；
-// - Rust 侧维护稳定递增 id 与每张卡片的 target-y，所有卡片在同一渲染帧内由 Slint 原生 animate 合成；
-// - 两阶段 mounted 入场：初始 y = target-y + 28px、opacity = 0，下一 tick 置 mounted = true 触发
-//   y 320ms cubic-bezier(0.27, 1.06, 0.18, 1.0) / opacity 220ms 淡入；
-// - 两阶段 exiting 退场：先 opacity -> 0、y -> target-y - 12px（220ms），240ms 后从 VecModel 移除；
-// - 同一张卡片 replace_key 原地切换两态内容时，内容淡出 110ms 更新后再淡入；
-// - 纯白/深色无边框 + 极轻单层阴影（hover 150ms 过渡），窗口固定预留高度不随增删卡片移动。
-export struct ToastCard {
+// 单个透明无框 ToastStackWindow，固定 8 个常驻槽位（禁止 for / VecModel 动态增删与节点重排）：
+// - 每个槽位直接绑定 Rust 写入的 current-y / current-opacity（无任何 Slint 隐式 animate y / opacity，
+//   避免与 Rust 16ms 显式指数阻尼动画双重插值打架）；
+// - Rust 侧维护稳定 id、target_y / target_opacity，并以真实 Instant dt 逐帧缓动：
+//   新卡 current_y = target_y + 32、current_opacity = 0 起步；退场 target_y -14、target_opacity = 0，
+//   current_opacity <= 0.02 后回收槽位；全部槽位收敛后立即停止 16ms 动画定时器；
+// - 窗口尺寸按最大堆叠高度固定，动画期间不移动/缩放 Win32 窗口；空区域透明点击穿透；
+// - 卡片内部阴影 / 内容两态切换 / 加载动画仍保留轻量 Slint 原生过渡；
+// - 纯白/深色无边框 + 极轻单层阴影（hover 150ms 过渡），同一 replace_key 内容淡出 110ms 后切换淡入。
+export struct ToastSlotInfo {
     id: int,
+    active: bool,
+    exiting: bool,
+    sticky: bool,
     title: string,
     body: string,
     icon: string,
@@ -21,24 +25,15 @@ export struct ToastCard {
     loading: bool,
     content-visible: bool,
     hovered: bool,
-    exiting: bool,
-    mounted: bool,
-    target-y: float,
 }
 
-component ToastCardView inherits Rectangle {
-    in property <int> card-id: -1;
+component ToastSlotCard inherits Rectangle {
+    in property <ToastSlotInfo> info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <bool> animations-enabled: true;
-    in property <bool> content-visible: true;
-    in property <int> tone: 0;
-    in property <string> icon: "";
-    in property <string> title: "";
-    in property <string> body: "";
-    in property <bool> loading: false;
-    in property <bool> hovered: false;
-    in property <bool> exiting: false;
-    in property <bool> mounted: false;
+    in property <float> current-y: 0.0;
     in property <float> target-y: 0.0;
+    in property <float> current-opacity: 0.0;
+    in property <float> target-opacity: 0.0;
     in property <length> card-width: 360px;
     in property <length> card-radius: Theme.card-radius;
 
@@ -46,29 +41,17 @@ component ToastCardView inherits Rectangle {
     callback card-dismissed(int);
     callback card-height-changed(int, float);
 
-    // 绝对定位：基准 target-y + 纯垂直偏移（未 mounted +28px；exiting -12px 上浮淡出）
-    property <length> slide-offset: root.exiting ? -12px : (root.mounted ? 0px : 28px);
-    visible: true;
+    // 固定常驻槽位：仅做直接属性绑定，绝不对 y / opacity 叠加 animate
+    visible: root.info.active;
     x: 16px;
-    y: (root.target-y * 1px) + root.slide-offset;
+    y: root.current-y * 1px;
     width: root.card-width;
     height: shell.height;
-    opacity: root.exiting ? 0.0 : (root.mounted ? 1.0 : 0.0);
+    opacity: root.current-opacity;
     background: transparent;
     clip: false;
 
-    changed height => { root.card-height-changed(root.card-id, self.height / 1px); }
-
-    animate y {
-        duration: !root.animations-enabled ? 0ms : (root.exiting ? 220ms : 320ms);
-        easing: root.exiting
-            ? Easing.cubic-bezier(0.3, 0.0, 0.8, 0.15)
-            : Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
-    }
-    animate opacity {
-        duration: !root.animations-enabled ? 0ms : (root.exiting ? 220ms : 220ms);
-        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-    }
+    changed height => { root.card-height-changed(root.info.id, self.height / 1px); }
 
     shell := Rectangle {
         x: 0px;
@@ -76,8 +59,8 @@ component ToastCardView inherits Rectangle {
         width: parent.width;
         height: Math.max(68px, card-layout.preferred-height);
         border-radius: root.card-radius;
-        background: root.tone == 1 ? Theme.success-container
-            : root.tone == 2 ? Theme.error-container
+        background: root.info.tone == 1 ? Theme.success-container
+            : root.info.tone == 2 ? Theme.error-container
             : Theme.floating-bg;
         border-width: 0px;
 
@@ -87,11 +70,11 @@ component ToastCardView inherits Rectangle {
         }
 
         drop-shadow-color: !Theme.enable-shadows ? transparent
-            : (root.hovered ? Theme.floating-shadow-hover-color : Theme.floating-shadow-color);
+            : (root.info.hovered ? Theme.floating-shadow-hover-color : Theme.floating-shadow-color);
         drop-shadow-blur: !Theme.enable-shadows ? 0px
-            : (root.hovered ? Theme.floating-shadow-hover-blur : Theme.floating-shadow-blur);
+            : (root.info.hovered ? Theme.floating-shadow-hover-blur : Theme.floating-shadow-blur);
         drop-shadow-offset-y: !Theme.enable-shadows ? 0px
-            : (root.hovered ? Theme.floating-shadow-hover-y : Theme.floating-shadow-y);
+            : (root.info.hovered ? Theme.floating-shadow-hover-y : Theme.floating-shadow-y);
         drop-shadow-offset-x: 0px;
 
         animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y {
@@ -115,7 +98,7 @@ component ToastCardView inherits Rectangle {
                 spacing: 12px;
                 alignment: start;
                 cross-axis-alignment: start;
-                opacity: root.content-visible ? 1.0 : 0.0;
+                opacity: root.info.content-visible ? 1.0 : 0.0;
 
                 animate opacity {
                     duration: root.animations-enabled ? 140ms : 0ms;
@@ -127,8 +110,8 @@ component ToastCardView inherits Rectangle {
                     height: 36px;
                     border-radius: 10px;
                     clip: false;
-                    background: root.tone == 1 ? Theme.success
-                        : root.tone == 2 ? Theme.error
+                    background: root.info.tone == 1 ? Theme.success
+                        : root.info.tone == 2 ? Theme.error
                         : Theme.primary-container;
 
                     animate background {
@@ -141,11 +124,11 @@ component ToastCardView inherits Rectangle {
                         x: 0px; y: 0px;
                         width: parent.width;
                         height: parent.height;
-                        opacity: root.loading ? 1.0 : 0.0;
+                        opacity: root.info.loading ? 1.0 : 0.0;
                         background: transparent;
                         transform-origin: { x: self.width / 2, y: self.height / 2 };
-                        transform-scale-x: root.loading ? 100% : 72%;
-                        transform-scale-y: root.loading ? 100% : 72%;
+                        transform-scale-x: root.info.loading ? 100% : 72%;
+                        transform-scale-y: root.info.loading ? 100% : 72%;
                         animate opacity, transform-scale-x, transform-scale-y {
                             duration: root.animations-enabled ? 220ms : 0ms;
                             easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
@@ -155,7 +138,7 @@ component ToastCardView inherits Rectangle {
                             x: 0px; y: 0px;
                             width: 36px;
                             height: 36px;
-                            busy: root.loading;
+                            busy: root.info.loading;
                             animations-enabled: root.animations-enabled;
                             tint: Theme.primary;
                         }
@@ -167,11 +150,11 @@ component ToastCardView inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         width: 22px;
                         height: 22px;
-                        opacity: root.loading ? 0.0 : 1.0;
+                        opacity: root.info.loading ? 0.0 : 1.0;
                         background: transparent;
                         transform-origin: { x: self.width / 2, y: self.height / 2 };
-                        transform-scale-x: root.loading ? 72% : 100%;
-                        transform-scale-y: root.loading ? 72% : 100%;
+                        transform-scale-x: root.info.loading ? 72% : 100%;
+                        transform-scale-y: root.info.loading ? 72% : 100%;
                         animate opacity, transform-scale-x, transform-scale-y {
                             duration: root.animations-enabled ? 220ms : 0ms;
                             easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
@@ -180,10 +163,10 @@ component ToastCardView inherits Rectangle {
                         MdIcon {
                             width: parent.width;
                             height: parent.height;
-                            name: root.icon;
+                            name: root.info.icon;
                             icon-size: 22px;
-                            icon-color: root.tone == 1 ? Theme.on-success
-                                : root.tone == 2 ? Theme.on-error
+                            icon-color: root.info.tone == 1 ? Theme.on-success
+                                : root.info.tone == 2 ? Theme.on-error
                                 : Theme.on-primary-container;
                         }
                     }
@@ -196,30 +179,30 @@ component ToastCardView inherits Rectangle {
                     spacing: Theme.space-xs;
 
                     MdText {
-                        text: root.title;
+                        text: root.info.title;
                         type-size: Theme.type-title-small-size;
                         type-line-height-factor: Theme.type-title-small-line-height-factor;
                         type-weight: Theme.type-title-small-weight;
                         type-emph-weight: Theme.type-title-small-emph-weight;
                         type-letter-spacing: Theme.type-title-small-letter-spacing;
                         type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
-                        color: root.tone == 1 ? Theme.on-success-container
-                            : root.tone == 2 ? Theme.on-error-container
+                        color: root.info.tone == 1 ? Theme.on-success-container
+                            : root.info.tone == 2 ? Theme.on-error-container
                             : Theme.on-surface;
                         overflow: elide;
                         wrap: no-wrap;
                     }
 
-                    if root.body != "" : MdText {
-                        text: root.body;
+                    if root.info.body != "" : MdText {
+                        text: root.info.body;
                         type-size: Theme.type-body-small-size;
                         type-line-height-factor: Theme.type-body-small-line-height-factor;
                         type-weight: Theme.type-body-small-weight;
                         type-emph-weight: Theme.type-body-small-emph-weight;
                         type-letter-spacing: Theme.type-body-small-letter-spacing;
                         type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
-                        color: root.tone == 1 ? Theme.on-success-container.with-alpha(0.80)
-                            : root.tone == 2 ? Theme.on-error-container.with-alpha(0.80)
+                        color: root.info.tone == 1 ? Theme.on-success-container.with-alpha(0.80)
+                            : root.info.tone == 2 ? Theme.on-error-container.with-alpha(0.80)
                             : Theme.on-surface-variant;
                         overflow: elide;
                         wrap: word-wrap;
@@ -234,14 +217,14 @@ component ToastCardView inherits Rectangle {
             x: 0px; y: 0px;
             width: parent.width;
             height: parent.height;
-            enabled: !root.exiting;
+            enabled: !root.info.exiting;
             mouse-cursor: pointer;
             pointer-event(ev) => {
                 if (ev.kind == PointerEventKind.down) {
                     Theme.keyboard-focus-mode = false;
                 }
             }
-            clicked => { root.card-clicked(root.card-id); }
+            clicked => { root.card-clicked(root.info.id); }
         }
 
         // 右上角 ×：悬停时 120ms 渐显；仅关闭卡片不触发主体动作
@@ -250,14 +233,14 @@ component ToastCardView inherits Rectangle {
             y: 8px;
             width: 24px;
             height: 24px;
-            enabled: root.hovered && !root.exiting;
-            opacity: root.hovered ? 1.0 : 0.0;
+            enabled: root.info.hovered && !root.info.exiting;
+            opacity: root.info.hovered ? 1.0 : 0.0;
             mouse-cursor: pointer;
             animate opacity {
                 duration: root.animations-enabled ? 120ms : 0ms;
                 easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
             }
-            clicked => { root.card-dismissed(root.card-id); }
+            clicked => { root.card-dismissed(root.info.id); }
             Rectangle {
                 width: parent.width; height: parent.height;
                 border-radius: Theme.shape-full;
@@ -267,8 +250,8 @@ component ToastCardView inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     name: "close";
                     icon-size: 16px;
-                    icon-color: root.tone == 1 ? Theme.on-success-container
-                        : root.tone == 2 ? Theme.on-error-container
+                    icon-color: root.info.tone == 1 ? Theme.on-success-container
+                        : root.info.tone == 2 ? Theme.on-error-container
                         : Theme.on-surface-variant;
                 }
             }
@@ -278,11 +261,58 @@ component ToastCardView inherits Rectangle {
 
 export component ToastStackWindow inherits Window {
     default-font-family: Theme.font-family;
-    in property <[ToastCard]> cards: [];
     in property <length> card-width: 360px;
     in property <length> card-radius: Theme.card-radius;
     in property <length> stack-height: 0px;
     in property <bool> animations-enabled: true;
+
+    in property <ToastSlotInfo> s0-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <float> s0-current-y: 0.0;
+    in property <float> s0-target-y: 0.0;
+    in property <float> s0-current-opacity: 0.0;
+    in property <float> s0-target-opacity: 0.0;
+
+    in property <ToastSlotInfo> s1-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <float> s1-current-y: 0.0;
+    in property <float> s1-target-y: 0.0;
+    in property <float> s1-current-opacity: 0.0;
+    in property <float> s1-target-opacity: 0.0;
+
+    in property <ToastSlotInfo> s2-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <float> s2-current-y: 0.0;
+    in property <float> s2-target-y: 0.0;
+    in property <float> s2-current-opacity: 0.0;
+    in property <float> s2-target-opacity: 0.0;
+
+    in property <ToastSlotInfo> s3-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <float> s3-current-y: 0.0;
+    in property <float> s3-target-y: 0.0;
+    in property <float> s3-current-opacity: 0.0;
+    in property <float> s3-target-opacity: 0.0;
+
+    in property <ToastSlotInfo> s4-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <float> s4-current-y: 0.0;
+    in property <float> s4-target-y: 0.0;
+    in property <float> s4-current-opacity: 0.0;
+    in property <float> s4-target-opacity: 0.0;
+
+    in property <ToastSlotInfo> s5-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <float> s5-current-y: 0.0;
+    in property <float> s5-target-y: 0.0;
+    in property <float> s5-current-opacity: 0.0;
+    in property <float> s5-target-opacity: 0.0;
+
+    in property <ToastSlotInfo> s6-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <float> s6-current-y: 0.0;
+    in property <float> s6-target-y: 0.0;
+    in property <float> s6-current-opacity: 0.0;
+    in property <float> s6-target-opacity: 0.0;
+
+    in property <ToastSlotInfo> s7-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <float> s7-current-y: 0.0;
+    in property <float> s7-target-y: 0.0;
+    in property <float> s7-current-opacity: 0.0;
+    in property <float> s7-target-opacity: 0.0;
 
     callback card-clicked(int);
     callback card-dismissed(int);
@@ -294,33 +324,108 @@ export component ToastStackWindow inherits Window {
     always-on-top: true;
     background: transparent;
 
-    // 普通容器（非布局容器）：只负责承载绝对定位的卡片列表，不参与坐标计算
-    Rectangle {
-        x: 0px;
-        y: 0px;
-        width: parent.width;
-        height: parent.height;
-        background: transparent;
-        clip: false;
-
-        for card in root.cards : ToastCardView {
-            card-id: card.id;
-            title: card.title;
-            body: card.body;
-            icon: card.icon;
-            tone: card.tone;
-            loading: card.loading;
-            content-visible: card.content-visible;
-            hovered: card.hovered;
-            exiting: card.exiting;
-            mounted: card.mounted;
-            target-y: card.target-y;
-            card-width: root.card-width;
-            card-radius: root.card-radius;
-            animations-enabled: root.animations-enabled;
-            card-clicked(id) => { root.card-clicked(id); }
-            card-dismissed(id) => { root.card-dismissed(id); }
-            card-height-changed(id, h) => { root.card-height-changed(id, h); }
-        }
+    ToastSlotCard {
+        info: root.s0-info;
+        current-y: root.s0-current-y;
+        target-y: root.s0-target-y;
+        current-opacity: root.s0-current-opacity;
+        target-opacity: root.s0-target-opacity;
+        card-width: root.card-width;
+        card-radius: root.card-radius;
+        animations-enabled: root.animations-enabled;
+        card-clicked(id) => { root.card-clicked(id); }
+        card-dismissed(id) => { root.card-dismissed(id); }
+        card-height-changed(id, h) => { root.card-height-changed(id, h); }
+    }
+    ToastSlotCard {
+        info: root.s1-info;
+        current-y: root.s1-current-y;
+        target-y: root.s1-target-y;
+        current-opacity: root.s1-current-opacity;
+        target-opacity: root.s1-target-opacity;
+        card-width: root.card-width;
+        card-radius: root.card-radius;
+        animations-enabled: root.animations-enabled;
+        card-clicked(id) => { root.card-clicked(id); }
+        card-dismissed(id) => { root.card-dismissed(id); }
+        card-height-changed(id, h) => { root.card-height-changed(id, h); }
+    }
+    ToastSlotCard {
+        info: root.s2-info;
+        current-y: root.s2-current-y;
+        target-y: root.s2-target-y;
+        current-opacity: root.s2-current-opacity;
+        target-opacity: root.s2-target-opacity;
+        card-width: root.card-width;
+        card-radius: root.card-radius;
+        animations-enabled: root.animations-enabled;
+        card-clicked(id) => { root.card-clicked(id); }
+        card-dismissed(id) => { root.card-dismissed(id); }
+        card-height-changed(id, h) => { root.card-height-changed(id, h); }
+    }
+    ToastSlotCard {
+        info: root.s3-info;
+        current-y: root.s3-current-y;
+        target-y: root.s3-target-y;
+        current-opacity: root.s3-current-opacity;
+        target-opacity: root.s3-target-opacity;
+        card-width: root.card-width;
+        card-radius: root.card-radius;
+        animations-enabled: root.animations-enabled;
+        card-clicked(id) => { root.card-clicked(id); }
+        card-dismissed(id) => { root.card-dismissed(id); }
+        card-height-changed(id, h) => { root.card-height-changed(id, h); }
+    }
+    ToastSlotCard {
+        info: root.s4-info;
+        current-y: root.s4-current-y;
+        target-y: root.s4-target-y;
+        current-opacity: root.s4-current-opacity;
+        target-opacity: root.s4-target-opacity;
+        card-width: root.card-width;
+        card-radius: root.card-radius;
+        animations-enabled: root.animations-enabled;
+        card-clicked(id) => { root.card-clicked(id); }
+        card-dismissed(id) => { root.card-dismissed(id); }
+        card-height-changed(id, h) => { root.card-height-changed(id, h); }
+    }
+    ToastSlotCard {
+        info: root.s5-info;
+        current-y: root.s5-current-y;
+        target-y: root.s5-target-y;
+        current-opacity: root.s5-current-opacity;
+        target-opacity: root.s5-target-opacity;
+        card-width: root.card-width;
+        card-radius: root.card-radius;
+        animations-enabled: root.animations-enabled;
+        card-clicked(id) => { root.card-clicked(id); }
+        card-dismissed(id) => { root.card-dismissed(id); }
+        card-height-changed(id, h) => { root.card-height-changed(id, h); }
+    }
+    ToastSlotCard {
+        info: root.s6-info;
+        current-y: root.s6-current-y;
+        target-y: root.s6-target-y;
+        current-opacity: root.s6-current-opacity;
+        target-opacity: root.s6-target-opacity;
+        card-width: root.card-width;
+        card-radius: root.card-radius;
+        animations-enabled: root.animations-enabled;
+        card-clicked(id) => { root.card-clicked(id); }
+        card-dismissed(id) => { root.card-dismissed(id); }
+        card-height-changed(id, h) => { root.card-height-changed(id, h); }
+    }
+    ToastSlotCard {
+        info: root.s7-info;
+        current-y: root.s7-current-y;
+        target-y: root.s7-target-y;
+        current-opacity: root.s7-current-opacity;
+        target-opacity: root.s7-target-opacity;
+        card-width: root.card-width;
+        card-radius: root.card-radius;
+        animations-enabled: root.animations-enabled;
+        card-clicked(id) => { root.card-clicked(id); }
+        card-dismissed(id) => { root.card-dismissed(id); }
+        card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
 }

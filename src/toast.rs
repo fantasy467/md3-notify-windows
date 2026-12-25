@@ -1,15 +1,18 @@
-//! MD3 单窗口通知卡片栈（ToastStackWindow，固定预留高度 + 透明区域点击穿透）：
-//! - 同一个透明无框顶层窗口承载最多 5 个具名槽位；窗口显示期间尺寸固定，增删卡片/让位/弹出/退出
-//!   均不调用 SetWindowPos，全部由 Slint 原生 animate 在同一次渲染帧内合成；
-//! - 5 个槽位以独立标量属性写入，避免 VecModel 行更新导致卡片组件重建、动画丢失与闪烁；
-//! - 同一 replace_key 卡片两态切换时先淡出旧内容，90ms 后替换并淡入，形成连续过渡动画；
-//! - 透明空白区通过 Win32 子类化 WM_NCHITTEST 返回 HTTRANSPARENT，鼠标点击直接穿透到下层窗口；
-//! - sticky 卡片固定底部常驻区；replace_key 原地更新并重置倒计时；发送中 loading 卡片显示
-//!   MD3 Expressive 环形加载动画（无横向进度条），完成后原地切成功/失败态。
+// MD3 单窗口通知卡片栈（固定 8 个常驻槽位 + Rust 显式指数阻尼逐帧驱动）：
+// - 同一个透明无框 ToastStackWindow 内固定声明 8 个 ToastSlotCard，绝不使用 for / VecModel 动态增删
+//   或下标重排；窗口尺寸按最大堆叠高度固定，动画期间绝不移动/缩放 Win32 窗口句柄，空区域点击穿透；
+// - 每张卡片由 Rust 持久化 id / slot / target_y / current_y / target_opacity / current_opacity，
+//   Slint 槽位只做 y: current-y * 1px、opacity: current-opacity 的直接绑定（不叠加隐式 animate）；
+// - 入场：分配空闲槽位后写初始态 current_y = target_y + 32.0、current_opacity = 0.0，再启动 16ms Timer；
+// - 上推：仅更新已有槽位 target_y（sticky 固定最底，普通区在最上方按最新在下排列），绝不重置 current_y；
+// - 退场：exiting=true、target_opacity=0、target_y -= 14.0，待 current_opacity <= 0.02 后回收槽位；
+// - 每 tick 用真实 Instant dt 计算 factor = 1 - exp(-dt * k)（y k=12 / opacity k=16）；
+//   全部槽位收敛后立即停止 16ms 动画定时器；另用低频 housekeeping 处理倒计时、悬停、内容交换与高度回报，
+//   没有可见槽位时停止全部定时器、隐藏窗口并回收冷工作集。
 
 use crate::theme::{self, ThemeSnapshot};
-use crate::toast_ui::{ToastCard, ToastStackWindow};
-use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, Timer, TimerMode, VecModel};
+use crate::toast_ui::{ToastSlotInfo, ToastStackWindow};
+use slint::{ComponentHandle, LogicalSize, PhysicalPosition, SharedString, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,10 +20,17 @@ use std::time::{Duration, Instant};
 
 const MARGIN: f32 = 16.0;
 const TICK_MS: u64 = 16;
-const EXIT_MS: u64 = 240;
+const HOUSE_MS: u64 = 80;
 const SWAP_MS: u64 = 110;
-const SLOT_COUNT: usize = 5;
+const SLOT_COUNT: usize = 8;
 const MAX_CARD_HEIGHT_LOGICAL: f32 = 100.0;
+const ENTER_OFFSET: f32 = 32.0;
+const EXIT_LIFT: f32 = 14.0;
+const Y_STIFFNESS: f32 = 12.0;
+const OPACITY_STIFFNESS: f32 = 16.0;
+const Y_EPSILON: f32 = 0.5;
+const OPACITY_EPSILON: f32 = 0.01;
+const RETIRE_OPACITY: f32 = 0.02;
 
 #[derive(Debug, Clone, Default)]
 pub struct ToastPayload {
@@ -73,6 +83,7 @@ struct PendingContent {
 
 struct ToastItem {
     id: u64,
+    slot: usize,
     seq: u64,
     title: String,
     body: String,
@@ -88,20 +99,19 @@ struct ToastItem {
     payload: ToastPayload,
     remaining_ms: f64,
     exiting: bool,
-    exit_due: Option<Instant>,
-    enter_ticks: u8,
-    mounted: bool,
     hovered: bool,
     height_log: f32,
+    current_y: f32,
     target_y: f32,
-    in_model: bool,
+    current_opacity: f32,
+    target_opacity: f32,
+    initialized: bool,
     action_requested: bool,
     dismiss_requested: bool,
 }
 
 struct ToastRuntime {
     win: ToastStackWindow,
-    cards: Rc<VecModel<ToastCard>>,
     hit_test_installed: bool,
 }
 
@@ -121,14 +131,17 @@ struct StackState {
     win_w: f32,
     win_h: f32,
     win_scale: f32,
-    last_tick: Option<Instant>,
+    last_anim_tick: Option<Instant>,
+    last_house_tick: Option<Instant>,
 }
 
 pub struct ToastManager {
     state: Rc<RefCell<StackState>>,
-    timer: Rc<Timer>,
+    anim_timer: Rc<Timer>,
+    anim_running: Rc<Cell<bool>>,
+    house_timer: Rc<Timer>,
+    house_running: Rc<Cell<bool>>,
     settings: Rc<RefCell<ToastSettings>>,
-    timer_running: Rc<Cell<bool>>,
     theme: Rc<RefCell<ThemeSnapshot>>,
     heights: Rc<RefCell<Vec<(i32, f32)>>>,
 }
@@ -151,13 +164,16 @@ impl ToastManager {
             win_w: 0.0,
             win_h: 0.0,
             win_scale: 1.0,
-            last_tick: None,
+            last_anim_tick: None,
+            last_house_tick: None,
         }));
         Self {
             state,
-            timer: Rc::new(Timer::default()),
+            anim_timer: Rc::new(Timer::default()),
+            anim_running: Rc::new(Cell::new(false)),
+            house_timer: Rc::new(Timer::default()),
+            house_running: Rc::new(Cell::new(false)),
             settings: Rc::new(RefCell::new(settings)),
-            timer_running: Rc::new(Cell::new(false)),
             theme: Rc::new(RefCell::new(theme::snapshot())),
             heights: Rc::new(RefCell::new(Vec::new())),
         }
@@ -172,39 +188,40 @@ impl ToastManager {
     }
 
     pub fn update_settings(&self, new_settings: ToastSettings) {
-        {
-            let mut st = self.state.borrow_mut();
-            let now = Instant::now();
-            let max_cards = new_settings.max_stacked_toasts.clamp(1, SLOT_COUNT);
-            loop {
-                let active = st.items.iter().filter(|i| !i.exiting).count();
-                if active <= max_cards {
-                    break;
-                }
-                let victim = st
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, i)| !i.exiting && !i.sticky)
-                    .min_by_key(|(_, i)| i.seq)
-                    .or_else(|| {
-                        st.items
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, i)| !i.exiting)
-                            .min_by_key(|(_, i)| i.seq)
-                    })
-                    .map(|(idx, _)| idx);
-                let Some(idx) = victim else { break };
-                begin_exit(&mut st.items[idx], now);
-                write_row(&st, idx);
+        let mut st = self.state.borrow_mut();
+        let max_cards = new_settings.max_stacked_toasts.clamp(1, SLOT_COUNT);
+        loop {
+            let active = st.items.iter().filter(|i| !i.exiting).count();
+            if active <= max_cards {
+                break;
             }
-            if let Some(rt) = st.runtime.as_ref() {
-                rt.win.set_card_radius(new_settings.corner_radius.max(0) as f32);
-                rt.win.set_animations_enabled(!new_settings.disable_animations);
-            }
-            *self.settings.borrow_mut() = new_settings;
-            relayout(&mut st, &self.settings.borrow());
+            let victim = st
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| !i.exiting && !i.sticky)
+                .min_by_key(|(_, i)| i.seq)
+                .or_else(|| {
+                    st.items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, i)| !i.exiting)
+                        .min_by_key(|(_, i)| i.seq)
+                })
+                .map(|(idx, _)| idx);
+            let Some(idx) = victim else { break };
+            begin_exit(&mut st.items[idx]);
+            write_slot_full(&st, idx);
+        }
+        if let Some(rt) = st.runtime.as_ref() {
+            rt.win.set_card_radius(new_settings.corner_radius.max(0) as f32);
+            rt.win.set_animations_enabled(!new_settings.disable_animations);
+        }
+        *self.settings.borrow_mut() = new_settings;
+        let settings = self.settings.borrow().clone();
+        if !st.items.is_empty() {
+            relayout(&mut st, &settings);
+            ensure_anim_if_needed(self, &mut st, &settings);
         }
     }
 
@@ -295,6 +312,7 @@ impl ToastManager {
             }
         }
 
+        // 同类状态卡片原地替换（两态切换淡出 110ms → 更新 → 淡入）
         if settings.replace_same_key_toast {
             if let Some(key) = opts.replace_key.as_deref().filter(|k| !k.is_empty()) {
                 if let Some(idx) = st
@@ -318,13 +336,34 @@ impl ToastManager {
                     });
                     item.content_visible = false;
                     item.swap_due = Some(now + Duration::from_millis(SWAP_MS));
-                    write_row(&st, idx);
-                    relayout(&mut st, &settings);
-                    ensure_timer(self, &mut st);
+                    write_slot_full(&st, idx);
+                    ensure_anim_timer(self, &mut st);
+                    ensure_house_timer(self, &mut st);
                     return;
                 }
             }
         }
+
+        // 分配固定空闲槽位（8 个常驻槽位；极端情况下强制回收最旧槽位）
+        let mut slot = (0..SLOT_COUNT).find(|s| !st.items.iter().any(|it| it.slot == *s));
+        if slot.is_none() {
+            let victim_idx = st
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| it.exiting)
+                .min_by_key(|(_, it)| it.seq)
+                .or_else(|| st.items.iter().enumerate().min_by_key(|(_, it)| it.seq))
+                .map(|(i, _)| i);
+            if let Some(i) = victim_idx {
+                let removed = st.items.remove(i);
+                if let Some(rt) = st.runtime.as_ref() {
+                    deactivate_slot_in_win(&rt.win, removed.slot);
+                }
+                slot = Some(removed.slot);
+            }
+        }
+        let Some(slot) = slot else { return };
 
         st.next_id += 1;
         st.next_seq += 1;
@@ -334,6 +373,7 @@ impl ToastManager {
         let duration = if opts.loading { 0.0 } else { duration_ms.max(600) as f64 };
         st.items.push(ToastItem {
             id,
+            slot,
             seq,
             title: title.to_string(),
             body: body.to_string(),
@@ -349,17 +389,18 @@ impl ToastManager {
             payload: opts.payload,
             remaining_ms: duration,
             exiting: false,
-            exit_due: None,
-            enter_ticks: 2,
-            mounted: false,
             hovered: false,
             height_log: height,
+            current_y: 0.0,
             target_y: 0.0,
-            in_model: false,
+            current_opacity: 0.0,
+            target_opacity: 1.0,
+            initialized: false,
             action_requested: false,
             dismiss_requested: false,
         });
 
+        // 超过最大可见数：让最旧的普通卡片进入退场（保留退出动画，不瞬间消失）
         let max_cards = settings.max_stacked_toasts.clamp(1, SLOT_COUNT);
         loop {
             let active = st.items.iter().filter(|i| !i.exiting).count();
@@ -381,13 +422,16 @@ impl ToastManager {
                 })
                 .map(|(i, _)| i);
             let Some(v) = victim else { break };
-            begin_exit(&mut st.items[v], now);
-            write_row(&st, v);
+            begin_exit(&mut st.items[v]);
+            write_slot_full(&st, v);
         }
 
         st.work_area = Some(screen_work_area());
+        // 初始化新槽位初始态（current_y = target_y + 32、current_opacity = 0）并显示窗口，
+        // 随后在窗口已显示状态下立即启动 16ms 显式动画 Timer
         relayout(&mut st, &settings);
-        ensure_timer(self, &mut st);
+        ensure_house_timer(self, &mut st);
+        ensure_anim_if_needed(self, &mut st, &settings);
     }
 
     pub fn finish_by_key(
@@ -399,7 +443,6 @@ impl ToastManager {
         tone: i32,
         duration_ms: u64,
     ) {
-        let settings = self.settings.borrow().clone();
         let mut st = self.state.borrow_mut();
         let now = Instant::now();
         if let Some(idx) = st
@@ -421,9 +464,9 @@ impl ToastManager {
             });
             item.content_visible = false;
             item.swap_due = Some(now + Duration::from_millis(SWAP_MS));
-            write_row(&st, idx);
-            relayout(&mut st, &settings);
-            ensure_timer(self, &mut st);
+            write_slot_full(&st, idx);
+            ensure_anim_timer(self, &mut st);
+            ensure_house_timer(self, &mut st);
         } else {
             drop(st);
             self.show_keyed(title, body, icon, duration_ms, tone, key, false, false, false);
@@ -439,19 +482,54 @@ fn log_line(message: &str) {
     }
 }
 
-fn ensure_timer(mgr: &ToastManager, st: &mut StackState) {
-    if st.runtime.is_some() && !mgr.timer_running.replace(true) {
-        mgr.timer.stop();
+fn ensure_anim_timer(mgr: &ToastManager, st: &mut StackState) {
+    if st.runtime.is_some() && !mgr.anim_running.replace(true) {
+        mgr.anim_timer.stop();
+        st.last_anim_tick = Some(Instant::now());
         let state = Rc::clone(&mgr.state);
         let settings = Rc::clone(&mgr.settings);
-        let timer = Rc::clone(&mgr.timer);
-        let running = Rc::clone(&mgr.timer_running);
+        let timer = Rc::clone(&mgr.anim_timer);
+        let running = Rc::clone(&mgr.anim_running);
         let heights = Rc::clone(&mgr.heights);
-        mgr.timer.start(
+        let house_timer = Rc::clone(&mgr.house_timer);
+        let house_running = Rc::clone(&mgr.house_running);
+        mgr.anim_timer.start(
             TimerMode::Repeated,
             Duration::from_millis(TICK_MS),
-            move || tick(&state, &settings, &timer, &running, &heights),
+            move || anim_tick(&state, &settings, &timer, &running, &heights, &house_timer, &house_running),
         );
+    }
+}
+
+fn ensure_house_timer(mgr: &ToastManager, st: &mut StackState) {
+    if st.runtime.is_some() && !mgr.house_running.replace(true) {
+        mgr.house_timer.stop();
+        st.last_house_tick = Some(Instant::now());
+        let state = Rc::clone(&mgr.state);
+        let settings = Rc::clone(&mgr.settings);
+        let house_timer = Rc::clone(&mgr.house_timer);
+        let house_running = Rc::clone(&mgr.house_running);
+        let heights = Rc::clone(&mgr.heights);
+        let anim_timer = Rc::clone(&mgr.anim_timer);
+        let anim_running = Rc::clone(&mgr.anim_running);
+        mgr.house_timer.start(
+            TimerMode::Repeated,
+            Duration::from_millis(HOUSE_MS),
+            move || house_tick(&state, &settings, &house_timer, &house_running, &anim_timer, &anim_running, &heights),
+        );
+    }
+}
+
+fn ensure_anim_if_needed(mgr: &ToastManager, st: &mut StackState, settings: &ToastSettings) {
+    let has_pending = st.items.iter().any(|it| {
+        it.swap_due.is_some()
+            || it.exiting
+            || (!settings.disable_animations
+                && ((it.current_y - it.target_y).abs() >= Y_EPSILON
+                    || (it.current_opacity - it.target_opacity).abs() >= OPACITY_EPSILON))
+    });
+    if has_pending {
+        ensure_anim_timer(mgr, st);
     }
 }
 
@@ -462,13 +540,14 @@ fn create_runtime(
     settings: &ToastSettings,
 ) -> Result<ToastRuntime, slint::PlatformError> {
     let win = ToastStackWindow::new()?;
-    let cards = Rc::new(VecModel::from(Vec::<ToastCard>::new()));
-    win.set_cards(ModelRc::from(cards.clone()));
     win.set_card_width(settings.visual_width_px.clamp(280.0, 640.0));
     win.set_stack_height(0.0);
     win.set_card_radius(settings.corner_radius.max(0) as f32);
     win.set_animations_enabled(!settings.disable_animations);
     theme::apply_to_toast(&win, theme_snap);
+    for slot in 0..SLOT_COUNT {
+        deactivate_slot_in_win(&win, slot);
+    }
 
     {
         let state = Rc::clone(&state);
@@ -492,7 +571,6 @@ fn create_runtime(
         });
     }
     {
-        let heights = Rc::clone(&heights);
         win.on_card_height_changed(move |id, h| {
             if h.is_finite() && h > 10.0 {
                 heights.borrow_mut().push((id, h));
@@ -501,14 +579,32 @@ fn create_runtime(
     }
     Ok(ToastRuntime {
         win,
-        cards,
         hit_test_installed: false,
     })
 }
 
-fn to_model_card(item: &ToastItem) -> ToastCard {
-    ToastCard {
+fn empty_slot_info() -> ToastSlotInfo {
+    ToastSlotInfo {
+        id: -1,
+        active: false,
+        exiting: false,
+        sticky: false,
+        title: SharedString::from(""),
+        body: SharedString::from(""),
+        icon: SharedString::from(""),
+        tone: 0,
+        loading: false,
+        content_visible: true,
+        hovered: false,
+    }
+}
+
+fn slot_info_from_item(item: &ToastItem) -> ToastSlotInfo {
+    ToastSlotInfo {
         id: item.id as i32,
+        active: true,
+        exiting: item.exiting,
+        sticky: item.sticky,
         title: SharedString::from(item.title.as_str()),
         body: SharedString::from(item.body.as_str()),
         icon: SharedString::from(item.icon.as_str()),
@@ -516,39 +612,111 @@ fn to_model_card(item: &ToastItem) -> ToastCard {
         loading: item.loading,
         content_visible: item.content_visible,
         hovered: item.hovered,
-        exiting: item.exiting,
-        mounted: item.mounted,
-        target_y: item.target_y,
     }
 }
 
-/// 将 Rust 侧某张卡片的最新字段写入 VecModel 同一行（不重置模型、不重建其它行）。
-fn write_row(st: &StackState, item_idx: usize) {
+fn set_slot_info_in_win(win: &ToastStackWindow, slot: usize, info: ToastSlotInfo) {
+    match slot {
+        0 => win.set_s0_info(info),
+        1 => win.set_s1_info(info),
+        2 => win.set_s2_info(info),
+        3 => win.set_s3_info(info),
+        4 => win.set_s4_info(info),
+        5 => win.set_s5_info(info),
+        6 => win.set_s6_info(info),
+        _ => win.set_s7_info(info),
+    }
+}
+
+fn set_slot_anim_in_win(
+    win: &ToastStackWindow,
+    slot: usize,
+    current_y: f32,
+    target_y: f32,
+    current_opacity: f32,
+    target_opacity: f32,
+) {
+    match slot {
+        0 => {
+            win.set_s0_current_y(current_y);
+            win.set_s0_target_y(target_y);
+            win.set_s0_current_opacity(current_opacity);
+            win.set_s0_target_opacity(target_opacity);
+        }
+        1 => {
+            win.set_s1_current_y(current_y);
+            win.set_s1_target_y(target_y);
+            win.set_s1_current_opacity(current_opacity);
+            win.set_s1_target_opacity(target_opacity);
+        }
+        2 => {
+            win.set_s2_current_y(current_y);
+            win.set_s2_target_y(target_y);
+            win.set_s2_current_opacity(current_opacity);
+            win.set_s2_target_opacity(target_opacity);
+        }
+        3 => {
+            win.set_s3_current_y(current_y);
+            win.set_s3_target_y(target_y);
+            win.set_s3_current_opacity(current_opacity);
+            win.set_s3_target_opacity(target_opacity);
+        }
+        4 => {
+            win.set_s4_current_y(current_y);
+            win.set_s4_target_y(target_y);
+            win.set_s4_current_opacity(current_opacity);
+            win.set_s4_target_opacity(target_opacity);
+        }
+        5 => {
+            win.set_s5_current_y(current_y);
+            win.set_s5_target_y(target_y);
+            win.set_s5_current_opacity(current_opacity);
+            win.set_s5_target_opacity(target_opacity);
+        }
+        6 => {
+            win.set_s6_current_y(current_y);
+            win.set_s6_target_y(target_y);
+            win.set_s6_current_opacity(current_opacity);
+            win.set_s6_target_opacity(target_opacity);
+        }
+        _ => {
+            win.set_s7_current_y(current_y);
+            win.set_s7_target_y(target_y);
+            win.set_s7_current_opacity(current_opacity);
+            win.set_s7_target_opacity(target_opacity);
+        }
+    }
+}
+
+fn deactivate_slot_in_win(win: &ToastStackWindow, slot: usize) {
+    set_slot_info_in_win(win, slot, empty_slot_info());
+    set_slot_anim_in_win(win, slot, 0.0, 0.0, 0.0, 0.0);
+}
+
+/// 写入整张卡片（info + 动画状态）；用于状态/内容/布局变化，不用于每帧动画。
+fn write_slot_full(st: &StackState, item_idx: usize) {
     let Some(rt) = st.runtime.as_ref() else { return };
     let Some(item) = st.items.get(item_idx) else { return };
-    if item.in_model && item_idx < rt.cards.row_count() {
-        rt.cards.set_row_data(item_idx, to_model_card(item));
+    if item.slot >= SLOT_COUNT {
+        return;
     }
+    set_slot_info_in_win(&rt.win, item.slot, slot_info_from_item(item));
+    set_slot_anim_in_win(
+        &rt.win,
+        item.slot,
+        item.current_y,
+        item.target_y,
+        item.current_opacity,
+        item.target_opacity,
+    );
 }
 
-fn push_missing_model_rows(st: &mut StackState) {
-    for idx in 0..st.items.len() {
-        if st.items[idx].in_model {
-            continue;
-        }
-        let card = to_model_card(&st.items[idx]);
-        if let Some(rt) = st.runtime.as_ref() {
-            rt.cards.push(card);
-        }
-        st.items[idx].in_model = true;
-    }
-}
-
-fn remove_model_row(st: &StackState, row: usize) {
-    if let Some(rt) = st.runtime.as_ref() {
-        if row < rt.cards.row_count() {
-            rt.cards.remove(row);
-        }
+/// 仅更新槽位内容信息（hover / 两态切换等），保留当前动画位置。
+fn write_slot_info_only(st: &StackState, item_idx: usize) {
+    let Some(rt) = st.runtime.as_ref() else { return };
+    let Some(item) = st.items.get(item_idx) else { return };
+    if item.slot < SLOT_COUNT {
+        set_slot_info_in_win(&rt.win, item.slot, slot_info_from_item(item));
     }
 }
 
@@ -590,13 +758,17 @@ fn icon_for_badge(badge: &str) -> &'static str {
     }
 }
 
-fn begin_exit(item: &mut ToastItem, now: Instant) {
+/// 开始退场：仅设置目标状态（target_opacity = 0, target_y -= 14），由 16ms 显式缓动驱动到
+/// current_opacity <= 0.02 后再回收槽位，绝不直接隐藏造成闪灭。
+fn begin_exit(item: &mut ToastItem) {
     if item.exiting {
         return;
     }
     item.exiting = true;
-    item.exit_due = Some(now + Duration::from_millis(EXIT_MS));
+    item.hovered = false;
     item.remaining_ms = 0.0;
+    item.target_opacity = 0.0;
+    item.target_y -= EXIT_LIFT;
     item.dismiss_requested = false;
     item.action_requested = false;
 }
@@ -616,8 +788,8 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
     let win_w = visual_w + MARGIN * 2.0;
     let gap = settings.toast_gap_px.max(0) as f32;
     let max_cards = settings.max_stacked_toasts.clamp(1, SLOT_COUNT) as f32;
-    // 预留一个额外槽位给 240ms 退场动画中的卡片，窗口尺寸保持固定、不在动画中调整
-    let reserve_cards = max_cards + 1.0;
+    // 预留退场过渡中的额外槽位（最多 8 个固定槽位），窗口高度在显示期间保持固定
+    let reserve_cards = (max_cards + 2.0).min(SLOT_COUNT as f32);
     let pos = settings.card_position.to_ascii_lowercase();
     let anchor_top = pos.contains("top");
     let anchor_left = pos.contains("left");
@@ -627,7 +799,7 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
     let wr = work.right as f32 / scale;
     let wb = work.bottom as f32 / scale;
     let work_h = (wb - wt).max(160.0);
-    let reserve_h = (MARGIN * 2.0 + reserve_cards * MAX_CARD_HEIGHT_LOGICAL + max_cards * gap)
+    let reserve_h = (MARGIN * 2.0 + reserve_cards * MAX_CARD_HEIGHT_LOGICAL + (reserve_cards - 1.0) * gap)
         .min(work_h)
         .max(MARGIN * 2.0 + MAX_CARD_HEIGHT_LOGICAL);
     let edge = settings.edge_offset_px.max(0) as f32;
@@ -706,7 +878,7 @@ fn apply_window_geometry(rt: &mut ToastRuntime, plan: &CardPlan, settings: &Toas
     theme::apply_no_activate_tool_window(&rt.win);
 }
 
-/// 更新透明区域点击穿透的命中矩形（物理像素）：每张卡片当前 y 与目标 y 的并集 + 阴影余量。
+/// 更新透明区域点击穿透的命中矩形（物理像素）：覆盖每张卡片 current_y..target_y 的滑行范围 + 阴影余量。
 fn refresh_hit_regions(st: &StackState, settings: &ToastSettings) {
     if !st.win_shown {
         return;
@@ -715,18 +887,19 @@ fn refresh_hit_regions(st: &StackState, settings: &ToastSettings) {
     let scale = st.win_scale.max(0.5);
     let mut rects: Vec<(i32, i32, i32, i32)> = Vec::new();
     for item in &st.items {
-        // 覆盖入场 +28px / 退场 -12px 的滑行范围与阴影余量（Rust 不逐帧写位置）
-        let top = (st.win_y + item.target_y - 16.0) * scale;
-        let bottom = (st.win_y + item.target_y + item.height_log + 32.0) * scale;
+        let low = item.current_y.min(item.target_y) - 8.0;
+        let high = item.current_y.max(item.target_y) + item.height_log + 16.0;
         let left = (st.win_x + MARGIN) * scale;
+        let top = (st.win_y + low) * scale;
         let right = (st.win_x + MARGIN + visual_w + 4.0) * scale;
+        let bottom = (st.win_y + high) * scale;
         rects.push((left.floor() as i32, top.floor() as i32, right.ceil() as i32, bottom.ceil() as i32));
     }
     theme::set_toast_hit_regions(rects);
 }
 
-/// 统一重排：窗口几何仅首次显示/设置变化/工作区切换时调整；其余只更新每张卡片的目标 target_y，
-/// 由 Slint 原生 animate 在固定窗口内完成上推让位、入场与退场（绝不逐帧 SetWindowPos）。
+/// 统一布局：仅更新每张卡片 target_y（及新槽位初始 current_y = target_y + 32 / opacity 0），
+/// 已有槽位的 current_y 绝不被重置；窗口仅在首次显示 / 设置 / 工作区变化时调整几何，动画期间固定。
 fn relayout(st: &mut StackState, settings: &ToastSettings) {
     if st.items.is_empty() || st.runtime.is_none() {
         return;
@@ -753,154 +926,251 @@ fn relayout(st: &mut StackState, settings: &ToastSettings) {
                 }
             }
         }
-        let map: HashMap<u64, f32> = plan.targets.iter().copied().collect();
-        for item in &mut st.items {
-            item.target_y = map.get(&item.id).copied().unwrap_or(MARGIN);
-            item.mounted = false;
-        }
-        // 首帧：VecModel 行直接以最终 target_y + mounted=false 推入，保证首帧位于 +28px 处
-        for idx in 0..st.items.len() {
-            if st.items[idx].in_model {
-                write_row(st, idx);
-            }
-        }
-        push_missing_model_rows(st);
         st.win_shown = true;
-        st.win_x = plan.win_x;
-        st.win_y = plan.win_y;
-        st.win_w = plan.win_w;
-        st.win_h = plan.win_h;
-        st.win_scale = plan.scale;
-        refresh_hit_regions(st, settings);
-        return;
-    }
-
-    let geometry_changed = (plan.win_h - st.win_h).abs() > 0.5
-        || (plan.win_w - st.win_w).abs() > 0.5
-        || (plan.win_y - st.win_y).abs() > 0.5
-        || (plan.win_x - st.win_x).abs() > 0.5
-        || (scale - st.win_scale).abs() > 0.01;
-    let map: HashMap<u64, f32> = plan.targets.iter().copied().collect();
-
-    if geometry_changed {
-        if let Some(rt) = st.runtime.as_mut() {
+    } else {
+        let geometry_changed = (plan.win_h - st.win_h).abs() > 0.5
+            || (plan.win_w - st.win_w).abs() > 0.5
+            || (plan.win_y - st.win_y).abs() > 0.5
+            || (plan.win_x - st.win_x).abs() > 0.5
+            || (scale - st.win_scale).abs() > 0.01;
+        if geometry_changed && let Some(rt) = st.runtime.as_mut() {
             apply_window_geometry(rt, &plan, settings);
         }
-        st.win_x = plan.win_x;
-        st.win_y = plan.win_y;
-        st.win_w = plan.win_w;
-        st.win_h = plan.win_h;
-        st.win_scale = plan.scale;
-        for idx in 0..st.items.len() {
-            let target = map.get(&st.items[idx].id).copied().unwrap_or(MARGIN);
-            st.items[idx].target_y = target;
-            if st.items[idx].in_model {
-                write_row(st, idx);
-            }
-        }
-        push_missing_model_rows(st);
-        refresh_hit_regions(st, settings);
-        return;
     }
+    st.win_x = plan.win_x;
+    st.win_y = plan.win_y;
+    st.win_w = plan.win_w;
+    st.win_h = plan.win_h;
+    st.win_scale = plan.scale;
 
-    // 窗口固定：先更新已有行的 target_y（旧卡平滑上推），再把新卡以最终 target_y + mounted=false 推入模型
+    let map: HashMap<u64, f32> = plan.targets.iter().copied().collect();
     for idx in 0..st.items.len() {
-        let target = map.get(&st.items[idx].id).copied().unwrap_or(MARGIN);
-        if (st.items[idx].target_y - target).abs() > 0.25 {
-            st.items[idx].target_y = target;
-            if st.items[idx].in_model {
-                write_row(st, idx);
+        let base = map.get(&st.items[idx].id).copied().unwrap_or(MARGIN);
+        let item = &mut st.items[idx];
+        let target = if item.exiting { base - EXIT_LIFT } else { base };
+        if !item.initialized {
+            item.target_y = target;
+            item.target_opacity = if item.exiting { 0.0 } else { 1.0 };
+            if settings.disable_animations {
+                item.current_y = target;
+                item.current_opacity = item.target_opacity;
+            } else {
+                item.current_y = target + ENTER_OFFSET;
+                item.current_opacity = 0.0;
             }
+            item.initialized = true;
+        } else if (item.target_y - target).abs() > 0.05 {
+            item.target_y = target;
+        }
+        if settings.disable_animations {
+            item.current_y = item.target_y;
+            item.current_opacity = item.target_opacity;
         }
     }
-    push_missing_model_rows(st);
+    for idx in 0..st.items.len() {
+        write_slot_full(st, idx);
+    }
     refresh_hit_regions(st, settings);
 }
 
-fn tick(
-    state: &Rc<RefCell<StackState>>,
-    settings: &Rc<RefCell<ToastSettings>>,
-    timer: &Rc<Timer>,
-    timer_running: &Rc<Cell<bool>>,
-    heights: &Rc<RefCell<Vec<(i32, f32)>>>,
-) {
-    let settings = settings.borrow().clone();
-    let mut st = state.borrow_mut();
-    if st.runtime.is_none() {
-        timer.stop();
-        timer_running.set(false);
-        return;
-    }
-    let now = Instant::now();
-    let dt = st
-        .last_tick
-        .map(|t| now.saturating_duration_since(t).as_secs_f64() * 1000.0)
-        .unwrap_or(TICK_MS as f64)
-        .clamp(0.0, 100.0);
-    st.last_tick = Some(now);
-
-    // 0. 两态内容切换：到点应用新内容并淡入
-    let mut swap_rows: Vec<usize> = Vec::new();
+fn apply_pending_content_if_due(st: &mut StackState, settings: &ToastSettings, now: Instant) -> bool {
+    let mut changed = false;
     for idx in 0..st.items.len() {
-        if let Some(due) = st.items[idx].swap_due {
-            if due <= now {
-                if let Some(p) = st.items[idx].pending_content.take() {
-                    let item = &mut st.items[idx];
-                    item.title = p.title;
-                    item.body = p.body;
-                    item.icon = p.icon;
-                    item.tone = p.tone;
-                    item.loading = p.loading;
-                    item.show_progress = p.show_progress;
-                    item.height_log = estimate_card_height(&item.body, settings.visual_width_px);
-                }
-                st.items[idx].content_visible = true;
-                st.items[idx].swap_due = None;
-                swap_rows.push(idx);
-            }
+        let due = st.items[idx].swap_due.map(|d| d <= now).unwrap_or(false);
+        if !due {
+            continue;
         }
-    }
-    if !swap_rows.is_empty() {
-        for idx in swap_rows {
-            write_row(&st, idx);
+        if let Some(p) = st.items[idx].pending_content.take() {
+            let item = &mut st.items[idx];
+            item.title = p.title;
+            item.body = p.body;
+            item.icon = p.icon;
+            item.tone = p.tone;
+            item.loading = p.loading;
+            item.show_progress = p.show_progress;
+            item.height_log = estimate_card_height(&item.body, settings.visual_width_px);
         }
-        relayout(&mut st, &settings);
+        st.items[idx].content_visible = true;
+        st.items[idx].swap_due = None;
+        changed = true;
     }
+    changed
+}
 
-    // 1. Slint 实测卡片高度变化（正文换行/两态切换）
+fn process_heights(st: &mut StackState, heights: &Rc<RefCell<Vec<(i32, f32)>>>) -> bool {
     let reported = std::mem::take(&mut *heights.borrow_mut());
-    let mut heights_changed = false;
+    let mut changed = false;
     for (id, h) in reported {
         if let Some(item) = st.items.iter_mut().find(|i| i.id as i32 == id) {
             if (item.height_log - h).abs() > 0.5 {
                 item.height_log = h;
-                heights_changed = true;
+                changed = true;
             }
         }
     }
-    if heights_changed {
+    changed
+}
+
+/// 显式 16ms 动画 tick：用真实 Instant dt 做指数阻尼缓动，直接写 current_y / current_opacity；
+/// 全部槽位收敛（且无待切换内容）后立刻停止 16ms 动画定时器。
+fn anim_tick(
+    state: &Rc<RefCell<StackState>>,
+    settings: &Rc<RefCell<ToastSettings>>,
+    timer: &Rc<Timer>,
+    running: &Rc<Cell<bool>>,
+    heights: &Rc<RefCell<Vec<(i32, f32)>>>,
+    house_timer: &Rc<Timer>,
+    house_running: &Rc<Cell<bool>>,
+) {
+    let settings = settings.borrow().clone();
+    let mut st = state.borrow_mut();
+    if st.runtime.is_none() || st.items.is_empty() {
+        timer.stop();
+        running.set(false);
+        st.last_anim_tick = None;
+        return;
+    }
+    let now = Instant::now();
+
+    // 1. 两态内容切换 + 高度回报（若发生变化则重排 target_y）
+    let mut relayout_needed = apply_pending_content_if_due(&mut st, &settings, now);
+    if process_heights(&mut st, heights) {
+        relayout_needed = true;
+    }
+    if relayout_needed {
         relayout(&mut st, &settings);
     }
 
-    // 2. 回收退出动画到期卡片
-    let mut removed_any = false;
+    // 2. 真实 dt 指数阻尼：current += (target - current) * (1 - exp(-dt * k))
+    let dt = st
+        .last_anim_tick
+        .map(|t| now.saturating_duration_since(t).as_secs_f32())
+        .unwrap_or(TICK_MS as f32 / 1000.0)
+        .clamp(0.001, 0.1);
+    st.last_anim_tick = Some(now);
+    let animate = !settings.disable_animations;
+    let factor_y = 1.0 - (-dt * Y_STIFFNESS).exp();
+    let factor_opacity = 1.0 - (-dt * OPACITY_STIFFNESS).exp();
+
+    for idx in 0..st.items.len() {
+        let (slot, cy, ty, co, to) = {
+            let item = &mut st.items[idx];
+            if animate {
+                item.current_y += (item.target_y - item.current_y) * factor_y;
+                item.current_opacity += (item.target_opacity - item.current_opacity) * factor_opacity;
+                if (item.current_y - item.target_y).abs() < 0.05 {
+                    item.current_y = item.target_y;
+                }
+                if (item.current_opacity - item.target_opacity).abs() < 0.002 {
+                    item.current_opacity = item.target_opacity;
+                }
+            } else {
+                item.current_y = item.target_y;
+                item.current_opacity = item.target_opacity;
+            }
+            (item.slot, item.current_y, item.target_y, item.current_opacity, item.target_opacity)
+        };
+        if let Some(rt) = st.runtime.as_ref() {
+            set_slot_anim_in_win(&rt.win, slot, cy, ty, co, to);
+        }
+    }
+
+    // 3. 退场回收：current_opacity <= 0.02 后释放槽位（active=false / visible=false）
+    let mut retired = false;
     let mut i = 0usize;
     while i < st.items.len() {
-        let due = st.items[i].exiting
-            && st.items[i].exit_due.map(|d| d <= now).unwrap_or(false);
-        if due {
-            remove_model_row(&st, i);
+        if st.items[i].exiting && st.items[i].current_opacity <= RETIRE_OPACITY {
+            let slot = st.items[i].slot;
             st.items.remove(i);
-            removed_any = true;
+            if let Some(rt) = st.runtime.as_ref() {
+                deactivate_slot_in_win(&rt.win, slot);
+            }
+            retired = true;
         } else {
             i += 1;
         }
     }
-    if removed_any {
+    if retired && !st.items.is_empty() {
+        // 剩余卡片重新计算 target_y 并继续由指数阻尼平滑补位
         relayout(&mut st, &settings);
     }
+    refresh_hit_regions(&st, &settings);
 
-    // 3. 点击动作 / 关闭 → 退出动画
+    // 4. 没有任何可见槽位：隐藏窗口、清空命中区、停止全部定时器并回收工作集
+    if st.items.is_empty() {
+        cleanup_empty_stack(&mut st);
+        timer.stop();
+        running.set(false);
+        st.last_anim_tick = None;
+        house_timer.stop();
+        house_running.set(false);
+        st.last_house_tick = None;
+        return;
+    }
+
+    // 5. 收敛判定：全部槽位 |y| < 0.5 且 |opacity| < 0.01 且无待切换内容后立即停止 16ms 定时器
+    let pending_fast = st.items.iter().any(|it| it.swap_due.is_some());
+    let still_moving = st.items.iter().any(|it| {
+        (it.current_y - it.target_y).abs() >= Y_EPSILON
+            || (it.current_opacity - it.target_opacity).abs() >= OPACITY_EPSILON
+    });
+    if !still_moving && !pending_fast {
+        for idx in 0..st.items.len() {
+            let item = &mut st.items[idx];
+            if item.current_y != item.target_y || item.current_opacity != item.target_opacity {
+                item.current_y = item.target_y;
+                item.current_opacity = item.target_opacity;
+                let (slot, cy, ty, co, to) =
+                    (item.slot, item.current_y, item.target_y, item.current_opacity, item.target_opacity);
+                if let Some(rt) = st.runtime.as_ref() {
+                    set_slot_anim_in_win(&rt.win, slot, cy, ty, co, to);
+                }
+            }
+        }
+        timer.stop();
+        running.set(false);
+        st.last_anim_tick = None;
+    }
+}
+
+/// 低频 housekeeping（80ms，仅在存在可见卡片时运行）：处理点击/关闭请求、悬停暂停倒计时、
+/// 悬停阴影/× 渐显、倒计时到期退场、工作区/DPI 变化；无卡片时立即停止。
+fn house_tick(
+    state: &Rc<RefCell<StackState>>,
+    settings_rc: &Rc<RefCell<ToastSettings>>,
+    house_timer: &Rc<Timer>,
+    house_running: &Rc<Cell<bool>>,
+    anim_timer: &Rc<Timer>,
+    anim_running: &Rc<Cell<bool>>,
+    heights: &Rc<RefCell<Vec<(i32, f32)>>>,
+) {
+    let settings = settings_rc.borrow().clone();
+    let mut st = state.borrow_mut();
+    if st.runtime.is_none() || st.items.is_empty() {
+        house_timer.stop();
+        house_running.set(false);
+        st.last_house_tick = None;
+        return;
+    }
+    let now = Instant::now();
+    let dt_ms = st
+        .last_house_tick
+        .map(|t| now.saturating_duration_since(t).as_secs_f64() * 1000.0)
+        .unwrap_or(HOUSE_MS as f64)
+        .clamp(0.0, 500.0);
+    st.last_house_tick = Some(now);
+
+    let mut relayout_needed = process_heights(&mut st, heights);
+    if apply_pending_content_if_due(&mut st, &settings, now) {
+        // anim_tick 通常已处理；若动画定时器刚停这里兜底
+        for idx in 0..st.items.len() {
+            write_slot_full(&st, idx);
+        }
+        relayout_needed = true;
+    }
+
+    // 1. 点击动作 / 关闭按钮 → 开始显式退场
+    let mut started_exit = false;
     for idx in 0..st.items.len() {
         if st.items[idx].exiting {
             continue;
@@ -911,55 +1181,33 @@ fn tick(
             if !payload.kind.is_empty() {
                 st.actions.push(payload);
             }
-            begin_exit(&mut st.items[idx], now);
-            write_row(&st, idx);
+            begin_exit(&mut st.items[idx]);
+            write_slot_full(&st, idx);
+            started_exit = true;
         } else if st.items[idx].dismiss_requested {
             st.items[idx].dismiss_requested = false;
-            begin_exit(&mut st.items[idx], now);
-            write_row(&st, idx);
+            begin_exit(&mut st.items[idx]);
+            write_slot_full(&st, idx);
+            started_exit = true;
         }
     }
 
-    // 4. 空栈：销毁 Slint 窗口并回收工作集
-    if st.items.is_empty() {
-        let rt = st.runtime.take();
-        st.win_shown = false;
-        st.work_area = None;
-        st.hovered = false;
-        st.last_tick = None;
-        st.win_h = 0.0;
-        st.win_w = 0.0;
-        st.win_x = 0.0;
-        st.win_y = 0.0;
-        drop(st);
-        if let Some(rt) = rt {
-            let _ = rt.win.hide();
-            drop(rt);
-        }
-        theme::set_toast_hit_regions(Vec::new());
-        timer.stop();
-        timer_running.set(false);
-        theme::trim_working_set();
-        return;
-    }
-
-    // 5. 悬停检测（仅在卡片命中区域 + 少量余量内；穿透区不暂停也不显示 ×）
+    // 2. 悬停检测：悬停时暂停倒计时，并驱动阴影/× 过渡（内部 Slint 过渡仍轻量保留）
     st.cursor = cursor_position();
     st.refresh_ticks = st.refresh_ticks.wrapping_add(1);
-    if st.refresh_ticks % 50 == 0 {
-        st.work_area = Some(screen_work_area());
-    }
     let visual_w = settings.visual_width_px.clamp(280.0, 640.0);
     let hovered = match (st.cursor, st.win_scale, st.win_shown) {
         (Some((cx, cy)), scale, true) => {
             let scale = scale.max(0.5);
             let left = ((st.win_x + MARGIN) * scale).floor() as i32;
             let right = ((st.win_x + MARGIN + visual_w) * scale).ceil() as i32;
-            cx >= left - 2 && cx <= right + 2 && st.items.iter().any(|item| {
-                let top = ((st.win_y + item.target_y - 12.0) * scale).floor() as i32;
-                let bottom = ((st.win_y + item.target_y + item.height_log + 28.0) * scale).ceil() as i32;
-                cy >= top && cy <= bottom
-            })
+            cx >= left - 2
+                && cx <= right + 2
+                && st.items.iter().any(|item| {
+                    let top = ((st.win_y + item.current_y - 6.0) * scale).floor() as i32;
+                    let bottom = ((st.win_y + item.current_y + item.height_log + 10.0) * scale).ceil() as i32;
+                    cy >= top && cy <= bottom
+                })
         }
         _ => false,
     };
@@ -967,55 +1215,98 @@ fn tick(
         st.hovered = hovered;
         for idx in 0..st.items.len() {
             st.items[idx].hovered = hovered && !st.items[idx].exiting;
-            write_row(&st, idx);
+            write_slot_info_only(&st, idx);
         }
     }
 
-    // 6. 两阶段入场：等待 2 个 16ms tick（约 32ms，保证 mounted=false 的首帧已渲染）后置 mounted=true，
-    //    触发 Slint 可打断的 y +28→target_y（320ms 弹簧曲线）与 opacity 0→1（220ms）过渡
-    for idx in 0..st.items.len() {
-        if !st.items[idx].mounted && !st.items[idx].exiting {
-            if st.items[idx].enter_ticks > 1 {
-                st.items[idx].enter_ticks -= 1;
-            } else {
-                st.items[idx].enter_ticks = 0;
-                st.items[idx].mounted = true;
-                write_row(&st, idx);
-            }
-        }
-    }
-
-    // 7. 倒计时（悬停暂停；loading 不自动消失）
-    if !hovered {
-        let mut idx = 0usize;
-        let mut changed_exit = false;
-        while idx < st.items.len() {
+    // 3. 倒计时（非悬停时用真实 dt 递减；loading 卡片不自动消失）
+    let mut exit_indices: Vec<usize> = Vec::new();
+    if !st.hovered {
+        for idx in 0..st.items.len() {
             let item = &mut st.items[idx];
             if !item.exiting && !item.loading && item.remaining_ms > 0.0 {
-                item.remaining_ms -= dt;
+                item.remaining_ms -= dt_ms;
                 if item.remaining_ms <= 0.0 {
-                    begin_exit(item, now);
-                    write_row(&st, idx);
-                    changed_exit = true;
+                    begin_exit(item);
+                    exit_indices.push(idx);
                 }
             }
-            idx += 1;
-        }
-        if changed_exit {
-            relayout(&mut st, &settings);
         }
     }
+    for idx in exit_indices {
+        write_slot_full(&st, idx);
+        started_exit = true;
+    }
 
-    // 8. 工作区 / DPI 每 50 tick 复查
-    if st.refresh_ticks % 50 == 0 {
+    // 4. 工作区 / DPI 低频复查（约每 10 个 housekeeping tick）
+    if st.refresh_ticks % 10 == 0 {
         let old = st.work_area;
         st.work_area = Some(screen_work_area());
         if old.map(|w| (w.left, w.top, w.right, w.bottom))
             != st.work_area.map(|w| (w.left, w.top, w.right, w.bottom))
         {
-            relayout(&mut st, &settings);
+            relayout_needed = true;
         }
     }
+    if relayout_needed {
+        relayout(&mut st, &settings);
+    }
+    refresh_hit_regions(&st, &settings);
+
+    let has_pending_anim = started_exit
+        || relayout_needed
+        || st.items.iter().any(|it| {
+            it.swap_due.is_some()
+                || it.exiting
+                || (!settings.disable_animations
+                    && ((it.current_y - it.target_y).abs() >= Y_EPSILON
+                        || (it.current_opacity - it.target_opacity).abs() >= OPACITY_EPSILON))
+        });
+    if has_pending_anim {
+        if st.runtime.is_some() && !anim_running.replace(true) {
+            anim_timer.stop();
+            st.last_anim_tick = Some(Instant::now());
+            let state_clone = Rc::clone(state);
+            let settings_clone = Rc::clone(settings_rc);
+            let timer_clone = Rc::clone(anim_timer);
+            let running_clone = Rc::clone(anim_running);
+            let heights_clone = Rc::clone(heights);
+            let house_clone = Rc::clone(house_timer);
+            let house_running_clone = Rc::clone(house_running);
+            anim_timer.start(
+                TimerMode::Repeated,
+                Duration::from_millis(TICK_MS),
+                move || {
+                    anim_tick(
+                        &state_clone,
+                        &settings_clone,
+                        &timer_clone,
+                        &running_clone,
+                        &heights_clone,
+                        &house_clone,
+                        &house_running_clone,
+                    )
+                },
+            );
+        }
+    }
+}
+
+fn cleanup_empty_stack(st: &mut StackState) {
+    let rt = st.runtime.take();
+    st.win_shown = false;
+    st.work_area = None;
+    st.hovered = false;
+    st.win_h = 0.0;
+    st.win_w = 0.0;
+    st.win_x = 0.0;
+    st.win_y = 0.0;
+    if let Some(rt) = rt {
+        let _ = rt.win.hide();
+        drop(rt);
+    }
+    theme::set_toast_hit_regions(Vec::new());
+    theme::trim_working_set();
 }
 
 #[cfg(windows)]
@@ -1089,5 +1380,20 @@ mod tests {
         let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0);
         assert!(one >= 68.0);
         assert!(two >= one);
+    }
+
+    #[test]
+    fn easing_factors_progress_monotonically_and_respect_real_dt() {
+        let dt = 0.016f32;
+        let fy = 1.0 - (-dt * Y_STIFFNESS).exp();
+        let fo = 1.0 - (-dt * OPACITY_STIFFNESS).exp();
+        assert!(fy > 0.15 && fy < 0.25);
+        assert!(fo > 0.2 && fo < 0.3);
+        // 320ms 后 y 残余应小于 3%
+        let mut y = 100.0f32;
+        for _ in 0..20 {
+            y += (0.0 - y) * fy;
+        }
+        assert!(y < 3.0, "residual y={y}");
     }
 }
