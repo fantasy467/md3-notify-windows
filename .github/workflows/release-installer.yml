@@ -85,7 +85,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $headers = @{
             'User-Agent' = 'md3-notify-windows-ci'
-            'Authorization' = "Bearer $env:GITHUB_TOKEN"
+            'Authorization' = "Bearer $env:GH_TOKEN"
             'Accept' = 'application/vnd.github+json'
           }
           $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Genymobile/scrcpy/releases/latest' -Headers $headers
@@ -113,7 +113,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $headers = @{
             'User-Agent' = 'md3-notify-windows-ci'
-            'Authorization' = "Bearer $env:GITHUB_TOKEN"
+            'Authorization' = "Bearer $env:GH_TOKEN"
             'Accept' = 'application/vnd.github+json'
           }
           $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/syncthing/syncthing/releases/latest' -Headers $headers
