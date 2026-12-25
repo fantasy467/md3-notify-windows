@@ -10,7 +10,7 @@
 ;   syncthing\syncthing.exe、syncthing\LICENSE.txt（AUTHORS.txt 可选）
 ; 其他资源（图标 / 默认提示音）从仓库根目录读取。
 #ifndef MyAppVersion
-  #define MyAppVersion "0.5.5"
+  #define MyAppVersion "2.0.0"
 #endif
 #ifndef MyAppEdition
   #define MyAppEdition "Full"
@@ -70,7 +70,7 @@ Source: "app_icon_hidden.ico"; DestDir: "{app}"; Flags: ignoreversion skipifsour
 Source: "pixel_warm_soft.wav"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "md3_config.example.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "README.rust.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 #if IncludeBundledTools
 Source: "scrcpy\*"; DestDir: "{app}\scrcpy"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "syncthing\syncthing.exe"; DestDir: "{app}"; Flags: ignoreversion

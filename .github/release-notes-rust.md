@@ -1,29 +1,118 @@
-# MD3 Notify (Rust) v__VERSION__
+# MD3 Notify __VERSION__ — 纯原生 Rust 重写（2.0）
 
-纯原生 Rust + Slint 1.19.1 + windows-rs 的 Windows 通知、手机投屏与文件工具；不使用 WebView2、Electron、Tauri 或 Qt。
+这是 MD3 Notify 发布以来最大的一次升级：整个应用从 **PowerShell 5.1 + WPF** 彻底重写为 **纯原生 Rust + Slint 1.19.1 + windows-rs**。2.0 不是旧脚本的补丁版本，而是一次架构级重生——不依赖 PowerShell、WPF、WebView2、Tauri、Electron 或 Qt，启动更快、常驻更轻、界面与交互全面对齐 Material Design 3 Expressive（MD3E）。
+
+## 为什么这次重写意义重大
+
+- **彻底摆脱 PowerShell / WPF 运行时**：不再需要启动 PowerShell、加载 WPF 程序集或解析庞大的 `.ps1` 脚本；安装包里只有一个原生 `md3-notify.exe`（约14MB）和图标/提示音等资源。
+- **纯原生 Rust 架构**：单一 bin 可执行文件，核心功能拆分为独立模块：`clipboard_watch`（剪贴板事件）、`notif_watch`（WinRT 通知）、`folder_watch`（目录监控）、`scrcpy`（多设备投屏）、`send_to_phone`（KDE Connect 发送）、`syncthing` / `sunshine`（外部工具托管）、`shutdown`（定时关机）、`system_font`（系统字体）、`theme`（主题与 Win32 窗口增强）。
+- **原生 Win32 / WinRT / COM / DirectWrite**：窗口置顶与无焦点浮层、任务栏隐藏、DWM 原生圆角、WinRT 通知监听、剪贴板监听、目录监控、全局热键、DirectWrite 字体解析全部直接调用 Windows API；后台进程统一 `CREATE_NO_WINDOW`，不再闪黑框。
+- **低内存与按需加载**：设置、通知历史、剪贴板编辑、关机胶囊全部按需创建、关闭销毁，**没有任何启动预热窗口**；设置/历史/编辑关闭及卡片清空后调用 `SetProcessWorkingSetSize(-1, -1)` 释放冷工作集；常驻内存目标10–35MB。
+- **原生 MD3E 界面与动效**：颜色、圆角、间距、字阶、StateLayer、阴影与 Motion 曲线集中在 `ui/theme/tokens.slint`；Slint 原生 `animate` 完成通知弹出/退出/让位、Tabs 指示条滑动、Switch、Copy 勾选等动画，不再逐帧移动多个顶层窗口。
+- **完整源码可维护**：Slint 组件集中在 `ui/components/`，主题 Token 集中在 `ui/theme/`，业务逻辑在 `src/`；CI 使用 `windows-latest` 保持0编译警告。
 
 ## 安装包（完整版 / 精简版）
 
 | 版本 | 文件 | 内置第三方工具 |
 | --- | --- | --- |
-| 完整版 | `MD3Notify-Rust-Full-Setup-v__VERSION__.exe` | scrcpy __SCRCPY_VERSION__ + Syncthing __SYNCTHING_VERSION__（开箱即用） |
-| 精简版 | `MD3Notify-Rust-Slim-Setup-v__VERSION__.exe` | 不集成；自动查找本机已安装的 scrcpy / Syncthing |
+| 完整版 Full | `MD3Notify-Rust-Full-Setup-v__VERSION__.exe` | 最新官方 scrcpy __SCRCPY_VERSION__（win64 便携版）+ Syncthing __SYNCTHING_VERSION__（windows-amd64），开箱即用 |
+| 精简版 Slim | `MD3Notify-Rust-Slim-Setup-v__VERSION__.exe` | 不集成第三方工具；自动查找本机已安装的 scrcpy / Syncthing，也可在设置中指定路径 |
 
-- 完整版安装到 `%LOCALAPPDATA%\MD3Notify`，内置 `scrcpy\scrcpy.exe` 与 `syncthing.exe`，托盘「外部工具 ▸ Syncthing / Sunshine」和「打开手机投屏」可直接使用。
-- 精简版不附带第三方二进制，程序按「程序目录 → PATH → 常见位置」查找本机 scrcpy / Syncthing，也可在设置中手动指定路径。
-- 两个版本共用同一 AppId 与安装目录，可覆盖升级或相互切换；从完整版换装精简版时会自动清理内置的 scrcpy / Syncthing。
-- 升级前会自动结束 `md3-notify.exe`、`scrcpy.exe`、`adb.exe`、`syncthing.exe`，避免文件占用；不会删除同目录已有的 `md3_config.json`。
-- 校验文件：`SHA256SUMS.txt`。第三方许可见安装目录 `scrcpy\LICENSE.txt` 与 `licenses\Syncthing-LICENSE.txt`。
+- 默认安装到 `%LOCALAPPDATA%\MD3Notify`，无需管理员权限，简体中文 Inno Setup 向导。
+- **完整版**把 scrcpy 放到 `{app}\scrcpy\`（含 `scrcpy.exe`、`scrcpy-server`、`adb.exe` 与全部 DLL），把 `syncthing.exe` 放到 `{app}\syncthing.exe`，并附带 `scrcpy\LICENSE.txt`、`licenses\Syncthing-LICENSE.txt` 等第三方许可。
+- **精简版**不附带任何第三方二进制，适合已经安装 scrcpy / Syncthing，或只需要通知、剪贴板、历史与定时关机的用户。
+- 两个版本共用同一 AppId 与安装目录，可直接覆盖升级或互相切换；从完整版换装精简版时会自动清理内置的 `scrcpy\` 与 `syncthing.exe`。
+- 覆盖升级前自动结束 `md3-notify.exe`、`scrcpy.exe`、`adb.exe`、`syncthing.exe`，避免文件占用；同目录已有 `md3_config.json`、`notify_history.json` 不会删除。
+- 发布附带 `SHA256SUMS.txt`；CI 在发布前执行静默安装冒烟测试，验证完整版内容齐全、精简版覆盖完整版后清理干净。
 
-## 主要功能
+## 从 1.x PowerShell 版升级
 
-- 原生 MD3E 界面：单窗口 Toast 堆叠动画、5 标签页设置窗口、按需通知历史窗口、剪贴板编辑窗、关机倒计时悬浮胶囊。
-- 剪贴板事件监听、WinRT 系统通知监听、文件夹监控（PixPin 等临时文件去重）。
-- 多设备 scrcpy 独立实例同时投屏与位置记忆、全局热键显隐、托盘按设备启动投屏。
-- Syncthing / Sunshine 轻量托管（外部工具菜单）、零黑框「发送到手机」异步进度卡片。
-- 跟随系统界面字体（兼容 noMeiryoUI，DirectWrite GDI Interop 解析字体族名与字重）。
+1. 先退出并卸载旧版 **MD3 Notify for Windows（1.x PowerShell 版）**，避免旧脚本托盘与 2.0 托盘同时常驻。
+2. 安装 2.0 完整版或精简版；默认安装目录仍为 `%LOCALAPPDATA%\MD3Notify`。
+3. 旧版 `md3_config.json` 与 `notify_history.json` 保持兼容，可直接继续使用；`_说明_*` 注释键与未知字段会保留。旧版 `.ps1`、`.vbs`、字体文件不再需要。
+4. 旧版 1.x 的 AppId 与 2.0 不同；若两个版本同时存在，Windows「设置 → 应用」里会显示两个卸载项，建议卸载旧版。
+
+## 2.0 核心功能一览
+
+### 1) MD3E 原生界面与通知卡片
+
+- 纯白无框悬浮卡片（Light `#FFFFFF` / Dark `#211F26`），无1px外框与分隔线，单层极轻阴影；卡片基准宽 `360px`，高度随标题和最多2行正文自动撑开。
+- **单窗口通知栈**：全部活动卡片由同一个透明无边框顶层窗口承载，竖向等距排列（间距8px），由 Slint 原生动画完成弹出、退出与让位，不逐帧 `SetWindowPos`。
+- **悬停交互**：悬停暂停倒计时、阴影平滑增强、右上角 `×` 渐显；同类状态卡片支持 `replace_key` 原地平滑过渡（如投屏显示/隐藏、发送中→成功/失败）。
+- **点击动作**：文件夹卡片定位并选中文件，剪贴板卡片写回完整正文并抑制重复通知，通知卡片优先唤起来源应用或已有投屏窗口；`×` 仅关闭卡片。
+- **绝不进任务栏 / Alt+Tab**：Toast 与关机胶囊绑定隐藏 owner 窗口，设置 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，配合 `ITaskbarList::DeleteTab` 与 `SW_SHOWNOACTIVATE`，不抢输入焦点。
+- **多屏与 DPI 防裁切**：显示前读取目标显示器 `rcWork` 工作区并按 DPI 钳制位置。
+- 自动跟随 Windows 浅色/深色主题；内置 `pixel_warm_soft.wav`，其它通知/剪贴板提示音独立开关、可自定义 `.wav`、托盘一键静音。
+
+### 2) 通知来源与历史
+
+- **剪贴板监听**：隐藏消息窗口 + `AddClipboardFormatListener` 事件驱动，忽略空文本与连续重复内容。
+- **WinRT 系统通知**：`UserNotificationListener` 后台线程监听，按 `WatchedApps` 同时匹配 `DisplayName` 与 `AppUserModelId`（内置 KDE Connect / Telegram / AyuGram / SyncTrayzor）；权限或异常会提示并记录日志。
+- **文件夹监控**：`ReadDirectoryChangesW` 监控新增文件，过滤 `.tmp` / `.crdownload` / `.part` / `.syncthing.*` / `~$*`，识别 PixPin 等临时随机后缀（如 `foo.png.RSqJxM`）并延迟250ms确认，避免一张截图弹两条通知。
+- **通知历史窗口**：按需创建、关闭销毁；顶部整块可点击搜索框（`Esc`/空白失焦）；严格3列列表（图标 / 弹性文本 / 右对齐 Copy 按钮）；点击复制正文、文件夹定位文件；记住窗口位置大小并钳制在工作区；默认历史上限50条。
+- **剪贴板编辑窗**：启动后预创建隐藏实例实现秒开并强制前台聚焦；多行编辑、`Ctrl+Enter` 保存并复制、`Esc` 取消、**保存为 TXT**、记住窗口大小。
+- 托盘「通知」子菜单实时切换：暂停剪贴板通知、暂停其它通知、静音提示音、测试其它通知、测试发送文件动画，全部立即生效并写入配置。
+
+### 3) scrcpy 多设备投屏
+
+- **真正的多实例并存**：按 serial 维护独立 `scrcpy.exe` 实例，新设备不再踢掉正在投屏的另一台；点击已运行设备则恢复/置顶；退出主程序统一清理全部托管子进程。
+- **托盘「投屏指定设备」**：后台异步执行 `adb devices -l`，列出 USB/无线设备与主力机标记；无设备显示禁用占位项。
+- **连接时自动投屏**、**左键托盘 / 全局热键（默认 `Alt+.`）秒显秒隐**不断连、隐藏态切换绿色图标 `app_icon_hidden.ico`。
+- **按设备记住投屏窗口位置**（`ScrcpyWindowPositions`），下次启动自动带上 `--window-x/--window-y`。
+- **稳健冷启动**：`-s <serial>` 独立参数、`ScrcpyArgs` 正确拆分、`current_dir` 为 scrcpy 目录；捕获 `stderr`，启动3秒内非0退出立即弹错误卡片显示关键报错行。
+- 设置页支持渲染驱动（`--render-driver`）下拉、`--video-bit-rate`（单位提示如 `15M`）、编码器、音频、最大尺寸/帧率、键鼠与窗口参数等；纯空格窗口标题也可生效。
+- 完整版内置最新官方 scrcpy；精简版自动查找本机 scrcpy。
+
+### 4) 零黑框「发送到手机」
+
+- 原生 Rust 调用 `kdeconnect-cli`（UTF-8 + `CREATE_NO_WINDOW`），彻底替代会闪黑框的 `.bat`。
+- 资源管理器右键 **发送到 → 发送到手机** 调用 `md3-notify.exe --send <file>`。
+- 发送瞬间立即弹出常驻 MD3E 形变加载卡片（文件名+大小），后台线程执行发送；完成后同一卡片原地过渡为绿色成功卡片或红色错误卡片，不伪造进度百分比。
+- 设置页「KDE Connect」设备下拉切换到该页时才异步懒加载，兼容 Store 版 `WindowsApps` 路径。
+
+### 5) 外部工具：Syncthing / Sunshine
+
+- 托盘新增统一 `外部工具` 子菜单，集中管理 Syncthing 与 Sunshine。
+- **Syncthing**：静默启动/关闭本地现有 `syncthing.exe`（`--no-browser --no-console` + `CREATE_NO_WINDOW`），沿用原有配置目录与设备配对；支持启动/停止、打开 Web 控制台；Web 未就绪时先尝试拉起并等待端口，失败弹出明确错误卡片；退出时优先 REST API 优雅关闭；自动查找程序目录、PATH、SyncTrayzor 常见目录；完整版已内置 Syncthing。
+- **Sunshine**：探测 `SunshineService` 状态（运行中/已停止/已暂停/切换中/未安装/未知），支持打开 Web 控制台与启动/停止/重启服务；仅点击服务控制时通过 `ShellExecuteW("runas")` 提权，主程序不常驻管理员权限。
+
+### 6) 定时关机与倒计时悬浮胶囊
+
+- 托盘「定时关机」子菜单：1 / 5 / 15 / 30分钟、1 / 2小时、立即关机（带确认框）、取消关机。
+- 可拖动无边框悬浮胶囊实时显示倒计时并带取消按钮；托盘菜单标题同步剩余时间；最后60秒弹出提醒卡片；退出/重启/取消时清理干净，不遗留系统关机计划。
+
+### 7) 5标签页 MD3 设置窗口
+
+- 按需创建、关闭销毁；支持拖动边缘缩放并记住大小；底部「取消 / 应用（生效不关窗）/ 保存（生效并关闭）」。
+- `投屏` / `画质与控制` / `通知卡片` / `应用与跳转` / `KDE Connect` 5个标签页覆盖全部配置；监控目录多行输入框自动增高并支持原生文件夹选择框；ADB 设备自动刷新；开机自启与托盘双向同步。
+
+### 8) 跟随系统界面字体（兼容 noMeiryoUI）
+
+- 默认关闭，开启后重启生效；读取完整 `LOGFONTW`，首选 DirectWrite 官方 `IDWriteGdiInterop::CreateFontFromLOGFONT` 解析族名与 `GetWeight()`，失败时才遍历系统字体比对 `FULL_NAME` / `WIN32_FAMILY_NAMES + WIN32_SUBFAMILY_NAMES` / 去后缀家族名。
+- 同时注入 `resolved_family` 与 `resolved_weight`：优先 `en-US` 族名，字重>400时普通界面文本按 `max(原MD3E字重, 系统字重)` 抬升；图标矢量 Path 不受影响。
+- 每次启动在 `md3_config.json` 同级写入 `system_font.log`，含 `raw_logfont_face`、`raw_lf_weight`、`matched_en_us`、`matched_localized`、`resolved_family`、`resolved_weight`、`resolve_method`、`fallback_used`、`reason`、`font_source`，便于核对字体是否真正命中。
+
+## 相比 1.x 的行为与兼容说明
+
+- **配置与历史文件兼容**：字段缺失自动使用默认值；`HistoryMaxItems` 默认50（可在设置调整）；旧配置里 `SyncTrayzorFolder` 等键继续保留。
+- **不再包含 PowerShell 脚本与 WPF 字体资源**：程序为标准原生 Windows x64 可执行文件，内置图标与默认提示音；完整版额外内嵌 scrcpy 与 Syncthing。
+- **安装目录不变**：仍为 `%LOCALAPPDATA%\MD3Notify`，但 2.0 使用独立 AppId，升级前建议先卸载旧版。
+- **仅完整版集成第三方工具**：精简版需要本机已有 scrcpy / Syncthing，或安装后自行在设置中指定路径；未安装时通知、剪贴板、历史、发送到手机、定时关机等功能不受影响。
+- **软件渲染备用**：Slint 默认编入 femtovg 与 software 两种后端，设置环境变量 `SLINT_BACKEND=software` 可切换到软件渲染以节省 GPU 驱动常驻内存（RDP 会话会自动关闭阴影）。
 
 ## 系统要求
 
-- Windows 10 1809+ / Windows 11（x64）
-- 完整版已集成 scrcpy 与 Syncthing；精简版可按需自备，也可不安装（仅使用通知 / 剪贴板等功能）。
+- Windows 10 1809 及以上 / Windows 11（x64）
+- 发送到手机需安装 KDE Connect（`kdeconnect-cli`）
+- 完整版无需额外配置 scrcpy / Syncthing；精简版可按需自备
+
+## 校验
+
+下载后可使用 `SHA256SUMS.txt` 校验两个安装包的 SHA-256：
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\MD3Notify-Rust-Full-Setup-v__VERSION__.exe
+Get-FileHash -Algorithm SHA256 .\MD3Notify-Rust-Slim-Setup-v__VERSION__.exe
+```
+
+完整使用说明、配置字段表与常见问题请阅读仓库 [README.md](https://github.com/fantasy467/md3-notify-windows/blob/v__VERSION__/README.md)（随安装包附带）及 [README.rust.md](https://github.com/fantasy467/md3-notify-windows/blob/v__VERSION__/README.rust.md) 开发记录。

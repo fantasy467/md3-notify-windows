@@ -1,105 +1,205 @@
-# MD3 Notify for Windows
+# MD3 Notify 2.0
 
 English | [简体中文](README.md)
 
-A lightweight **Material Design 3** notification, clipboard, and phone-mirroring suite for Windows built with **PowerShell 5.1 + WPF**. It brings smooth stacked toast cards, a virtualized notification & clipboard history, multi-app notification takeover (KDE Connect / Telegram / SyncTrayzor), a minimal clipboard editor, right-click file sending to Android, and built-in **`scrcpy` mirroring with a tabbed settings UI**.
+**A Windows Material Design 3 notification, clipboard, phone-mirroring and cross-device productivity tool — completely rewritten in native Rust.**
 
-## Preview
+MD3 Notify 2.0 replaces the PowerShell 5.1 + WPF implementation with a ground-up **Rust + Slint 1.19.1 + windows-rs** rewrite. It ships as a single native executable with no WebView2, Tauri, Electron or Qt runtime, starts quickly and targets 10–35 MB resident memory while calling Windows APIs directly.
 
-| Phone notification card | Clipboard editor | MD3 notification history | Tray context menu |
-| :---: | :---: | :---: | :---: |
-| <img src="screenshots/notification-card.png" alt="Phone notification card" width="250"> | <img src="screenshots/clipboard-editor.png" alt="Clipboard editor" width="200"> | <img src="screenshots/notification-history.png" alt="MD3 notification history" width="170"> | <img src="screenshots/tray-menu.png" alt="Tray context menu" width="120"> |
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#requirements)
+[![Rust](https://img.shields.io/badge/Rust-native-000000?logo=rust&logoColor=white)](#why-a-native-rust-rewrite)
+[![Slint](https://img.shields.io/badge/UI-Slint%201.19.1-2379F4)](#why-a-native-rust-rewrite)
+[![Material Design 3](https://img.shields.io/badge/Material-Design%203-6750A4)](#md3e-ui-and-toast-cards)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/fantasy467/md3-notify-windows?label=release)](https://github.com/fantasy467/md3-notify-windows/releases)
 
-### Settings Window (5 Tabs)
+> Pair with the [Shizuku Edition of KDE Connect for Android](https://github.com/fantasy467/kdeconnect-android-shizuku) for background clipboard sync on Android 10+; the desktop side uses the [official KDE Connect for Windows](https://github.com/KDE/kdeconnect-kde).
 
-| Mirroring | Video & Control | Notification Cards | Apps & Actions |
-| :---: | :---: | :---: | :---: |
-| <img src="screenshots/settings-mirroring.png" alt="Settings · Mirroring" width="190"> | <img src="screenshots/settings-video-control.png" alt="Settings · Video & Control" width="190"> | <img src="screenshots/settings-notification-cards.png" alt="Settings · Notification Cards" width="190"> | <img src="screenshots/settings-apps-actions.png" alt="Settings · Apps & Actions" width="190"> |
+## Download and install
 
-## Highlights
+Download the latest installer from [Releases](https://github.com/fantasy467/md3-notify-windows/releases). Starting with 2.0, every public release publishes two Inno Setup `.exe` installers:
 
-### 1. Material Design 3 Toast Cards
-- **Automatic Light / Dark Theme**: Follows Windows `AppsUseLightTheme` with unified Surface Container palettes, `Roboto` typography, and `Material Symbols Rounded` icons (with automatic vector-path fallback).
-- **Crisp High-DPI Rendering**: Per-Monitor V2 DPI aware, using `TextFormattingMode="Ideal"`, `ClearType`, and `UseLayoutRounding="True"`, inheriting Windows system message fonts (fully compatible with **noMeiryoUI** and Emoji fallback).
-- **Smooth Card Stacking**: Supports `BottomRight`, `TopRight`, and `TopCenter` placement (up to 5 simultaneous cards), pushing older cards smoothly with `CubicEase EaseOut`. Hover pauses auto-dismiss; clicking triggers the relevant app action.
-- **Gentle Notification Sound**: Bundles `pixel_warm_soft.wav` with per-type toggles and one-click mute from the tray.
-
-### 2. Fast Virtualized History Window (Left-Click Tray Icon)
-- **Native UI Virtualization**: Powered by a compiled C# view model (`Md3HistoryCardVm`), WPF `ListBox` with `VirtualizingStackPanel` recycling, and a compiled XAML `DataTemplate` for smooth tab switching and low memory usage.
-- **Window Reuse & Idle Pre-Warm**: Closing hides (`Hide()`) the window instead of destroying it, and a one-shot idle pre-warm 1.5s after launch makes even the first open feel instant.
-- **Dynamic Auto-Wrapping Filter Chips**: Uses a `WrapPanel` of pill chips with tabular numerals (`tnum`). Besides `All`, `Phone Notifications`, and `Clipboard`, dedicated filter groups are automatically created for apps in `WatchedApps` (`Telegram` and `SyncTrayzor` built in).
-- **MD3E 3-Slot Compact Cards**: Leading type icon, full-width content (redundant clipboard label hidden), right-aligned compact timestamp (`HH:mm` today / `MM-dd HH:mm` earlier), and a copy icon button. **Click anywhere on a card to edit**.
-- **Local Persistence**: Saved in `notify_history.json` (200 items max by default, optional `Source` field, backward-compatible with older records).
-
-### 3. Minimal Clipboard Editor
-- Clean 3-row layout: source header with **Save as TXT** / **Done** actions, rounded editor box, and footer with character count and shortcut hints.
-- `Ctrl+Enter` / **Done** writes back to clipboard, `Esc` cancels, and window size is remembered in `editor_state.json`.
-
-### 4. Multi-App Notification Takeover & Smart Actions
-- **KDE Connect**: Captures phone notifications from Windows Action Center; clicking opens/focuses your primary phone's `scrcpy` window.
-- **Telegram / AyuGram**: Grouped under `Telegram`; clicking restores or launches the desktop client (supports `TelegramExePath` and `tg://` fallback).
-- **SyncTrayzor**: Grouped under `SyncTrayzor`; clicking opens your sync folder directly (default `E:\截图`, customizable via `SyncTrayzorFolder`; leave empty to open the app instead).
-- **Extensible**: Add any Windows toast display name to `WatchedApps` in `md3_config.json` to capture, group, and click-to-focus it automatically.
-
-### 5. Integrated `scrcpy` Mirroring & Settings UI
-- **Auto-Bundled Portable Sidecar**: GitHub Actions automatically fetches the latest `Genymobile/scrcpy` Windows 64-bit release into `scrcpy\` inside the installer. `Resolve-ScrcpyExe` checks the bundled folder first before falling back to `ScrcpyExePath`, `PATH`, or `WinGet`.
-- **Primary Phone & Multi-Device Control**: Pick a **Primary Phone** (`ScrcpySerial`). Once set, **Open Phone Mirroring**, notification clicks, and **Auto-Open on Connect** only launch/focus your primary phone; secondary devices (e.g., a test phone) can be opened individually from the tray **Mirror Specific Device ▸** submenu.
-- **Auto-Open on Connect**: Checks connected `adb` devices 2.5s after launch and polls every 5s. Manually closed windows stay closed until the device disconnects and reconnects.
-- **3-Tab MD3 `scrcpy` Settings Window**: Configure everything visually with live persistence to `md3_config.json` and a **Save & Restart Mirroring** action:
-  - **General & Window**: Primary phone, auto-open, `--turn-screen-off`, `--stay-awake`, `--power-off-on-close`, `--always-on-top`, `--window-borderless` (off by default on Windows), `--fullscreen`, `--disable-screensaver`, `--show-touches`, window height (default `1080`), window title.
-  - **Video & Audio**: `--no-audio` (on by default), `--audio-dup`, audio source, `--max-size`, `--max-fps`, `--video-bit-rate`, video codec (H.264 / H.265 / AV1), rotation.
-  - **Control & Advanced**: `--no-clipboard-autosync` (on by default so KDE Connect handles clipboard sync cleanly), `--no-control`, `--no-mouse-hover`, `--no-power-on`, keyboard/mouse mode (`sdk` / `uhid` / `aoa` / `disabled`), shortcut modifier, and freeform extra args.
-
-### 6. KDE Connect File Sharing & Reliability
-- **Send to → Send to Phone**: Right-click any file to send via KDE Connect with an MD3 progress card, offline check, and multi-device picker.
-- **Truly Hidden Startup**: Launched via `wscript.exe` + `run_hidden.vbs` to prevent Windows Terminal flash windows.
-- **Crash Guard & Logging**: Global WPF `DispatcherUnhandledException` and `AppDomain.UnhandledException` handlers log stack traces to `crash.log`, and `scrcpy` launch/exit logs are written to `scrcpy_error.log`.
-
-## Requirements
-
-- Windows 10 / 11 (uses built-in **PowerShell 5.1 + WPF**, no extra runtime needed)
-- *Optional*:
-  - **KDE Connect** for phone notifications, cross-device clipboard, and right-click file sharing
-  - **USB / Wireless Debugging** authorized on Android for `scrcpy` mirroring
-
-## Installation
-
-### Option 1: Installer (Recommended)
-Download the latest `MD3Notify-Setup-vX.Y.exe` from [Releases](https://github.com/fantasy467/md3-notify-windows/releases):
-- Installs to `%LOCALAPPDATA%\MD3Notify` (**no admin rights required**).
-- Automatically bundles `MaterialSymbolsRounded.ttf` and the latest `scrcpy`.
-- Upgrading stops the previous instance first and preserves `md3_config.json`, `notify_history.json`, and `editor_state.json`.
-- Configures autostart and the **Send to Phone** context menu entry; uninstall anytime from Windows **Settings → Apps**.
-
-### Option 2: Portable Script
-1. Extract to a fixed folder (e.g., `D:\MD3Notify`).
-2. Double-click **`一键安装.bat`** (later, double-click `run_hidden.vbs` or use **Restart Script** from the tray).
-
-## Configuration (`md3_config.json`)
-
-| Key | Description | Default |
+| Edition | Installer | Description |
 | --- | --- | --- |
-| `CardPosition` | `BottomRight` / `TopRight` / `TopCenter` | `"BottomRight"` |
-| `TopOffsetPx` | Top margin in pixels for top positions | `42` |
-| `EdgeOffsetPx` | Edge offset in pixels | `6` |
-| `ClipDisplayMs` | Clipboard toast duration (ms) | `1500` |
-| `NotifDisplayMs` | Notification toast duration (ms) | `3000` |
-| `SendSuccessMs` | File-send success card duration (ms) | `2600` |
-| `CornerRadius` | Card corner radius | `20` |
-| `NotifSoundEnabled` | Enable sound for phone notifications | `true` |
-| `ClipSoundEnabled` | Enable sound for clipboard updates | `false` |
-| `NotifSoundFile` | Relative filename or full `.wav` path | `"pixel_warm_soft.wav"` |
-| `DeviceId` | Default KDE Connect device ID (optional) | `""` |
-| `DeviceLabel` | Display label shown during file send | `"My Phone"` |
-| `WatchedApps` | Toast display names captured and auto-grouped | `["KDE Connect", "AyuGram", "Telegram", "SyncTrayzor"]` |
-| `TelegramExePath` | Optional custom path for Telegram / AyuGram | `""` |
-| `SyncTrayzorFolder` | Folder opened when clicking SyncTrayzor toasts | `"E:\\截图"` |
-| `PhoneScrcpyEnabled` | Enable `scrcpy` integration | `true` |
-| `AutoOpenScrcpy` | Automatically launch mirroring on ADB connect | `true` |
-| `ScrcpyExePath` | Optional custom `scrcpy.exe` path | `""` |
-| `ScrcpySerial` | Primary phone serial or `IP:port` | `""` |
-| `ScrcpyArgs` | Default `scrcpy` CLI arguments | `"--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080"` |
+| Full | `MD3Notify-Rust-Full-Setup-v2.0.0.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
+| Slim | `MD3Notify-Rust-Slim-Setup-v2.0.0.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
+
+- Installs to `%LOCALAPPDATA%\MD3Notify` by default, no administrator rights required, Simplified Chinese setup wizard.
+- Both editions share the same AppId and install directory, so they upgrade and switch in place. Installing Slim over Full automatically removes the bundled `scrcpy\` folder and `syncthing.exe`.
+- The installer terminates running `md3-notify.exe`, `scrcpy.exe`, `adb.exe` and `syncthing.exe` before overwriting files, and keeps existing `md3_config.json` / `notify_history.json` data.
+- Creates Start Menu and Explorer **Send to → 发送到手机 (Send to phone)** shortcuts automatically.
+- Releases include `SHA256SUMS.txt`; third-party licenses are installed under `scrcpy\LICENSE.txt` and `licenses\Syncthing-LICENSE.txt` in the Full edition.
+
+### Upgrading from 1.x (PowerShell version)
+
+- 1.x was built on PowerShell + WPF; 2.0 is a separate native Rust application. **Exit and uninstall the old 1.x version before installing 2.0** so two tray processes do not run at once.
+- Configuration and history stay compatible: `md3_config.json` uses `#[serde(default)]` and preserves unknown keys including `_说明_*` comments; `notify_history.json` keeps the same record layout.
+- Old `.ps1`, `.vbs` and bundled font files are no longer needed. 2.0 ships only the native `md3-notify.exe`, icons, sound and docs (plus scrcpy / Syncthing in the Full edition).
+
+### Requirements
+
+- Windows 10 1809+ / Windows 11 (x64)
+- KDE Connect (`kdeconnect-cli`) for Send to phone
+- Full edition already bundles scrcpy and Syncthing; Slim edition works without them for notifications, clipboard, history and shutdown timer
+
+## Why a native Rust rewrite
+
+2.0 is a complete rewrite, not a patch on the old PowerShell script:
+
+- **No managed or web runtime**: no PowerShell startup cost, WPF stack, WebView2, Electron, Tauri or Qt. The release contains one native `md3-notify.exe` (about 14 MB) plus icons and audio assets.
+- **Event driven**: clipboard updates use a hidden message window + `AddClipboardFormatListener` receiving `WM_CLIPBOARDUPDATE`; system notifications use WinRT `UserNotificationListener` on a background thread; folder monitoring uses `ReadDirectoryChangesW`; the global hotkey uses `RegisterHotKey` — no busy polling.
+- **On-demand native windows**: Settings, History, Clipboard Editor and Shutdown Pill are native Slint windows with zero startup pre-warm. Settings/History/Editor are destroyed on close and release working set; once all toast cards are dismissed `SetProcessWorkingSetSize(-1, -1)` trims cold memory.
+- **Direct Windows integration**: topmost no-activate overlays with `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, hidden owner window + `ITaskbarList::DeleteTab` (never shown in taskbar or Alt+Tab), DWM rounded corners, WinRT, COM and DirectWrite via `windows-rs`; all background process launches use `CREATE_NO_WINDOW` so no console windows flash.
+- **Native MD3E design system**: colors, shapes, spacing, type scale, state layers, elevation and motion curves live in `ui/theme/tokens.slint`; Slint native `animate` handles enter/exit transitions, tab indicator, switches and copy confirmation, while one transparent top-level `ToastStackWindow` hosts all toasts without per-frame `SetWindowPos` calls.
+- **Theme and fonts**: follows Windows light/dark mode; optional system UI font following (noMeiryoUI compatible) parses the full `LOGFONTW` family and weight via DirectWrite GDI Interop.
+- **Maintainable single binary**: separate Rust modules (`clipboard_watch`, `notif_watch`, `folder_watch`, `scrcpy`, `send_to_phone`, `syncthing`, `sunshine`, `shutdown`, `system_font`) and reusable Slint components under `ui/components/`; detailed development notes are in [README.rust.md](README.rust.md).
+
+## Features
+
+### MD3E UI and toast cards
+
+- **Frameless pure-white cards**: `#FFFFFF` in Light mode and `#211F26` in Dark mode, no outer border or dividers, only a light single-layer shadow; card width baseline `360px`, height auto-expands for title and up to two lines of body text.
+- **Single-window toast stack**: every active card lives in one transparent frameless top-level window, stacked vertically with `8px` gaps. Enter (`opacity + y`), exit (`opacity + x`) and shifting animations run natively inside Slint — no per-frame window moves.
+- **Hover behavior**: hovering the card area pauses auto-dismiss countdowns, animates shadow to the hover elevation and fades in the top-right `×`; leaving resumes countdowns.
+- **In-place state replacement**: cards with a `replace_key` (scrcpy shown/hidden, send progress → success/error) cross-fade content and reset the timer instead of piling up duplicates.
+- **Click actions**: `folder` cards reveal the file with `explorer.exe /select` (or open its parent if moved); `clip` cards write the full text back to the clipboard without re-triggering a toast; `notif` cards focus the source app or an existing mirroring window; `×` only closes the card.
+- **Never in taskbar / Alt+Tab**: toasts and the shutdown pill bind to an invisible owner window, set `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, call `ITaskbarList::DeleteTab` and show with `SW_SHOWNOACTIVATE`, so they never steal focus.
+- **Edge-aware placement**: reads the target monitor's `rcWork` work area and clamps/scales by DPI before showing, so multi-monitor, negative coordinates and taskbar edges never clip cards.
+- **Notification sounds**: bundles `pixel_warm_soft.wav`; independent toggles for other notifications and clipboard, custom `.wav` or system default sound, and tray mute.
+- **Automatic light/dark theme**: reads Windows `AppsUseLightTheme` and refreshes periodically.
+
+### Notification sources and history
+
+- **Clipboard watcher**: event-driven clipboard updates, ignores empty text and consecutive duplicates, shows cards and records history with `kind="clip"`; can be paused.
+- **WinRT notifications**: background `UserNotificationListener` receives new Windows notifications and filters `WatchedApps` case-insensitively against both `DisplayName` and `AppUserModelId` (KDE Connect / Telegram / AyuGram / SyncTrayzor built in). Permission or runtime failures surface once as a toast and log entry instead of failing silently.
+- **Folder watcher**: monitors folders (optionally recursive) for new files, filters `.tmp` / `.crdownload` / `.part` / `.syncthing.*` / `~$*`, recognizes temporary `media.ext.random` files such as `foo.png.RSqJxM` from PixPin and re-checks after 250 ms before notifying — preventing duplicate toasts for one screenshot.
+- **Pause / mute controls**: tray **通知 (Notifications)** submenu toggles Pause clipboard notifications, Pause other notifications, and Mute sounds immediately and persists them to config.
+- **Notification history window**: created on demand and destroyed on close; full-width clickable search box with `Esc` / blank-click blur; strict 3-column rows (fixed icon, stretchy text column, right-aligned Copy icon button); shows type/source/time/summary, clicking a clipboard/notification row copies full text, clicking a folder row reveals the file, remembers position and size clamped to the work area.
+- **Clipboard editor**: opens from clipboard cards or history rows; a hidden window instance is pre-created after startup so it appears instantly and is forced to the foreground; supports multi-line editing, `Ctrl+Enter` save & copy, `Esc` cancel, Cancel / Save & Copy buttons, **Save as TXT** via native dialog, and remembers window size.
+- **History limit**: `HistoryMaxItems`, default `50`, editable in Settings.
+
+### scrcpy phone mirroring
+
+- **True multi-device mirroring**: keeps a per-serial map of managed `scrcpy.exe` processes. Launching a second device never kills the first; clicking an already-running device restores and focuses its window; exiting MD3 Notify cleans up every managed child process.
+- **Mirror specific device**: tray submenu asynchronously runs `adb devices -l` in the background and lists connected USB/wireless devices with primary-phone marker; shows a disabled placeholder when none is connected.
+- **Auto-open on connect**: launches the primary phone automatically when a device is detected if enabled; tray check item syncs with config.
+- **Instant show/hide**: left-click tray icon or global hotkey (default `Alt+.`) finds the scrcpy window via `EnumWindows` and uses `ShowWindow` / `SetForegroundWindow` without disconnecting the session; tray icon switches to `app_icon_hidden.ico` while hidden.
+- **Per-device window positions**: records each device's window coordinates into `ScrcpyWindowPositions` and passes `--window-x/--window-y` on next launch when still inside the virtual screen.
+- **Robust cold start**: resolves `ScrcpyExePath` → app-dir `scrcpy\scrcpy.exe` → `PATH` → common locations; passes `["-s", serial]` as separate args when `ScrcpySerial` is set, splits `ScrcpyArgs` into individual args, sets `current_dir` to scrcpy's directory, and captures `stderr` to show a clear error card within 3 seconds if scrcpy exits non-zero.
+- **Tunable video and control**: Settings offers render driver (`--render-driver`) dropdown, `--video-bit-rate` with unit hint (e.g. `15M`), codec/audio/max size/fps/keyboard/mouse/window options; defaults are `--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080`.
+- **Bundled in Full edition**: installs the latest official win64 portable scrcpy into `{app}\scrcpy\` (`scrcpy.exe`, `scrcpy-server`, `adb.exe` and DLLs); Slim edition uses an existing local scrcpy.
+
+### Send to phone (KDE Connect)
+
+- Native Rust invokes `kdeconnect-cli` with UTF-8 pipes and `CREATE_NO_WINDOW`, replacing the old flashing `.bat`.
+- Explorer **Send to → 发送到手机** calls `md3-notify.exe --send <file>`.
+- Instantly shows a sticky MD3E morph-loading card with filename and size while a background thread shares the file; the same card transitions to a green success card or red error card — no fake percentage.
+- The KDE Connect tab lazily loads devices asynchronously only when opened (compatible with Store `WindowsApps` paths), with manual refresh, Device ID / display name and send-card duration settings.
+
+### External tools: Syncthing / Sunshine
+
+- Tray **外部工具 (External tools)** submenu groups third-party integrations: Syncthing and Sunshine.
+- **Syncthing**: does not reimplement sync; silently starts/stops the user's local `syncthing.exe` with `--no-browser --no-console` and `CREATE_NO_WINDOW`, preserving existing config directory and device pairings. Supports Start/Stop Syncthing and Open Syncthing console; opening the console starts Syncthing if needed and waits for the web port, showing a clear error card on failure; graceful shutdown via local REST API on exit with forced fallback.
+- Lookup order: `SyncthingExePath` → app-dir `syncthing.exe` → `PATH` → `%LOCALAPPDATA%\Syncthing`, SyncTrayzor locations, etc. Full edition bundles `syncthing.exe` in the app directory.
+- **Sunshine**: probes `SunshineService` state (running/stopped/paused/pending/not installed/unknown), opens its web console and starts/stops/restarts the service; elevation via `ShellExecuteW("runas")` only when a service control is clicked, so MD3 Notify stays non-admin.
+
+### Shutdown timer and countdown pill
+
+- Tray **定时关机 (Shutdown timer)** submenu: 1 / 5 / 15 / 30 minutes, 1 / 2 hours, Shut down now (with confirmation), Cancel shutdown.
+- Shows a frameless topmost draggable countdown pill with live time and Cancel button; tray menu title stays in sync; a reminder toast appears during the last 60 seconds.
+- The timer is managed by the app and calls `shutdown.exe /s /t 0` with `CREATE_NO_WINDOW` at zero; exiting/restarting/cancelling cleans up timers and UI and leaves no scheduled shutdown behind.
+
+### Settings window
+
+- Created on demand from tray **设置...** and destroyed on close for low memory — never pre-warmed.
+- Five tabs: **Mirroring**, **Video & Control**, **Notification Cards**, **Apps & Actions**, **KDE Connect**, covering every config option; resizable by window border and remembers window size.
+- Bottom actions: **Cancel**, **Apply** (save and take effect without closing), **Save** (save and close).
+- Includes primary serial + ADB device dropdown/refresh, auto-open, multi-device toggle, scrcpy/adb paths, common mirroring flags, render driver / bitrate hint, toast timings/sounds, history limit, watched apps, watched folders (native folder picker + auto-growing multiline path editor), Telegram/SyncTrayzor/Syncthing paths and web URL, Syncthing auto-start, KDE device selection, Follow system font, preview other notification and preview send-file animation, etc.
+- Changes persist to `md3_config.json`; auto-start state is synced both ways with the tray item (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
+
+### Tray menu and everyday behavior
+
+- Left-click toggles mirroring; right-click opens grouped menu:
+  - **Mirroring**: Open phone mirroring, Mirror specific device, Auto-open on connect
+  - **Notifications**: View notification history, Pause clipboard notifications, Pause other notifications, Mute sounds, Test other notification, Test send-file animation
+  - **Settings...**
+  - **External tools**: Syncthing, Sunshine
+  - **Shutdown timer**
+  - **System**: Start with Windows, Open install/config folder, Open config file, Restart app, Clear notification history
+  - **Exit**
+- Single instance; auto-start enabled by default and synchronized on launch; install/config folder and config file are directly reachable from the tray.
+- Tray and Settings share the same test notification / test send animation implementation so previews match real cards.
+- Custom scrcpy window title accepts spaces-only values and passes them as a separate argument (empty uses scrcpy default).
+
+### Follow system UI font (noMeiryoUI compatible)
+
+- Settings → Apps & Actions → Interface & Font → **Follow system UI font (noMeiryoUI compatible)**, disabled by default; toggling saves immediately and notes that **restart is required**.
+- When enabled, startup reads the full `LOGFONTW` from `SystemParametersInfoW(SPI_GETNONCLIENTMETRICS).lfMessageFont` and first resolves it with the official DirectWrite `IDWriteGdiInterop::CreateFontFromLOGFONT` (handles GDI full names with weight suffixes such as `Microsoft YaHei UI Semibold` or `鸿蒙黑体 SemiBold`). Only if that fails does it scan the system font collection by `FULL_NAME`, `WIN32_FAMILY_NAMES + WIN32_SUBFAMILY_NAMES`, and family names with style suffixes stripped.
+- Resolves both family and actual weight: prefers the `en-US` family name and lifts normal UI weights to at least `resolved_weight` via `max(original MD3E weight, system weight)` when `resolved_weight > 400`; vector Path icons are unaffected.
+- Overwrites `system_font.log` next to `md3_config.json` on each launch with `raw_logfont_face`, `raw_lf_weight`, `matched_en_us`, `matched_localized`, `resolved_family`, `resolved_weight`, `resolve_method`, `fallback_used`, `reason` and `font_source`.
+
+## Configuration and data files
+
+All data lives next to `md3-notify.exe` (by default `%LOCALAPPDATA%\MD3Notify` after installation):
+
+| File | Description |
+| --- | --- |
+| `md3_config.json` | Main configuration; preserves legacy fields and `_说明_*` comment keys, missing keys use defaults |
+| `notify_history.json` | Notification/clipboard/folder history, 50 items by default |
+| `system_font.log` | Startup system-font diagnostic log, overwritten each launch |
+| `pixel_warm_soft.wav` | Default notification sound, replaceable or configurable |
+
+Key configuration fields (Settings and `src/config.rs` are authoritative):
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `CardPosition` | `"BottomRight"` | Toast placement |
+| `ClipDisplayMs` | `1500` | Clipboard toast duration (ms) |
+| `NotifDisplayMs` | `3000` | Other notification toast duration (ms) |
+| `SendSuccessMs` | `2600` | Send success toast duration (ms) |
+| `MaxStackedToasts` | `5` | Maximum simultaneous cards |
+| `HistoryMaxItems` | `50` | History size limit |
+| `AutoStart` | `true` | Start with Windows (HKCU Run synced) |
+| `AutoOpenScrcpy` | `true` | Auto-open mirroring on connect |
+| `AllowMultiScrcpy` | `true` | Allow multiple devices at once |
+| `ScrcpySerial` | `""` | Primary device serial |
+| `ScrcpyArgs` | `"--turn-screen-off --stay-awake --no-audio --no-clipboard-autosync --window-height=1080"` | scrcpy arguments |
+| `ToggleHotkey` | `"Alt+."` | Global show/hide mirroring hotkey; empty disables |
+| `ScrcpyWindowPositions` | `{}` | Per-device saved scrcpy window positions |
+| `WatchFoldersEnabled` | `true` | Enable folder monitoring |
+| `WatchFolders` | `[]` | Monitored folders |
+| `WatchedApps` | `["KDE Connect","kdeconnect","AyuGram","Telegram","SyncTrayzor"]` | Apps whose system notifications are captured |
+| `SyncthingExePath` | `""` | Custom syncthing.exe path; empty auto-detects |
+| `SyncthingWebUrl` | `"http://127.0.0.1:8384"` | Syncthing web console URL |
+| `AutoStartSyncthing` | `false` | Start Syncthing on launch |
+| `FollowSystemFont` | `false` | Follow system UI font (restart required) |
+| `PauseClipboardNotifications` | `false` | Pause clipboard notifications |
+| `PauseOtherNotifications` | `false` | Pause other notifications |
+| `MuteNotificationSounds` | `false` | Mute notification sounds |
+
+## Build and release
+
+- Requirements: Windows + Rust stable; `cargo build --release` produces native `target\release\md3-notify.exe`.
+- Cross-check: `cargo check --offline --target x86_64-pc-windows-gnu` (kept at 0 warnings).
+- Slint UI lives in `ui/`, tokens and shared components under `ui/theme/` and `ui/components/`. Slint builds with femtovg by default and also bundles the software renderer (`SLINT_BACKEND=software` switches at runtime to save GPU driver memory).
+- `.github/workflows/build-rust.yml` builds on pushes to `feat/rust-rewrite` / `main` and uploads the `md3-notify-rust-windows-x64` artifact.
+- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.0.0`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
+- Full module notes, changelog and build switches are kept in [README.rust.md](README.rust.md).
+
+## Uninstall
+
+Uninstall **MD3 Notify (Rust)** from Windows **Settings → Apps** (shown as `MD3 Notify (Rust) 完整版` or `MD3 Notify (Rust) 精简版`). User configuration `md3_config.json` and `notify_history.json` are preserved by default; delete `%LOCALAPPDATA%\MD3Notify` manually if you want a clean removal.
+
+## FAQ
+
+- **Full or Slim?** Pick Full for an out-of-the-box setup with the latest scrcpy and Syncthing. Pick Slim if you already have scrcpy / Syncthing or only need notifications, clipboard, history and the shutdown timer.
+- **Files locked during upgrade?** The installer terminates `md3-notify.exe`, `scrcpy.exe`, `adb.exe` and `syncthing.exe` automatically. If another process still locks files, terminate it and retry.
+- **Both old PowerShell tray and 2.0 tray appear?** Exit and uninstall old 1.x first. 2.0 is an independent Rust application and reuses the existing config and history.
+- **scrcpy cold start fails?** Verify `ScrcpySerial` (or leave it empty for default device) and check the error toast containing the key stderr line, or configure `ScrcpyExePath` / `AdbPath` in Settings. With multiple ADB devices connected, set a primary serial or choose a device from tray **Mirror specific device**.
+- **Syncthing console won't open?** Make sure Full edition is installed or set `SyncthingExePath` in Settings. The app tries to launch Syncthing and waits for the web port, showing an explicit error toast if it fails.
+- **Enabled Follow system font but nothing changed?** Restart the app; check `config_follow_system_font`, `raw_logfont_face`, `resolved_family`, `resolved_weight` and `resolve_method` in `system_font.log` next to `md3_config.json`.
+- **Why do toasts not appear in taskbar / Alt+Tab?** By design: notification cards and the shutdown pill are no-activate tool overlays that avoid stealing taskbar space and input focus.
 
 ## License
 
-MIT
+MIT. scrcpy and Syncthing bundled with the Full edition remain under their respective open-source licenses (see `LICENSE.txt` files in the install directory).

@@ -1,8 +1,14 @@
-# md3-notify-rust（Phase 4 · MD3E 确定性换皮）
+# md3-notify-rust 开发与架构记录（v2.0.0）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
-该分支（`feat/rust-rewrite`）为 Rust 重写线；`main` 上的 PowerShell 脚本、`README.md`、`README.en.md`、`screenshots/` 与 `installer.iss` 保持原样不动。
+自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
+
+## v2.0.0（2026-12-26）：公开发布版
+
+- 版本号由 v0.5.5 直接提升至 **2.0.0**，作为彻底 Rust 重写后的首个公开大版本发布；安装包继续分为完整版 Full（集成最新 scrcpy / Syncthing）与精简版 Slim。
+- 面向用户的 `README.md` / `README.en.md` 彻底重写为 Rust 2.0 说明；删除旧界面截图目录与全部图片引用；安装包改为附带新版 `README.md`。
+- `.github/release-notes-rust.md` 重写为详细的 Rust 重写版发布说明，发布工作流按 `v2.0.0` 标签自动构建并发布公开 Release。
 
 ## v0.5.5（2026-12-26）：GDI Interop 解析 noMeiryoUI 全名 + 系统字重抬升
 
