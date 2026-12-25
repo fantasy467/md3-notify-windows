@@ -56,7 +56,7 @@ export struct SyncthingShareItem {
     selected: bool,
 }
 
-// 桌面紧凑设置窗口：默认 640x560（min 580x480），5 标签页、纯白无框极轻分组样式。
+// 桌面紧凑设置窗口：默认 640x560（min 580x480），6 标签页、纯白无框极轻分组样式。
 // 普通文本不写 font-family，统一由 Window.default-font-family: Theme.font-family 根入口继承。
 
 component FieldInput inherits MdTextField {
@@ -168,19 +168,20 @@ component GroupBox inherits VerticalLayout {
 component LeftLabelColumn inherits Rectangle {
     in property <string> title;
     in property <string> subtitle: "";
-    width: 112px;
+    // 160px 固定标签列：容纳 Syncthing / 路径等长说明，避免设置行副文案频繁被省略号截断
+    width: 160px;
     height: 44px;
     background: transparent;
 
     VerticalLayout {
         x: 0px;
         y: 0px;
-        width: 112px;
+        width: 160px;
         height: root.height;
         alignment: center;
         spacing: 1px;
-        LabelText { text: root.title; width: 112px; }
-        if root.subtitle != "" : SubText { text: root.subtitle; width: 112px; }
+        LabelText { text: root.title; width: 160px; }
+        if root.subtitle != "" : SubText { text: root.subtitle; width: 160px; }
     }
 }
 
@@ -615,7 +616,7 @@ component SyncthingServiceRow inherits Rectangle {
         : Theme.outline;
 
     horizontal-stretch: 1;
-    height: 92px;
+    height: service-body.preferred-height + 20px;
     background: Theme.card-bg;
     border-top-left-radius: 12px;
     border-top-right-radius: 12px;
@@ -624,10 +625,12 @@ component SyncthingServiceRow inherits Rectangle {
     border-width: 0px;
     clip: true;
 
-    VerticalLayout {
+    service-body := VerticalLayout {
         x: 12px;
         y: 10px;
         width: parent.width - 24px;
+        height: parent.height - 20px;
+        alignment: start;
         spacing: 6px;
 
         HorizontalLayout {
@@ -697,6 +700,8 @@ component SyncthingFolderCard inherits Rectangle {
         x: 12px;
         y: 10px;
         width: parent.width - 24px;
+        height: parent.height - 20px;
+        alignment: start;
         spacing: 5px;
 
         HorizontalLayout {
@@ -774,47 +779,47 @@ component SyncthingDeviceCard inherits Rectangle {
     property <color> dot-color: root.status-tone == 1 ? Theme.primary
         : root.status-tone == 2 ? Theme.on-surface-variant
         : Theme.outline;
+    property <color> status-color: root.is-self ? Theme.primary
+        : root.status-tone == 1 ? Theme.primary
+        : root.status-tone == 3 ? Theme.error
+        : Theme.on-surface-variant;
 
     horizontal-stretch: 1;
-    height: 58px;
+    height: 64px;
     background: Theme.card-bg;
     border-radius: 8px;
     border-width: 0px;
     clip: true;
 
-    HorizontalLayout {
+    // 两行结构：第一行 名称 + 状态/移除；第二行整行显示完整 Device ID，避免长 ID 被右侧按钮挤到省略
+    VerticalLayout {
         x: 12px;
-        y: 0px;
+        y: 8px;
         width: parent.width - 24px;
-        height: root.height;
-        spacing: 8px;
-        cross-axis-alignment: center;
+        height: parent.height - 16px;
+        alignment: center;
+        spacing: 1px;
 
-        Rectangle {
-            width: 10px;
-            height: 10px;
-            border-radius: 5px;
-            background: root.dot-color;
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 1px;
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
 
-            HorizontalLayout {
-                spacing: 6px;
-                cross-axis-alignment: center;
-                LabelText { text: root.name; horizontal-stretch: 1; }
-                if root.is-self && root.name != "本机" : SmallText { text: "本机"; color: Theme.primary; }
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: root.dot-color;
             }
-            SubText { text: root.device-id; }
+            LabelText { text: root.name; horizontal-stretch: 1; }
+            SmallText { text: root.status-label; color: root.status-color; }
+            if !root.is-self : SmallBtn {
+                width: 52px;
+                label: "移除";
+                enabled: root.enabled;
+                clicked => { root.remove-clicked(); }
+            }
         }
-        SmallText { text: root.status-label; }
-        if !root.is-self : SmallBtn {
-            width: 52px;
-            label: "移除";
-            enabled: root.enabled;
-            clicked => { root.remove-clicked(); }
-        }
+        SubText { text: root.device-id; }
     }
 }
 
@@ -882,16 +887,18 @@ component SyncthingPendingFolderCard inherits Rectangle {
     changed local-path => { root.path-text = root.local-path; }
 
     horizontal-stretch: 1;
-    height: 118px;
+    height: pending-folder-body.preferred-height + 20px;
     background: Theme.card-bg;
     border-radius: 8px;
     border-width: 0px;
     clip: true;
 
-    VerticalLayout {
+    pending-folder-body := VerticalLayout {
         x: 12px;
         y: 10px;
         width: parent.width - 24px;
+        height: parent.height - 20px;
+        alignment: start;
         spacing: 6px;
 
         HorizontalLayout {
@@ -2089,7 +2096,7 @@ export component SettingsWindow inherits Window {
                             }
                             FieldRow {
                                 title: "Folder ID";
-                                subtitle: root.syncthing-folder-editing ? "编辑已有文件夹时 Folder ID 不可修改" : "根据名称自动生成，支持手动修改";
+                                subtitle: root.syncthing-folder-editing ? "编辑时不可修改 Folder ID" : "根据名称自动生成，支持手动修改";
                                 FieldInput {
                                     text <=> root.syncthing-folder-id;
                                     enabled: !root.syncthing-folder-editing;
@@ -2230,15 +2237,17 @@ export component SettingsWindow inherits Window {
                             }
                             Rectangle {
                                 horizontal-stretch: 1;
-                                height: 92px;
+                                height: add-device-body.preferred-height + 20px;
                                 background: Theme.card-bg;
                                 border-radius: 8px;
                                 clip: true;
 
-                                VerticalLayout {
+                                add-device-body := VerticalLayout {
                                     x: 12px;
                                     y: 10px;
                                     width: parent.width - 24px;
+                                    height: parent.height - 20px;
+                                    alignment: start;
                                     spacing: 6px;
 
                                     LabelText { text: "添加设备"; }
@@ -2405,6 +2414,8 @@ export component SettingsWindow inherits Window {
                 x: 16px;
                 y: 14px;
                 width: parent.width - 32px;
+                height: parent.height - 28px;
+                alignment: start;
                 spacing: 10px;
 
                 MdText {
