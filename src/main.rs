@@ -37,7 +37,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 use sunshine::ServiceAction;
 use syncthing::SyncthingManager;
-use toast::ToastManager;
+use toast::{ToastManager, ToastPayload};
 use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
@@ -205,8 +205,19 @@ fn reveal_in_explorer(path: &str) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let cleaned = path.replace('"', "");
+        let p = Path::new(&cleaned);
+        // 文件仍在：/select 定位；文件已移动：打开所在目录；路径本身是目录：直接打开
+        let arg = if p.is_file() {
+            format!("/select,\"{cleaned}\"")
+        } else if let Some(parent) = p.parent().filter(|d| d.is_dir()) {
+            format!("\"{}\"", parent.display())
+        } else if p.is_dir() {
+            format!("\"{}\"", p.display())
+        } else {
+            format!("/select,\"{cleaned}\"")
+        };
         let _ = std::process::Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{cleaned}\""))
+            .raw_arg(arg)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
@@ -722,6 +733,40 @@ fn apply_scrcpy_toggle(
     }
 }
 
+fn apply_scrcpy_restart(
+    scrcpy_ctrl: &mut ScrcpyController,
+    app_tray: &mut tray::AppTray,
+    toasts: &ToastManager,
+    base_dir: &Path,
+    cfg: &AppConfig,
+) {
+    let outcome = scrcpy_ctrl.restart(base_dir, cfg);
+    app_tray.set_scrcpy_hidden(scrcpy_ctrl.is_hidden());
+    match outcome {
+        ToggleOutcome::Launching(exe) => {
+            let body = if exe.is_empty() {
+                "正在重新启动 scrcpy.exe，请稍候…".to_string()
+            } else {
+                format!("已重启 {exe}，请稍候…")
+            };
+            toasts.show("正在重新启动投屏", &body, "投屏", 1800);
+        }
+        ToggleOutcome::LaunchFailed(err) => {
+            toasts.show_toned("重启投屏失败", &err, "error", 3800, 2);
+        }
+        ToggleOutcome::NotFound => {
+            toasts.show_toned(
+                "未找到 scrcpy.exe",
+                "请在设置「投屏」中指定 ScrcpyExePath，或将 scrcpy-win64 解压到程序目录的 scrcpy\\scrcpy.exe",
+                "error",
+                3600,
+                2,
+            );
+        }
+        ToggleOutcome::Hidden | ToggleOutcome::Shown => {}
+    }
+}
+
 #[cfg(windows)]
 fn play_alert_sound(sound_file: &str, base_dir: &std::path::Path) {
     use windows::core::HSTRING;
@@ -808,6 +853,8 @@ fn run_send_cli_mode(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 启动时创建隐藏的 WS_POPUP owner 窗口（Toast / 关机胶囊永不进入任务栏与 Alt+Tab）
+    theme::init_overlay_owner();
     let base_dir = app_base_dir();
     let initial_cfg = AppConfig::load_or_default(&base_dir);
 
@@ -903,6 +950,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let open_hist_id = app_tray.open_history.id().clone();
     let open_settings_id = app_tray.open_settings.id().clone();
     let toggle_id = app_tray.toggle_scrcpy.id().clone();
+    let restart_scrcpy_id = app_tray.restart_scrcpy.id().clone();
+    let clear_history_id = app_tray.clear_history.id().clone();
+    let autostart_id = app_tray.autostart.id().clone();
+    let open_base_dir_id = app_tray.open_base_dir.id().clone();
+    let restart_app_id = app_tray.restart_app.id().clone();
     let syncthing_toggle_id = app_tray.syncthing_toggle.id().clone();
     let syncthing_console_id = app_tray.syncthing_console.id().clone();
     let sunshine_console_id = app_tray.sunshine_console.id().clone();
@@ -1096,6 +1148,73 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &poll_base_dir,
                         &cfg_now,
                     );
+                } else if ev.id == restart_scrcpy_id {
+                    let cfg_now = poll_cfg.borrow();
+                    apply_scrcpy_restart(
+                        &mut scrcpy_ctrl,
+                        &mut app_tray,
+                        &poll_toasts,
+                        &poll_base_dir,
+                        &cfg_now,
+                    );
+                } else if ev.id == clear_history_id {
+                    poll_history.borrow_mut().clear();
+                    refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
+                    poll_toasts.show("通知历史已清空", "全部历史记录已删除", "历史", 1600);
+                } else if ev.id == autostart_id {
+                    let desired = app_tray.autostart.is_checked();
+                    match tray::set_autostart(desired) {
+                        Ok(()) => poll_toasts.show(
+                            if desired { "已开启开机自启" } else { "已关闭开机自启" },
+                            if desired {
+                                "已写入 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+                            } else {
+                                "已从 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run 移除"
+                            },
+                            "设置",
+                            1800,
+                        ),
+                        Err(err) => {
+                            app_tray.autostart.set_checked(!desired);
+                            poll_toasts.show_toned("开机自启设置失败", &err, "error", 3400, 2);
+                        }
+                    }
+                } else if ev.id == open_base_dir_id {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        let res = std::process::Command::new("explorer.exe")
+                            .arg(&poll_base_dir)
+                            .creation_flags(0x0800_0000)
+                            .spawn();
+                        if let Err(err) = res {
+                            poll_toasts.show_toned(
+                                "打开安装/配置目录失败",
+                                &err.to_string(),
+                                "error",
+                                3000,
+                                2,
+                            );
+                        }
+                    }
+                } else if ev.id == restart_app_id {
+                    match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn()) {
+                        Ok(_) => {
+                            poll_shutdown.borrow_mut().cleanup();
+                            poll_syncthing.borrow_mut().shutdown();
+                            let _ = slint::quit_event_loop();
+                            continue;
+                        }
+                        Err(err) => {
+                            poll_toasts.show_toned(
+                                "重启程序失败",
+                                &err.to_string(),
+                                "error",
+                                3000,
+                                2,
+                            );
+                        }
+                    }
                 } else if ev.id == syncthing_toggle_id {
                     match poll_syncthing.borrow_mut().toggle() {
                         Ok(true) => poll_toasts.show_toned(
@@ -1211,6 +1330,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
 
+            // 1.5 执行通知卡片点击动作（folder / clip / notif）
+            for action in poll_toasts.drain_actions() {
+                match action.kind.as_str() {
+                    "folder" => {
+                        if let Some(path) = action.target_path.as_deref() {
+                            reveal_in_explorer(path);
+                        }
+                    }
+                    "clip" => {
+                        if let Some(full) = action.full_text.as_deref() {
+                            copy_history_text(
+                                full,
+                                "已复制到剪贴板",
+                                &poll_self_copied,
+                                &poll_toasts,
+                            );
+                        }
+                    }
+                    "notif" => {
+                        let source = action.source.trim();
+                        let mut focused = false;
+                        if !source.is_empty() {
+                            focused = scrcpy::focus_app_window(source);
+                        }
+                        if !focused {
+                            let lower = source.to_lowercase();
+                            if lower.contains("telegram") || lower.contains("ayu") {
+                                focused = scrcpy::focus_app_window("Telegram")
+                                    || scrcpy::focus_app_window("AyuGram");
+                            }
+                        }
+                        if !focused {
+                            let _ = scrcpy_ctrl.show_existing();
+                            app_tray.set_scrcpy_hidden(scrcpy_ctrl.is_hidden());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
             // 2. 全局热键 → scrcpy 秒显秒隐（托盘图标联动）
             if let Some(hotkey) = hotkey_opt.as_ref() {
                 let count = hotkey.drain_toggles();
@@ -1257,7 +1416,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if sound_enabled {
                         play_alert_sound(&sound_file, &poll_base_dir);
                     }
-                    poll_toasts.show("剪贴板已更新", &preview, "剪贴板", display_ms);
+                    poll_toasts.show_actionable(
+                        "剪贴板已更新",
+                        &preview,
+                        "剪贴板",
+                        display_ms,
+                        ToastPayload {
+                            kind: "clip".to_string(),
+                            target_path: None,
+                            full_text: Some(text.clone()),
+                            source: "剪贴板".to_string(),
+                        },
+                    );
                 }
             }
 
@@ -1290,7 +1460,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     play_alert_sound(&sound_file, &poll_base_dir);
                 }
                 let body = if preview.is_empty() { &ev.app } else { &preview };
-                poll_toasts.show(&ev.title, body, "通知", display_ms);
+                poll_toasts.show_actionable(
+                    &ev.title,
+                    body,
+                    "通知",
+                    display_ms,
+                    ToastPayload {
+                        kind: "notif".to_string(),
+                        target_path: None,
+                        full_text: Some(full_text.clone()),
+                        source: ev.app.clone(),
+                    },
+                );
             }
 
             // 5. 文件夹新增文件通知
@@ -1314,7 +1495,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Some(path.to_string_lossy().to_string()),
                     );
                     refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
-                    poll_toasts.show(&format!("新文件：{name}"), &parent, "文件", display_ms);
+                    let path_string = path.to_string_lossy().to_string();
+                    poll_toasts.show_actionable(
+                        &format!("新文件：{name}"),
+                        &parent,
+                        "文件",
+                        display_ms,
+                        ToastPayload {
+                            kind: "folder".to_string(),
+                            target_path: Some(path_string),
+                            full_text: None,
+                            source: "文件".to_string(),
+                        },
+                    );
                 }
             }
 

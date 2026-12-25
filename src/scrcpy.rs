@@ -170,6 +170,31 @@ impl ScrcpyController {
         }
     }
 
+    /// 重新启动投屏：结束现有 scrcpy.exe 后按配置重新拉起
+    pub fn restart(&mut self, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
+        #[cfg(windows)]
+        {
+            imp::restart(self, base_dir, cfg)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (self, base_dir, cfg);
+            ToggleOutcome::NotFound
+        }
+    }
+
+    /// 唤起当前已存在的投屏窗口（不重新拉起）；用于通知卡片点击动作回退
+    pub fn show_existing(&mut self) -> bool {
+        #[cfg(windows)]
+        {
+            imp::show_existing(self)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
     pub fn toggle(&mut self, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
         #[cfg(windows)]
         {
@@ -180,6 +205,19 @@ impl ScrcpyController {
             let _ = (self, base_dir, cfg);
             ToggleOutcome::NotFound
         }
+    }
+}
+
+/// 唤起匹配来源名称的已有应用窗口（按进程名或窗口标题忽略大小写匹配）
+pub fn focus_app_window(source: &str) -> bool {
+    #[cfg(windows)]
+    {
+        imp::focus_app_window(source)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = source;
+        false
     }
 }
 
@@ -417,6 +455,86 @@ mod imp {
             }
             Err(err) => ToggleOutcome::LaunchFailed(err),
         }
+    }
+
+    struct AppSearch {
+        needle: String,
+        found: Option<isize>,
+    }
+
+    unsafe extern "system" fn enum_app_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let search = unsafe { &mut *(lparam.0 as *mut AppSearch) };
+        if !unsafe { IsWindowVisible(hwnd).as_bool() } {
+            return BOOL(1);
+        }
+        let title = window_text(hwnd).to_lowercase();
+        let exe = process_exe_name(hwnd).unwrap_or_default().to_lowercase();
+        if title.contains(&search.needle) || exe.contains(&search.needle) {
+            search.found = Some(hwnd.0 as isize);
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+
+    pub fn focus_app_window(source: &str) -> bool {
+        let needle = source.trim().to_lowercase();
+        if needle.is_empty() {
+            return false;
+        }
+        let mut search = AppSearch {
+            needle,
+            found: None,
+        };
+        let _ = unsafe {
+            EnumWindows(
+                Some(enum_app_proc),
+                LPARAM(&mut search as *mut AppSearch as isize),
+            )
+        };
+        if let Some(hwnd) = search.found {
+            show_window(hwnd);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn show_existing(controller: &mut ScrcpyController) -> bool {
+        controller.hidden.retain(|h| is_alive(*h));
+        if !controller.hidden.is_empty() {
+            for hwnd in controller.hidden.drain(..) {
+                show_window(hwnd);
+            }
+            return true;
+        }
+        let found = find_scrcpy_windows();
+        if found.is_empty() {
+            return false;
+        }
+        for hwnd in found {
+            show_window(hwnd);
+        }
+        true
+    }
+
+    pub fn restart(controller: &mut ScrcpyController, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+        // 结束现有 scrcpy.exe（含被隐藏的窗口），不弹黑框
+        let _ = Command::new("taskkill")
+            .args(["/F", "/IM", "scrcpy.exe"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .status();
+        std::thread::sleep(Duration::from_millis(350));
+        controller.hidden.clear();
+        controller.last_launch = None;
+        auto_launch(controller, base_dir, cfg)
     }
 
     pub fn toggle(controller: &mut ScrcpyController, base_dir: &Path, cfg: &AppConfig) -> ToggleOutcome {

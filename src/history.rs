@@ -96,6 +96,12 @@ impl HistoryStore {
         &self.items
     }
 
+    /// 清空全部历史记录并立即落盘（托盘「清空通知历史」）
+    pub fn clear(&mut self) {
+        self.items.clear();
+        self.flush();
+    }
+
     /// 设置窗口应用新上限后立即裁剪并落盘
     pub fn set_max_items(&mut self, max_items: usize) {
         let max_items = max_items.max(1);

@@ -21,6 +21,15 @@ const VISUAL_W_LOGICAL: f32 = 360.0;
 const SHADOW_MARGIN_LOGICAL: f32 = 12.0;
 const TICK_MS: u64 = 20;
 
+/// 卡片点击动作载荷：保留类型 / 路径 / 完整正文 / 来源应用
+#[derive(Debug, Clone, Default)]
+pub struct ToastPayload {
+    pub kind: String,
+    pub target_path: Option<String>,
+    pub full_text: Option<String>,
+    pub source: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastSettings {
     pub card_position: String,
@@ -43,6 +52,8 @@ struct ToastEntry {
     _id: u64,
     win: ToastWindow,
     dismiss_requested: Rc<Cell<bool>>,
+    action_requested: Rc<Cell<bool>>,
+    payload: ToastPayload,
     remaining_ms: f64,
     cur_x: f32,
     cur_y: f32,
@@ -62,6 +73,7 @@ struct StackState {
     refresh_ticks: u32,
     next_id: u64,
     cursor: Option<(i32, i32)>,
+    actions: Vec<ToastPayload>,
 }
 
 pub struct ToastManager {
@@ -80,6 +92,7 @@ impl ToastManager {
             refresh_ticks: 0,
             next_id: 0,
             cursor: None,
+            actions: Vec::new(),
         }));
         let timer = Rc::new(Timer::default());
         let timer_running = Rc::new(Cell::new(false));
@@ -130,6 +143,30 @@ impl ToastManager {
         self.show_toned(title, body, icon_for_badge(badge), duration_ms, 0);
     }
 
+    /// 弹出一张带点击动作载荷的通知卡片（folder / clip / notif）
+    pub fn show_actionable(
+        &self,
+        title: &str,
+        body: &str,
+        badge: &str,
+        duration_ms: u64,
+        payload: ToastPayload,
+    ) {
+        self.show_internal(
+            title,
+            body,
+            icon_for_badge(badge),
+            duration_ms,
+            0,
+            payload,
+        );
+    }
+
+    /// 取出主线程待执行的通知卡片点击动作
+    pub fn drain_actions(&self) -> Vec<ToastPayload> {
+        std::mem::take(&mut self.state.borrow_mut().actions)
+    }
+
     /// 按 MD3E tone 弹卡：0=默认信息，1=成功（绿色卡），2=错误（红色卡）。
     pub fn show_toned(
         &self,
@@ -138,6 +175,25 @@ impl ToastManager {
         icon: &str,
         duration_ms: u64,
         tone: i32,
+    ) {
+        self.show_internal(
+            title,
+            body,
+            icon,
+            duration_ms,
+            tone,
+            ToastPayload::default(),
+        );
+    }
+
+    fn show_internal(
+        &self,
+        title: &str,
+        body: &str,
+        icon: &str,
+        duration_ms: u64,
+        tone: i32,
+        payload: ToastPayload,
     ) {
         let settings = self.settings.borrow().clone();
         let theme_snap = self.theme.borrow().clone();
@@ -154,13 +210,18 @@ impl ToastManager {
         theme::apply_to_toast(&win, &theme_snap);
 
         let dismiss_requested = Rc::new(Cell::new(false));
+        let action_requested = Rc::new(Cell::new(false));
         {
             let flag = Rc::clone(&dismiss_requested);
             win.on_dismissed(move || flag.set(true));
         }
         {
-            let flag = Rc::clone(&dismiss_requested);
-            win.on_clicked(move || flag.set(true));
+            let dismiss_flag = Rc::clone(&dismiss_requested);
+            let action_flag = Rc::clone(&action_requested);
+            win.on_clicked(move || {
+                action_flag.set(true);
+                dismiss_flag.set(true);
+            });
         }
 
         let estimated_height = estimate_toast_window_height(body);
@@ -177,6 +238,8 @@ impl ToastManager {
                     _id: id,
                     win,
                     dismiss_requested,
+                    action_requested,
+                    payload,
                     remaining_ms: duration,
                     cur_x: 0.0,
                     cur_y: 0.0,
@@ -239,7 +302,7 @@ fn estimate_toast_window_height(body: &str) -> f32 {
     }
     let mut lines = 1usize;
     let mut width = 0.0f32;
-    const TEXT_WIDTH: f32 = 280.0;
+    const TEXT_WIDTH: f32 = 256.0;
     for ch in body.chars() {
         if ch == '\n' {
             if lines < 2 {
@@ -288,7 +351,11 @@ fn tick(
     let mut removed: Vec<ToastEntry> = Vec::new();
     let mut idx = 0usize;
     while idx < st.entries.len() {
-        if st.entries[idx].dismiss_requested.get() {
+        if st.entries[idx].action_requested.get() {
+            let entry = st.entries.remove(idx);
+            st.actions.push(entry.payload.clone());
+            removed.push(entry);
+        } else if st.entries[idx].dismiss_requested.get() {
             removed.push(st.entries.remove(idx));
         } else {
             idx += 1;

@@ -1,7 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme/tokens.slint";
 export { Theme }
-import { MdTextField } from "components/text_field.slint";
 import { MdIconButton } from "components/button.slint";
 import { MdIcon } from "components/icon.slint";
 import { MdStateLayer } from "components/state_layer.slint";
@@ -51,14 +50,74 @@ export component HistoryWindow inherits Window {
         padding: Theme.space-lg;
         spacing: Theme.space-md;
 
-        // 搜索栏：仅保留完整宽度搜索框（关闭窗口直接用标题栏 ×，不在内容区放多余按钮）
-        MdTextField {
+        // 搜索栏：放大镜（左16px）与 TextInput 严格放在同一个居中的 HorizontalLayout 中
+        Rectangle {
+            height: 40px;
             width: 100%;
             horizontal-stretch: 1;
-            placeholder: "搜索类型、来源、时间或内容…";
-            leading-icon: "search";
-            text <=> root.search-text;
-            edited(t) => { root.search-changed(t); }
+            border-radius: Theme.input-radius;
+            background: Theme.surface-container-highest;
+            border-width: search-input.has-focus ? 2px : 1px;
+            border-color: search-input.has-focus ? Theme.primary : Theme.outline-variant;
+
+            HorizontalLayout {
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                padding-left: 16px;
+                padding-right: 12px;
+                spacing: 8px;
+                alignment: start;
+                cross-axis-alignment: center;
+
+                MdIcon {
+                    name: "search";
+                    icon-size: 20px;
+                    icon-color: Theme.on-surface-variant;
+                }
+
+                search-input := TextInput {
+                    horizontal-stretch: 1;
+                    height: 40px;
+                    text <=> root.search-text;
+                    color: Theme.on-surface;
+                    font-family: Theme.font-family;
+                    font-size: Theme.type-body-medium-size;
+                    font-weight: Theme.type-body-medium-weight;
+                    letter-spacing: Theme.type-body-medium-letter-spacing;
+                    line-height-factor: Theme.type-body-medium-line-height-factor;
+                    selection-foreground-color: Theme.on-primary;
+                    selection-background-color: Theme.primary;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                    edited => { root.search-changed(root.search-text); }
+                    key-pressed(event) => {
+                        if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
+                            Theme.keyboard-focus-mode = true;
+                        }
+                        return reject;
+                    }
+                }
+            }
+
+            // 占位符左对齐并与 TextInput 文本起点一致（16 + 20 + 8 = 44px）
+            if root.search-text == "" && !search-input.has-focus : MdText {
+                x: 44px;
+                y: 0px;
+                width: parent.width - 44px - 12px;
+                height: parent.height;
+                text: "搜索类型、来源、时间或内容…";
+                type-size: Theme.type-body-medium-size;
+                type-line-height-factor: Theme.type-body-medium-line-height-factor;
+                type-weight: Theme.type-body-medium-weight;
+                type-emph-weight: Theme.type-body-medium-emph-weight;
+                type-letter-spacing: Theme.type-body-medium-letter-spacing;
+                type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+                color: Theme.on-surface-variant;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
 
         if root.items.length == 0 : VerticalLayout {
@@ -97,6 +156,9 @@ export component HistoryWindow inherits Window {
 
         if root.items.length > 0 : ListView {
             vertical-stretch: 1;
+            horizontal-stretch: 1;
+            width: 100%;
+            content-width: self.visible-width;
 
             for item[idx] in root.items : wrap := Rectangle {
                 property <int> last-idx: root.items.length - 1;
@@ -147,16 +209,17 @@ export component HistoryWindow inherits Window {
                         height: row.height;
                         padding-left: Theme.space-lg;
                         padding-right: Theme.space-lg;
-                        padding-top: 10px;
-                        padding-bottom: 10px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
                         spacing: Theme.space-md;
-                        alignment: center;
+                        alignment: start;
+                        cross-axis-alignment: center;
 
-                        // 列1：左侧类型图标（36x36，不使用文字角标）
+                        // 列1：固定40x40类型图标容器（所有类型统一尺寸与圆角）
                         Rectangle {
-                            width: 36px;
-                            height: 36px;
-                            border-radius: 10px;
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 12px;
                             background: wrap.icon-bg;
 
                             MdIcon {
@@ -168,7 +231,7 @@ export component HistoryWindow inherits Window {
                             }
                         }
 
-                        // 列2：标题 / 摘要 / 元信息，弹性占据剩余宽度
+                        // 列2：标题 / 摘要 / 元信息，弹性占据剩余宽度、全部左对齐单行省略
                         VerticalLayout {
                             horizontal-stretch: 1;
                             min-width: 0px;
@@ -184,6 +247,7 @@ export component HistoryWindow inherits Window {
                                 type-letter-spacing: Theme.type-title-small-letter-spacing;
                                 type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
                                 color: Theme.on-surface;
+                                horizontal-alignment: left;
                                 overflow: elide;
                                 wrap: no-wrap;
                             }
@@ -197,6 +261,7 @@ export component HistoryWindow inherits Window {
                                 type-letter-spacing: Theme.type-body-small-letter-spacing;
                                 type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
                                 color: Theme.on-surface-variant;
+                                horizontal-alignment: left;
                                 overflow: elide;
                                 wrap: no-wrap;
                             }
@@ -210,16 +275,17 @@ export component HistoryWindow inherits Window {
                                 type-letter-spacing: Theme.type-label-small-letter-spacing;
                                 type-emph-letter-spacing: Theme.type-label-small-emph-letter-spacing;
                                 color: Theme.on-surface-variant;
+                                horizontal-alignment: left;
                                 overflow: elide;
                                 wrap: no-wrap;
                             }
                         }
 
-                        // 列3：右侧仅单个 32x32 Copy IconButton，固定靠右边缘
+                        // 列3：固定36x36 Copy IconButton，严格贴齐所有行的右垂直边线
                         MdIconButton {
-                            width: 32px;
-                            height: 32px;
-                            button-size: 32px;
+                            width: 36px;
+                            height: 36px;
+                            button-size: 36px;
                             icon-size: 18px;
                             icon: "copy";
                             clicked => { root.copy-clicked(idx); }

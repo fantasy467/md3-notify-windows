@@ -71,10 +71,12 @@ export component ToastWindow inherits Window {
         content-row := HorizontalLayout {
             x: 16px;
             y: (card.height - self.height) / 2;
-            width: card.width - 32px;
+            // 右侧为关闭按钮预留 24px + 间距，确保右上角 × 不遮挡文本
+            width: card.width - 16px - 40px;
             height: self.preferred-height;
             spacing: Theme.space-md;
             alignment: start;
+            cross-axis-alignment: start;
 
             Rectangle {
                 width: 36px;
@@ -135,7 +137,30 @@ export component ToastWindow inherits Window {
                     Theme.keyboard-focus-mode = false;
                 }
             }
+            mouse-cursor: pointer;
             clicked => { root.clicked(); }
+        }
+
+        // 右上角 ×：只关闭卡片，不触发卡片主体动作；位于主体 TouchArea 之后以优先接收点击
+        close-touch := TouchArea {
+            x: card.width - 16px - 24px;
+            y: 8px;
+            width: 24px;
+            height: 24px;
+            mouse-cursor: pointer;
+            clicked => { root.dismissed(); }
+            Rectangle {
+                width: parent.width; height: parent.height;
+                border-radius: Theme.shape-full;
+                background: close-touch.has-hover ? root.title-fg.with-alpha(Theme.state-hover) : transparent;
+                MdIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    name: "close";
+                    icon-size: 16px;
+                    icon-color: root.body-fg;
+                }
+            }
         }
     }
 }

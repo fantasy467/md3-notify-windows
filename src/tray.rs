@@ -1,6 +1,6 @@
 use crate::shutdown::format_clock;
 use crate::sunshine::ServiceState;
-use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 pub struct AppTray {
@@ -8,10 +8,19 @@ pub struct AppTray {
     normal_icon: Icon,
     hidden_icon: Icon,
     scrcpy_hidden: bool,
+    /// `投屏 ▸` 组
+    pub _scrcpy_menu: Submenu,
     pub toggle_scrcpy: MenuItem,
+    pub restart_scrcpy: MenuItem,
+    /// `通知 ▸` 组
+    pub _notification_menu: Submenu,
     pub open_history: MenuItem,
+    pub clear_history: MenuItem,
     pub open_settings: MenuItem,
+    pub autostart: CheckMenuItem,
+    pub open_base_dir: MenuItem,
     pub open_config: MenuItem,
+    pub restart_app: MenuItem,
     /// `外部工具 ▸` 一级子菜单：统一收纳 Syncthing / Sunshine 及未来的第三方托管与联动工具
     pub _external_tools_menu: Submenu,
     /// 轻量 `Syncthing ▸` 子菜单（不重写 Syncthing 协议，只托管本地 syncthing.exe）
@@ -54,10 +63,23 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
 
     let menu = Menu::new();
     let toggle_scrcpy = MenuItem::new("显示 / 隐藏投屏", true, None);
-    let open_history = MenuItem::new("通知历史（按需加载）", true, None);
+    let restart_scrcpy = MenuItem::new("重新启动投屏", true, None);
+    let open_history = MenuItem::new("通知历史", true, None);
+    let clear_history = MenuItem::new("清空通知历史", true, None);
     let open_settings = MenuItem::new("设置", true, None);
+    let autostart = CheckMenuItem::new("开机自启", true, autostart_enabled(), None);
+    let open_base_dir = MenuItem::new("打开安装/配置目录", true, None);
     let open_config = MenuItem::new("打开配置文件", true, None);
+    let restart_app = MenuItem::new("重启程序", true, None);
     let quit = MenuItem::new("退出", true, None);
+
+    let scrcpy_menu = Submenu::new("投屏", true);
+    scrcpy_menu.append(&toggle_scrcpy)?;
+    scrcpy_menu.append(&restart_scrcpy)?;
+
+    let notification_menu = Submenu::new("通知", true);
+    notification_menu.append(&open_history)?;
+    notification_menu.append(&clear_history)?;
 
     // Syncthing 子菜单：静默拉起/关闭本地现有 syncthing.exe，并打开 Web 控制台
     let syncthing_menu = Submenu::new("Syncthing", true);
@@ -110,16 +132,22 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
     shutdown_menu.append(&shutdown_now)?;
     shutdown_menu.append(&shutdown_cancel)?;
 
+    // 系统组：设置 / 开机自启 / 目录与配置 / 重启 / 定时关机 / 退出
     let system_menu = Submenu::new("系统", true);
+    system_menu.append(&open_settings)?;
+    system_menu.append(&autostart)?;
+    system_menu.append(&PredefinedMenuItem::separator())?;
+    system_menu.append(&open_base_dir)?;
+    system_menu.append(&open_config)?;
+    system_menu.append(&restart_app)?;
+    system_menu.append(&PredefinedMenuItem::separator())?;
     system_menu.append(&shutdown_menu)?;
     system_menu.append(&PredefinedMenuItem::separator())?;
     system_menu.append(&quit)?;
 
-    menu.append(&toggle_scrcpy)?;
+    menu.append(&scrcpy_menu)?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&open_history)?;
-    menu.append(&open_settings)?;
-    menu.append(&open_config)?;
+    menu.append(&notification_menu)?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&external_tools_menu)?;
     menu.append(&PredefinedMenuItem::separator())?;
@@ -138,10 +166,17 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
         normal_icon,
         hidden_icon,
         scrcpy_hidden: false,
+        _scrcpy_menu: scrcpy_menu,
         toggle_scrcpy,
+        restart_scrcpy,
+        _notification_menu: notification_menu,
         open_history,
+        clear_history,
         open_settings,
+        autostart,
+        open_base_dir,
         open_config,
+        restart_app,
         _external_tools_menu: external_tools_menu,
         _syncthing_menu: syncthing_menu,
         syncthing_toggle,
@@ -164,6 +199,91 @@ pub fn build_tray() -> Result<AppTray, Box<dyn std::error::Error>> {
         shutdown_cancel,
         quit,
     })
+}
+
+
+
+/// 读取 HKCU\Software\Microsoft\Windows\CurrentVersion\Run 中本程序的开机自启状态
+#[cfg(windows)]
+pub fn autostart_enabled() -> bool {
+    use windows::core::w;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+
+    let mut size = 0u32;
+    let res = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            w!("MD3Notify"),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+    };
+    res == ERROR_SUCCESS && size > 2
+}
+
+#[cfg(not(windows))]
+pub fn autostart_enabled() -> bool {
+    false
+}
+
+/// 写入/删除 HKCU\Software\Microsoft\Windows\CurrentVersion\Run 中本程序开机自启项
+#[cfg(windows)]
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    use windows::core::w;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_SET_VALUE, REG_SZ,
+    };
+
+    let mut hkey = HKEY::default();
+    let open_res = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            None,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if open_res != ERROR_SUCCESS {
+        return Err(format!("打开注册表 Run 项失败（错误码 {}）", open_res.0));
+    }
+    let result = if enabled {
+        let exe = std::env::current_exe().map_err(|e| format!("获取当前程序路径失败：{e}"))?;
+        let cmd = format!("\"{}\"", exe.display());
+        let mut wide: Vec<u16> = cmd.encode_utf16().collect();
+        wide.push(0);
+        let bytes = unsafe {
+            std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * std::mem::size_of::<u16>())
+        };
+        let res = unsafe {
+            RegSetValueExW(hkey, w!("MD3Notify"), None, REG_SZ, Some(bytes))
+        };
+        if res == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(format!("写入开机自启失败（错误码 {}）", res.0))
+        }
+    } else {
+        let res = unsafe { RegDeleteValueW(hkey, w!("MD3Notify")) };
+        if res == ERROR_SUCCESS || res.0 == 2 {
+            Ok(())
+        } else {
+            Err(format!("删除开机自启项失败（错误码 {}）", res.0))
+        }
+    };
+    let _ = unsafe { RegCloseKey(hkey) };
+    result
+}
+
+#[cfg(not(windows))]
+pub fn set_autostart(_enabled: bool) -> Result<(), String> {
+    Err("仅支持 Windows".to_string())
 }
 
 impl AppTray {

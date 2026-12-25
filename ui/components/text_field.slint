@@ -54,7 +54,8 @@ export component MdTextField inherits VerticalLayout {
             padding-left: Theme.space-md;
             padding-right: Theme.space-md;
             spacing: root.leading-icon != "" || root.suffix != "" ? Theme.space-sm : 0px;
-            alignment: center;
+            alignment: start;
+            cross-axis-alignment: center;
 
             if root.leading-icon != "" : MdIcon {
                 name: root.leading-icon;
@@ -116,6 +117,7 @@ export component MdTextField inherits VerticalLayout {
             type-letter-spacing: Theme.type-body-medium-letter-spacing;
             type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
             color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
+            horizontal-alignment: left;
             vertical-alignment: center;
             overflow: elide;
         }

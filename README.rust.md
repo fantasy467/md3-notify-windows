@@ -26,6 +26,11 @@
 - **历史窗口（`ui/history.slint`、`src/main.rs`、`src/config.rs`）**：移除内容区关闭按钮，修复搜索栏图标与占位文字对齐；列表项严格3列（图标 / 弹性文本列 / 右侧固定32px Copy 按钮）；新增 `HistoryWindowX/Y/W/H` 记住窗口位置与大小，下次打开恢复并钳制在工作区内
 - **PixPin 临时文件（`src/folder_watch.rs`）**：忽略「媒体/文档后缀 + `.` + 4–10位字母数字随机后缀」临时文件（如 `foo.png.RSqJxM`），并在事件后延迟250ms确认文件仍存在再入库弹窗
 - **输入框细节（`ui/components/text_field.slint`）**：单行 `TextInput` 高度40px 且垂直居中、左右内边距12px、默认 1px `outline-variant` 边框，聚焦2px primary
+- **任务栏隐藏终极方案（`src/theme.rs`）**：启动时创建不可见零尺寸 `WS_POPUP` owner 窗口（`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`），Toast / 关机胶囊显示时绑定 `GWLP_HWNDPARENT` 并确保 `CoInitializeEx(COINIT_APARTMENTTHREADED)`（接受 `S_OK`/`S_FALSE`/`RPC_E_CHANGED_MODE`）后执行 `ITaskbarList::DeleteTab`，配合 `SW_HIDE → SetWindowPos → SW_SHOWNOACTIVATE`
+- **通知卡片动作（`src/toast.rs`、`src/main.rs`、`src/scrcpy.rs`）**：保留 `kind/target_path/full_text/source`；`folder` 点击 `explorer.exe /select`（文件移动则打开父目录），`clip` 点击写入剪贴板并抑制自触发通知，`notif` 点击优先唤起来源应用（如 Telegram）或已有 scrcpy 窗口；右上角 `×` 仅关闭卡片不执行动作
+- **历史窗口布局对齐（`ui/history.slint`）**：搜索图标（左16px）与 TextInput 同处一个居中 `HorizontalLayout`；ListView 内容宽度锁定视口宽度，每条根容器 `width: 100%`，严格3列（40px 图标 / 弹性左对齐文本列 / 紧贴右边线的36px Copy 按钮）
+- **标签页/设置页居中（`ui/components/tabs.slint`、`text_field.slint`）**：使用 `cross-axis-alignment: center` 修正 Slint 中 `alignment` 仅控制主轴的问题；标签图标+文字同一居中 `HorizontalLayout { spacing: 6px }`；输入框文本/占位符均 `horizontal-alignment: left` + `vertical-alignment: center`
+- **托盘分组（`src/tray.rs`、`src/main.rs`）**：`投屏 ▸`（显示/隐藏、重新启动）、`通知 ▸`（通知历史、清空通知历史）、`外部工具 ▸`（Syncthing / Sunshine）、`系统 ▸`（设置、开机自启勾选读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`、打开安装/配置目录、打开配置文件、重启程序、定时关机、退出）
 
 ### Slint 渲染后端说明
 
