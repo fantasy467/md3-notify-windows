@@ -1071,6 +1071,8 @@ export component SettingsWindow inherits Window {
     in-out property <int> syncthing-service-tone: 0;
     in-out property <string> syncthing-status-message: "切换到本页时自动读取 Syncthing 状态";
     in-out property <bool> syncthing-busy: false;
+    // 手动填写对方 Device ID 的备用表单默认收起；主流程为手机端添加本机 ID 后一键接受待确认请求
+    in-out property <bool> syncthing-manual-device-open: false;
     in-out property <string> syncthing-device-id: "";
     in property <[SyncthingFolderItem]> syncthing-folders: [];
     in property <[SyncthingDeviceItem]> syncthing-devices: [];
@@ -2233,9 +2235,26 @@ export component SettingsWindow inherits Window {
                             }
                             if root.syncthing-devices.length == 0 : ActionRow {
                                 title: "暂无已配对设备";
-                                subtitle: "服务运行后自动读取，也可以在下方手动添加设备 ID";
+                                subtitle: "在手机端添加本机 ID 发起配对，下方会自动出现请求";
                             }
-                            Rectangle {
+                            // 配对主流程：和原版 Syncthing / SyncTrayzor 一致，由手机端添加本机 Device ID 发起，
+                            // 本机收到 /rest/cluster/pending/devices 后在下方展示并一键接受，无需手动填写对方 ID。
+                            ActionRow {
+                                title: "添加新设备";
+                                subtitle: "手机端添加本机 ID 发起配对，收到请求后下方一键接受";
+                                SmallBtn {
+                                    width: 96px;
+                                    label: "复制本机 ID";
+                                    enabled: root.syncthing-device-id != "";
+                                    clicked => { root.syncthing-copy-device-id(); }
+                                }
+                                SmallBtn {
+                                    width: 88px;
+                                    label: root.syncthing-manual-device-open ? "收起手动" : "手动填写";
+                                    clicked => { root.syncthing-manual-device-open = !root.syncthing-manual-device-open; }
+                                }
+                            }
+                            if root.syncthing-manual-device-open : Rectangle {
                                 horizontal-stretch: 1;
                                 height: add-device-body.preferred-height + 20px;
                                 background: Theme.card-bg;
@@ -2250,20 +2269,30 @@ export component SettingsWindow inherits Window {
                                     alignment: start;
                                     spacing: 6px;
 
-                                    LabelText { text: "添加设备"; }
+                                    LabelText { text: "手动添加对方设备（可选）"; }
                                     HorizontalLayout {
                                         spacing: 6px;
-                                        cross-axis-alignment: center;
+                                        cross-axis-alignment: end;
 
-                                        FieldInput {
-                                            text <=> root.syncthing-new-device-id;
-                                            placeholder: "设备 ID（必填，字母数字和连字符）";
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            SubText { text: "对方 Device ID（必填）"; }
+                                            FieldInput {
+                                                text <=> root.syncthing-new-device-id;
+                                                placeholder: "例如 7ABCDEF-GHIJKLM-NOPQRST-UVWXYZ1";
+                                            }
                                         }
-                                        MdTextField {
+                                        VerticalLayout {
                                             width: 132px;
-                                            input-height: 32px;
-                                            text <=> root.syncthing-new-device-name;
-                                            placeholder: "名称（可选）";
+                                            spacing: 2px;
+                                            SubText { text: "名称（可选）"; }
+                                            MdTextField {
+                                                width: 132px;
+                                                input-height: 32px;
+                                                text <=> root.syncthing-new-device-name;
+                                                placeholder: "例如 客厅电脑";
+                                            }
                                         }
                                         SmallBtn {
                                             width: 80px;
@@ -2329,7 +2358,7 @@ export component SettingsWindow inherits Window {
                                 outer-bl: true;
                                 outer-br: true;
                                 title: "暂无待确认请求";
-                                subtitle: "新设备配对或文件夹共享请求会直接显示在这里，可一键接受或忽略";
+                                subtitle: "在手机 Syncthing 添加本机 Device ID 发起配对后，新设备请求会显示在这里，可一键接受或忽略";
                             }
                         }
                     }
