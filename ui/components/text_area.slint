@@ -16,14 +16,15 @@ export component MdTextArea inherits VerticalLayout {
 
     field-box := Rectangle {
         horizontal-stretch: 1;
-        height: root.area-height;
+        // 随多行文本内容自动撑高（至少为 area-height），避免第3行路径溢出/裁切；外层设置页 ScrollView 负责整体滚动
+        height: Math.max(root.area-height, input.preferred-height + 20px);
         border-radius: Theme.field-radius;
         background: root.enabled ? Theme.field-bg : Theme.on-surface.with-alpha(Theme.disabled-container);
         border-width: field-box.focused || root.invalid ? 1.5px : 0px;
         border-color: root.invalid ? Theme.error
             : field-box.focused ? Theme.primary
             : transparent;
-        clip: false;
+        clip: true;
 
         property <bool> focused: input.has-focus;
 

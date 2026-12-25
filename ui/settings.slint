@@ -351,7 +351,7 @@ component TextAreaRow inherits Rectangle {
     callback action();
 
     horizontal-stretch: 1;
-    height: root.button-label != "" ? 84px : 72px;
+    height: Math.max(root.button-label != "" ? 84px : 72px, root-field.preferred-height + 16px);
     background: Theme.card-bg;
     border-top-left-radius: root.outer-tl ? 12px : 4px;
     border-top-right-radius: root.outer-tr ? 12px : 4px;
@@ -374,9 +374,9 @@ component TextAreaRow inherits Rectangle {
         LeftLabelColumn {
             title: root.title;
             subtitle: root.subtitle;
-            height: root.button-label != "" ? 68px : 56px;
+            height: root.height - 16px;
         }
-        FieldArea {
+        root-field := FieldArea {
             text <=> root.value;
             placeholder: root.placeholder;
             area-height: root.button-label != "" ? 68px : 56px;

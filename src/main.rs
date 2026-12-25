@@ -1816,7 +1816,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let base_dir = app_base_dir();
     let initial_cfg = AppConfig::load_or_default(&base_dir);
     // 系统字体解析只在启动阶段执行一次并缓存；关闭时保持 Slint 原始默认字体
-    let _ = system_font::initialize(initial_cfg.follow_system_font);
+    let _ = system_font::initialize(initial_cfg.follow_system_font, &base_dir);
 
     // 命令行模式：md3-notify.exe --send <file>（右键「发送到手机」快捷方式无黑框调用）
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
