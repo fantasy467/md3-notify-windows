@@ -239,20 +239,28 @@ pub fn apply_dwm_round_corners<H: ComponentHandle>(_handle: &H) -> bool {
 }
 
 /// 统一把独立窗口（settings / history / editor）带到最前台：
-/// - 最小化或未显示时先 SW_RESTORE，否则 SW_SHOW；
-/// - HWND_TOPMOST → HWND_NOTOPMOST 瞬态抬升，配合短时 AttachThreadInput + BringWindowToTop + SetForegroundWindow，
-///   突破 Windows 前台激活限制，避免从后台托盘 / 无焦点 Toast 触发时只闪任务栏。
+/// - 先清除 Slint/winit 的 minimized 标记，再对原生 HWND 做 SW_RESTORE / SW_SHOW；
+/// - 瞬态 HWND_TOPMOST → HWND_NOTOPMOST 且带 SWP_SHOWWINDOW；
+/// - 规范方向 AttachThreadInput(our, foreground) + 轻点 Alt 解除前台锁定 + BringWindowToTop +
+///   SwitchToThisWindow + SetForegroundWindow，确保从托盘/无焦点 Toast 触发也能真正弹到前台并聚焦。
 #[cfg(windows)]
 pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        keybd_event, SetFocus, KEYEVENTF_KEYUP, VK_MENU,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
-        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync,
+        SwitchToThisWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
     };
 
+    // 先清除 Slint/winit 内部的最小化状态，否则后续 show() 可能仍保持 minimized
+    handle.window().set_minimized(false);
+    handle.window().request_redraw();
     let window_handle = handle.window().window_handle();
     let Ok(raw) = window_handle.window_handle() else {
         return false;
@@ -263,11 +271,11 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
             unsafe {
                 let visible = IsWindowVisible(hwnd).as_bool();
                 if IsIconic(hwnd).as_bool() || !visible {
+                    let _ = ShowWindowAsync(hwnd, SW_RESTORE);
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                 } else {
                     let _ = ShowWindow(hwnd, SW_SHOW);
                 }
-                // 瞬态 TOPMOST → NOTOPMOST 解除其它置顶窗口/前台锁定，不激活也不改几何
                 let _ = SetWindowPos(
                     hwnd,
                     Some(HWND_TOPMOST),
@@ -275,7 +283,7 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
                 );
                 let _ = SetWindowPos(
                     hwnd,
@@ -284,7 +292,7 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
                 );
 
                 let foreground = GetForegroundWindow();
@@ -294,12 +302,21 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
                     GetWindowThreadProcessId(foreground, None)
                 };
                 let our_thread = GetCurrentThreadId();
-                let attached = fg_thread != 0 && fg_thread != our_thread
-                    && AttachThreadInput(fg_thread, our_thread, true).as_bool();
+                // 规范方向：把当前线程 attached 到前台线程的输入队列
+                let attached = if fg_thread != 0 && fg_thread != our_thread {
+                    AttachThreadInput(our_thread, fg_thread, true).as_bool()
+                } else {
+                    false
+                };
+                // 轻敲一次 Alt（按下+抬起）解除 Windows 前台锁定（不产生字符输入）
+                keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
+                keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
                 let _ = BringWindowToTop(hwnd);
                 let _ = SetForegroundWindow(hwnd);
+                SwitchToThisWindow(hwnd, true);
                 if attached {
-                    let _ = AttachThreadInput(fg_thread, our_thread, false);
+                    let _ = SetFocus(Some(hwnd));
+                    let _ = AttachThreadInput(our_thread, fg_thread, false);
                 }
             }
             true
@@ -310,6 +327,74 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
 
 #[cfg(not(windows))]
 pub fn bring_window_to_front<H: ComponentHandle>(_handle: &H) -> bool {
+    false
+}
+
+static TOAST_HIT_RECTS: std::sync::Mutex<Vec<(i32, i32, i32, i32)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// 更新 ToastStackWindow 卡片命中矩形（物理像素）；窗口透明空白区域将返回 HTTRANSPARENT 穿透点击。
+pub fn set_toast_hit_regions(rects: Vec<(i32, i32, i32, i32)>) {
+    if let Ok(mut guard) = TOAST_HIT_RECTS.lock() {
+        *guard = rects;
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn toast_hit_subclass_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    umsg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _uidsubclass: usize,
+    _dwrefdata: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::Shell::DefSubclassProc;
+    use windows::Win32::UI::WindowsAndMessaging::{HTTRANSPARENT, WM_NCHITTEST};
+
+    if umsg == WM_NCHITTEST {
+        let x = (lparam.0 & 0xffff) as u16 as i16 as i32;
+        let y = ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
+        let inside = TOAST_HIT_RECTS
+            .lock()
+            .map(|rects| {
+                rects
+                    .iter()
+                    .any(|(l, t, r, b)| x >= *l && x <= *r && y >= *t && y <= *b)
+            })
+            .unwrap_or(true);
+        if !inside {
+            return LRESULT(HTTRANSPARENT as isize);
+        }
+    }
+    unsafe { DefSubclassProc(hwnd, umsg, wparam, lparam) }
+}
+
+/// 给 ToastStackWindow 安装子类化命中测试：卡片及阴影区域正常交互，其余透明区点击穿透到桌面/下层窗口。
+#[cfg(windows)]
+pub fn install_pass_through_hit_test<H: ComponentHandle>(handle: &H) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+
+    let window_handle = handle.window().window_handle();
+    let Ok(raw) = window_handle.window_handle() else {
+        return false;
+    };
+    match raw.as_raw() {
+        RawWindowHandle::Win32(win) => {
+            let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
+            unsafe {
+                SetWindowSubclass(hwnd, Some(toast_hit_subclass_proc), 0x4D33, 0).as_bool()
+            }
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn install_pass_through_hit_test<H: ComponentHandle>(_handle: &H) -> bool {
     false
 }
 

@@ -342,6 +342,7 @@ fn open_history_window(
         let weak = window.as_weak();
         Timer::single_shot(Duration::from_millis(120), move || {
             if let Some(win) = weak.upgrade() {
+                theme::bring_window_to_front(&win);
                 theme::apply_default_window_icon(&win);
             }
         });
@@ -453,6 +454,7 @@ fn open_history_window(
         let weak = window.as_weak();
         Timer::single_shot(Duration::from_millis(120), move || {
             if let Some(win) = weak.upgrade() {
+                theme::bring_window_to_front(&win);
                 theme::apply_default_window_icon(&win);
             }
         });
@@ -617,8 +619,11 @@ fn poll_kde_load(state: &Rc<RefCell<KdeDeviceState>>, window: Option<&SettingsWi
 fn center_editor_window(window: &EditorWindow) {
     let work = toast::screen_work_area();
     let scale = window.window().scale_factor().max(0.5);
-    let w = (680.0 * scale).round() as i32;
-    let h = (480.0 * scale).round() as i32;
+    let max_w = (work.right - work.left).max(1);
+    let max_h = (work.bottom - work.top).max(1);
+    let w = ((680.0 * scale).round() as i32).clamp(1, max_w);
+    let h = ((480.0 * scale).round() as i32).clamp(1, max_h);
+    window.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
     let max_x = (work.right - w).max(work.left);
     let max_y = (work.bottom - h).max(work.top);
     let x = (work.left + (work.right - work.left - w) / 2).clamp(work.left, max_x);
@@ -1524,50 +1529,26 @@ fn run_send_cli_mode(
         Ok((body, _total)) => body,
         Err(err) => {
             let hold = cfg.send_failure_ms.max(1200) + 300;
-            toasts.show_toned("发送到手机失败", &err, "error", hold.saturating_sub(300), 2);
-            Timer::single_shot(Duration::from_millis(hold), || {
-                let _ = slint::quit_event_loop();
+            let toasts_err = Rc::clone(&toasts);
+            let err_msg = err.clone();
+            // 延迟到事件循环启动后再创建窗口，避免 winit 后端尚未初始化导致窗口创建失败无提示
+            Timer::single_shot(Duration::from_millis(30), move || {
+                toasts_err.show_toned("发送到手机失败", &err_msg, "error", hold.saturating_sub(300), 2);
+                Timer::single_shot(Duration::from_millis(hold), || {
+                    let _ = slint::quit_event_loop();
+                });
             });
             let _ = slint::run_event_loop_until_quit();
             return Ok(());
         }
     };
     let key = send_key_for(&files, &cfg.device_id);
-    if cfg.send_show_progress_card {
-        // 0ms 立即弹出常驻置底进度卡片，左侧 MD3E 变形加载动画 + 线性不确定进度条
-        toasts.show_keyed(
-            &format!("正在发送到 {label}…"),
-            &summary,
-            "send",
-            0,
-            0,
-            &key,
-            cfg.send_pin_progress_bottom,
-            true,
-            true,
-        );
-    }
-
     let (tx, rx) = mpsc::channel::<Result<send_to_phone::SendReport, String>>();
-    let files_clone = files.clone();
-    let device_id = cfg.device_id.clone();
-    let device_label = cfg.device_label.clone();
-    let cli_path = cfg.kdeconnect_cli_path.clone();
-    let _ = std::thread::Builder::new()
-        .name("send-to-phone".to_string())
-        .spawn(move || {
-            let result = send_to_phone::send_files_with(
-                &files_clone,
-                &device_id,
-                &device_label,
-                &cli_path,
-            );
-            let _ = tx.send(result);
-        });
-
+    let state = Rc::new(Cell::new(false));
     let poll = Rc::new(Timer::default());
     let toasts_poll = Rc::clone(&toasts);
     let poll_inner = Rc::clone(&poll);
+    let state_poll = Rc::clone(&state);
     let base_dir = base_dir.to_path_buf();
     let success_ms = cfg.send_success_ms.max(800);
     let failure_ms = cfg.send_failure_ms.max(800);
@@ -1576,10 +1557,46 @@ fn run_send_cli_mode(
     let label_poll = label.clone();
     let key_poll = key.clone();
     let base_poll = base_dir.clone();
+    let files_spawn = files.clone();
+    let cfg_spawn = cfg.clone();
+    let summary_poll = summary.clone();
     poll.start(
         TimerMode::Repeated,
-        Duration::from_millis(50),
+        Duration::from_millis(30),
         move || {
+            if !state_poll.replace(true) {
+                // 事件循环已运行：0ms 立即显示进度卡片（常驻置底 + MD3E 变形加载）
+                if cfg_spawn.send_show_progress_card {
+                    toasts_poll.show_keyed(
+                        &format!("正在发送到 {label_poll}…"),
+                        &summary_poll,
+                        "send",
+                        0,
+                        0,
+                        &key_poll,
+                        cfg_spawn.send_pin_progress_bottom,
+                        true,
+                        true,
+                    );
+                }
+                let tx = tx.clone();
+                let files = files_spawn.clone();
+                let device_id = cfg_spawn.device_id.clone();
+                let device_label = cfg_spawn.device_label.clone();
+                let cli_path = cfg_spawn.kdeconnect_cli_path.clone();
+                let _ = std::thread::Builder::new()
+                    .name("send-to-phone".to_string())
+                    .spawn(move || {
+                        let result = send_to_phone::send_files_with(
+                            &files,
+                            &device_id,
+                            &device_label,
+                            &cli_path,
+                        );
+                        let _ = tx.send(result);
+                    });
+                return;
+            }
             let Ok(result) = rx.try_recv() else {
                 return;
             };
@@ -1603,7 +1620,7 @@ fn run_send_cli_mode(
                     if sound_enabled {
                         play_alert_sound(&sound_file, &base_poll);
                     }
-                    success_ms + 300
+                    success_ms + 350
                 }
                 Err(err) => {
                     toasts_poll.finish_by_key(
@@ -1614,7 +1631,7 @@ fn run_send_cli_mode(
                         2,
                         failure_ms,
                     );
-                    failure_ms + 300
+                    failure_ms + 350
                 }
             };
             Timer::single_shot(Duration::from_millis(hold_ms), || {
@@ -1628,6 +1645,8 @@ fn run_send_cli_mode(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 在创建任何按需窗口/CLI 发卡窗口之前先选定 Slint 后端，避免事件循环启动前 Component::new 失败静默丢卡片
+    let _ = slint::BackendSelector::new().select();
     // 启动时创建隐藏的 WS_POPUP owner 窗口（Toast / 关机胶囊永不进入任务栏与 Alt+Tab）
     theme::init_overlay_owner();
     let base_dir = app_base_dir();
@@ -1655,7 +1674,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 启动提示（不预热历史 / 设置窗口）
     toasts.show(
         "MD3 Notify (Rust)",
-        &format!("已启动 · 历史上限{}条（无预热）", startup.history_max_items),
+        &format!("v{} 已启动 · 历史上限{}条（无预热）", env!("CARGO_PKG_VERSION"), startup.history_max_items),
         "就绪",
         startup.clip_display_ms.max(1500),
     );
@@ -1789,6 +1808,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut adb_next_refresh: u32 = 0;
     let mut notif_warned = false;
     let mut notif_error_shown = false;
+    let mut sendto_repaired = false;
 
     poll_timer.start(
         TimerMode::Repeated,
@@ -1808,6 +1828,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         theme::apply_to_settings(win, &snap);
                     }
                     poll_shutdown.borrow().apply_theme(&snap);
+                }
+            }
+
+            // 0.9 启动后自动检测并修复 SendTo「发送到手机」快捷方式（旧 PowerShell / 旧路径）
+            if !sendto_repaired && theme_ticks >= 2 {
+                sendto_repaired = true;
+                let (ok, _) = send_to_phone::query_sendto_shortcut();
+                if !ok {
+                    if let Err(err) = send_to_phone::create_or_repair_sendto_shortcut() {
+                        poll_toasts.show_toned(
+                            "「发送到手机」快捷方式修复失败",
+                            &err,
+                            "error",
+                            4200,
+                            2,
+                        );
+                    }
                 }
             }
 

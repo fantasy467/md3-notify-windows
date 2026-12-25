@@ -740,14 +740,9 @@ mod imp {
             }
         }
         controller.instances.remove(&key);
-        if !cfg.allow_multi_scrcpy {
-            let drain: Vec<ScrcpyInstance> = controller.instances.drain().map(|(_, v)| v).collect();
-            for inst in drain {
-                let mut child = inst.child.lock().unwrap_or_else(|e| e.into_inner());
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
+        // 多设备共存优先：无论 AllowMultiScrcpy 历史取值如何，都不结束其他 serial 的 scrcpy.exe
+        // （该配置仅保留兼容旧配置字段，实际启动始终按设备并存，避免误杀另一台投屏）
+        let _ = cfg.allow_multi_scrcpy;
         let Some(exe) = resolve_scrcpy_exe(base_dir, &cfg.scrcpy_exe_path) else {
             return ToggleOutcome::NotFound;
         };
@@ -790,16 +785,8 @@ mod imp {
             }
         }
         controller.instances.remove(&key);
-
-        if !cfg.allow_multi_scrcpy {
-            let drain: Vec<ScrcpyInstance> = controller.instances.drain().map(|(_, v)| v).collect();
-            for inst in drain {
-                let mut child = inst.child.lock().unwrap_or_else(|e| e.into_inner());
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            controller.hidden.clear();
-        }
+        // 多设备共存优先：启动新 serial 时不结束任何其他 serial 实例，也不清空其他设备的显隐状态
+        let _ = cfg.allow_multi_scrcpy;
 
         let mut target = cfg.clone();
         target.scrcpy_serial = serial.to_string();

@@ -185,7 +185,7 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
     menu.append(&quit)?;
 
     let tray = TrayIconBuilder::new()
-        .with_tooltip("MD3 Notify (Rust)")
+        .with_tooltip(concat!("MD3 Notify (Rust) v", env!("CARGO_PKG_VERSION")))
         .with_icon(icon)
         .with_menu(Box::new(menu))
         // 左键直接切换投屏；右键才弹出托盘菜单
