@@ -80,6 +80,11 @@ export component HistoryWindow inherits Window {
             border-color: search-input.has-focus ? Theme.primary : transparent;
             clip: true;
 
+            animate border-color {
+                duration: 100ms;
+                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+            }
+
             // 容器底层点击热区：点击任意空白/图标区域均可聚焦
             TouchArea {
                 z: 0;

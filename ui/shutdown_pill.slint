@@ -5,9 +5,9 @@ import { MdIconButton } from "components/button.slint";
 import { MdText } from "components/typography.slint";
 
 // MD3E 定时关机倒计时悬浮胶囊：
-// 视觉胶囊固定高 40、pad 0 12 0 16、gap 8、radius 9999、bg card-bg 纯白/深色 #211F26、无边框；
-// 悬浮层极轻单层阴影（offset_y 2 / blur 8）；左侧图标 18（预警 tertiary / 正常 primary），
-// 等宽数字 label-large，右侧取消 28x28 IconButton；四周 8px 透明阴影留白。
+// 视觉胶囊固定高 40、pad 0 12 0 16、gap 8、radius 9999、bg floating-bg 纯白/深色 #2B2930、无边框；
+// 悬浮层极轻单层阴影（offset_y 2 / blur 8）；左侧图标 18（预警 error / 正常 primary），
+// 等宽 monospace 数字 label-large，右侧取消 28x28 IconButton；四周 8px 透明阴影留白。
 // 动画：弹出 opacity 0->1 + y +12->0（260ms）；关闭 opacity 1->0 + y 0->+12（180ms）。
 export component ShutdownPillWindow inherits Window {
     default-font-family: Theme.font-family;
@@ -96,12 +96,13 @@ export component ShutdownPillWindow inherits Window {
                     MdIcon {
                         name: "timer";
                         icon-size: 18px;
-                        icon-color: root.warning ? Theme.tertiary : Theme.primary;
+                        icon-color: root.warning ? Theme.error : Theme.primary;
                     }
 
                     MdText {
                         text: root.countdown-text;
                         horizontal-stretch: 1;
+                        font-family: "monospace";
                         type-size: Theme.type-label-large-size;
                         type-line-height-factor: Theme.type-label-large-line-height-factor;
                         type-weight: Theme.type-label-large-weight;

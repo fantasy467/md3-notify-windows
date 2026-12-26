@@ -12,6 +12,7 @@
 - **非整百字重量化**（`src/system_font.rs`）：量化到最近标准百位阶梯（`550..=649 -> 600`、`650..=749 -> 700`，`100..=900` 钳制），规避 Slint 1.19.1 `femtovg/shared-parley + fontique` 在静态字重家族上对 `603` 这类权重的静默跳档；`raw_lf_weight` / `resolved_weight` 日志仍保留原始值。
 - **渲染层观测日志**（`system_font.log`）：新增 `renderer="<当前 Slint 渲染后端名>"`（默认 `winit-femtovg`；软件渲染构建为 `winit-software`；环境变量 `SLINT_BACKEND` 优先）与 `text_antialias_mode="slint_default"`；不修改 Slint 渲染后端或抗锯齿链路。
 - **同步修复**：包含上一版发布后的 `theme_presets.rs` 未使用字段警告消除，CI 保持 Rust 0 警告。
+- **v2.4.0 发布后细节精修（2026-12-26）**：关机胶囊预警态改用 `Theme.error`（云海蓝等单色系主题也能明显区分）、倒计时数字显式指定 `monospace` 防宽度抖动；`select.slint` 增加箭头 0°→180° 旋转（200ms）、超过 8 项 `Flickable` 滚动、退出 100ms 淡出后再 `close()`、`Theme.menu-open-scale` 0.85 缩放与触发器 `MdFocusRing`；`tabs.slint` 按压态改回 `Theme.state-pressed`（0.10）、Tab 焦点环改为 0px 直角；Syncthing 本地保存路径「浏览...」按钮宽由 64px 统一为 60px；`button.slint` Elevated 阴影偏移与模糊同步 100ms 过渡、`history.slint` 搜索框边框 100ms 过渡、`text_field.slint` 占位符仅在文本为空时隐藏；清理 `toast.slint`/`toast.rs` 16ms/32px、`switch.slint` 轨道色、`text_field.slint` field-bg 色值与 `shutdown_pill.slint` 深色底色过期注释。
 
 ## v2.3.0（2026-12-26）：公开发布版（官方 M3E 图标 + 体积 / 内存 / 流畅度优化）
 

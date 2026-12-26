@@ -53,8 +53,8 @@ export component MdButton inherits Rectangle {
         duration: Theme.motion-fast-effects;
         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
     }
-    animate drop-shadow-blur {
-        duration: Theme.motion-fast-effects;
+    animate drop-shadow-blur, drop-shadow-offset-y {
+        duration: 100ms;
         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
     }
     animate border-radius {

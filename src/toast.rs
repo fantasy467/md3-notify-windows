@@ -3,7 +3,7 @@
 //   或下标重排；窗口尺寸按最大堆叠高度固定，动画期间绝不移动/缩放 Win32 窗口句柄，空区域点击穿透；
 // - 每张卡片由 Rust 持久化 id / slot / target_y / current_y / target_opacity / current_opacity，
 //   Slint 槽位只做 y: current-y * 1px、opacity: current-opacity 的直接绑定（不叠加隐式 animate）；
-// - 入场：分配空闲槽位后写初始态 current_y = target_y + 32.0、current_opacity = 0.0，再启动 8ms Timer；
+// - 入场：分配空闲槽位后写初始态 current_y = target_y + 16.0、current_opacity = 0.0，再启动 8ms Timer；
 // - 上推：仅更新已有槽位 target_y（sticky 固定最底，普通区在最上方按最新在下排列），绝不重置 current_y；
 // - 退场：exiting=true、target_opacity=0、target_y -= 14.0，待 current_opacity <= 0.02 后回收槽位；
 // - 每 tick 用真实 Instant dt 计算 factor = 1 - exp(-dt * k)（y k=12 / opacity k=16）；
@@ -433,7 +433,7 @@ impl ToastManager {
         }
 
         st.work_area = Some(screen_work_area());
-        // 初始化新槽位初始态（current_y = target_y + 32、current_opacity = 0）并显示窗口，
+        // 初始化新槽位初始态（current_y = target_y + 16、current_opacity = 0）并显示窗口，
         // 随后在窗口已显示状态下立即启动 8ms 显式动画 Timer
         relayout(&mut st, &settings);
         if let Some(rt) = st.runtime.as_ref() {
@@ -889,7 +889,7 @@ fn refresh_hit_regions(st: &StackState, settings: &ToastSettings) {
     theme::set_toast_hit_regions(rects);
 }
 
-/// 统一布局：仅更新每张卡片 target_y（及新槽位初始 current_y = target_y + 32 / opacity 0），
+/// 统一布局：仅更新每张卡片 target_y（及新槽位初始 current_y = target_y + 16 / opacity 0），
 /// 已有槽位的 current_y 绝不被重置；窗口仅在首次显示 / 设置 / 工作区变化时调整几何，动画期间固定。
 fn relayout(st: &mut StackState, settings: &ToastSettings) {
     if st.items.is_empty() || st.runtime.is_none() {

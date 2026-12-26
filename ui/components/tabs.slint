@@ -107,7 +107,7 @@ export component MdTabBar inherits Rectangle {
                 border-radius: 0px;
                 background: tab.fg;
                 opacity: !tab-touch.enabled ? 0.0
-                    : tab-touch.pressed ? Theme.state-dragged
+                    : tab-touch.pressed ? Theme.state-pressed
                     : tab-focus.has-focus ? Theme.state-focus
                     : tab-touch.has-hover ? Theme.state-hover
                     : 0.0;
@@ -158,7 +158,7 @@ export component MdTabBar inherits Rectangle {
 
             MdFocusRing {
                 active: tab-focus.has-focus;
-                ring-radius: Theme.card-radius + Theme.focus-ring-control-radius-add;
+                ring-radius: 0px;
                 ring-offset: Theme.focus-ring-control-offset;
                 target-width: tab.width;
                 target-height: tab.height;

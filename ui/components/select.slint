@@ -5,7 +5,8 @@ import { MdStateLayer } from "state_layer.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
 // MD3E 桌面紧凑 Select：触发器 h32、radius 8、padding-x 10、字号 12.5、无反框、右箭头 18px
-// Popup：card-bg、radius 8、padding 4、min-w 112 / max-w 280、悬浮层极轻阴影
+// 展开：箭头 0°->180° 旋转（200ms）、菜单 0.85->1 缩放 + 淡入、超过 8 项 Flickable 滚动、退出 100ms 淡出后关闭
+// Popup：floating-bg、radius 8、padding 4、min-w 112 / max-w 280、悬浮层极轻阴影
 // MenuItem：h44（副文案 60）、px12、gap12、选中 tertiary-container/on-tertiary-container
 export component MdSelect inherits Rectangle {
     in property <[string]> options: [];
@@ -16,10 +17,19 @@ export component MdSelect inherits Rectangle {
     callback selected(int);
 
     property <bool> popup-open: popup.is-open;
+    property <bool> closing: false;
     in-out property <int> popup-open-count: 0;
     changed popup-open => {
         if (self.popup-open) {
+            self.closing = false;
             self.popup-open-count += 1;
+        } else {
+            self.closing = false;
+        }
+    }
+    function request-close() {
+        if (root.popup-open && !root.closing) {
+            root.closing = true;
         }
     }
 
@@ -62,13 +72,34 @@ export component MdSelect inherits Rectangle {
         name: "chevron-down";
         icon-size: 18px;
         icon-color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: root.popup-open && !root.closing ? 180deg : 0deg;
+        animate transform-rotation {
+            duration: 200ms;
+            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        }
     }
 
     touch := MdStateLayer {
         enabled: root.enabled;
         state-color: Theme.on-surface;
         layer-radius: Theme.field-radius;
-        clicked => { popup.show(); }
+        clicked => {
+            if (!root.popup-open) {
+                root.closing = false;
+                popup.show();
+            } else {
+                root.request-close();
+            }
+        }
+    }
+
+    MdFocusRing {
+        active: touch.has-focus;
+        ring-radius: Theme.field-radius + Theme.focus-ring-control-radius-add;
+        ring-offset: Theme.focus-ring-control-offset;
+        target-width: root.width;
+        target-height: root.height;
     }
 
     popup := PopupWindow {
@@ -81,9 +112,16 @@ export component MdSelect inherits Rectangle {
         menu-bg := Rectangle {
             property <bool> opened: false;
             property <int> generation: root.popup-open-count;
-            changed generation => { menu-bg.opened = false; }
-            opacity: root.popup-open && menu-bg.opened ? 1.0 : 0.0;
-            y: root.popup-open && menu-bg.opened ? 0px : -6px;
+            property <bool> shown: root.popup-open && menu-bg.opened && !root.closing;
+            changed generation => {
+                menu-bg.opened = false;
+                menu-flick.content-y = 0px;
+            }
+            opacity: menu-bg.shown ? 1.0 : 0.0;
+            y: menu-bg.shown ? 0px : -6px;
+            transform-origin: { x: 0px, y: 0px };
+            transform-scale-x: menu-bg.shown ? 100% : 100% * Theme.menu-open-scale;
+            transform-scale-y: menu-bg.shown ? 100% : 100% * Theme.menu-open-scale;
             background: Theme.floating-bg;
             border-radius: Theme.menu-radius;
             drop-shadow-color: Theme.enable-shadows ? Theme.floating-shadow-color : transparent;
@@ -92,90 +130,118 @@ export component MdSelect inherits Rectangle {
             drop-shadow-offset-x: 0px;
 
             animate opacity {
-                duration: 120ms;
+                duration: root.closing ? 100ms : 120ms;
                 easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
             }
             animate y {
-                duration: 200ms;
-                easing: Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
+                duration: root.closing ? 100ms : 200ms;
+                easing: root.closing
+                    ? Easing.cubic-bezier(0.3, 0.0, 1.0, 1.0)
+                    : Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
+            }
+            animate transform-scale-x, transform-scale-y {
+                duration: root.closing ? 100ms : 200ms;
+                easing: root.closing
+                    ? Easing.cubic-bezier(0.3, 0.0, 1.0, 1.0)
+                    : Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
             }
 
             Timer {
                 interval: 12ms;
-                running: root.popup-open && !menu-bg.opened;
+                running: root.popup-open && !menu-bg.opened && !root.closing;
                 triggered => { menu-bg.opened = true; }
             }
 
-            VerticalLayout {
-                padding: Theme.space-xs;
-                spacing: 0px;
+            close-timer := Timer {
+                interval: 100ms;
+                running: root.closing && root.popup-open;
+                triggered => { popup.close(); }
+            }
 
-                for opt[idx] in root.options : opt-row := Rectangle {
-                    property <int> last-idx: root.options.length - 1;
-                    property <bool> is-first: idx == 0;
-                    property <bool> is-last: idx == opt-row.last-idx;
-                    property <bool> is-selected: idx == root.current-index;
-                    property <string> sub: idx < root.option-secondary.length ? root.option-secondary[idx] : "";
+            menu-flick := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                interactive: root.options.length > 8;
+                mouse-drag-pan-enabled: root.options.length > 8;
+                content-width: parent.width;
+                content-height: root.options.length * root.item-height + 8px;
 
-                    height: opt-row.sub != "" ? 60px : 44px;
-                    background: opt-row.is-selected ? Theme.tertiary-container : transparent;
-                    border-top-left-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-first ? Theme.card-radius : Theme.shape-xs);
-                    border-top-right-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-first ? Theme.card-radius : Theme.shape-xs);
-                    border-bottom-left-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-last ? Theme.card-radius : Theme.shape-xs);
-                    border-bottom-right-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-last ? Theme.card-radius : Theme.shape-xs);
-                    clip: true;
+                menu-list := VerticalLayout {
+                    width: parent.width;
+                    height: root.options.length * root.item-height + 8px;
+                    padding: Theme.space-xs;
+                    spacing: 0px;
 
-                    animate background {
-                        duration: Theme.motion-fast-effects;
-                        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-                    }
+                    for opt[idx] in root.options : opt-row := Rectangle {
+                        property <int> last-idx: root.options.length - 1;
+                        property <bool> is-first: idx == 0;
+                        property <bool> is-last: idx == opt-row.last-idx;
+                        property <bool> is-selected: idx == root.current-index;
+                        property <string> sub: idx < root.option-secondary.length ? root.option-secondary[idx] : "";
 
-                    HorizontalLayout {
-                        padding-left: Theme.space-md;
-                        padding-right: Theme.space-md;
-                        spacing: 0px;
-                        alignment: start;
+                        height: opt-row.sub != "" ? 60px : 44px;
+                        background: opt-row.is-selected ? Theme.tertiary-container : transparent;
+                        border-top-left-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-first ? Theme.card-radius : Theme.shape-xs);
+                        border-top-right-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-first ? Theme.card-radius : Theme.shape-xs);
+                        border-bottom-left-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-last ? Theme.card-radius : Theme.shape-xs);
+                        border-bottom-right-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-last ? Theme.card-radius : Theme.shape-xs);
+                        clip: true;
 
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
+                        animate background {
+                            duration: Theme.motion-fast-effects;
+                            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+                        }
+
+                        HorizontalLayout {
+                            padding-left: Theme.space-md;
+                            padding-right: Theme.space-md;
                             spacing: 0px;
+                            alignment: start;
 
-                            MdText {
-                                text: opt;
-                                type-size: Theme.type-body-medium-size;
-                                type-line-height-factor: Theme.type-body-medium-line-height-factor;
-                                type-weight: Theme.type-body-medium-weight;
-                                type-emph-weight: Theme.type-body-medium-emph-weight;
-                                type-letter-spacing: Theme.type-body-medium-letter-spacing;
-                                type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
-                                color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface;
-                                overflow: elide;
-                            }
-                            if opt-row.sub != "" : MdText {
-                                text: opt-row.sub;
-                                type-size: Theme.type-body-small-size;
-                                type-line-height-factor: Theme.type-body-small-line-height-factor;
-                                type-weight: Theme.type-body-small-weight;
-                                type-emph-weight: Theme.type-body-small-emph-weight;
-                                type-letter-spacing: Theme.type-body-small-letter-spacing;
-                                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
-                                color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface-variant;
-                                overflow: elide;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 0px;
+
+                                MdText {
+                                    text: opt;
+                                    type-size: Theme.type-body-medium-size;
+                                    type-line-height-factor: Theme.type-body-medium-line-height-factor;
+                                    type-weight: Theme.type-body-medium-weight;
+                                    type-emph-weight: Theme.type-body-medium-emph-weight;
+                                    type-letter-spacing: Theme.type-body-medium-letter-spacing;
+                                    type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
+                                    color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface;
+                                    overflow: elide;
+                                }
+                                if opt-row.sub != "" : MdText {
+                                    text: opt-row.sub;
+                                    type-size: Theme.type-body-small-size;
+                                    type-line-height-factor: Theme.type-body-small-line-height-factor;
+                                    type-weight: Theme.type-body-small-weight;
+                                    type-emph-weight: Theme.type-body-small-emph-weight;
+                                    type-letter-spacing: Theme.type-body-small-letter-spacing;
+                                    type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                                    color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface-variant;
+                                    overflow: elide;
+                                }
                             }
                         }
-                    }
 
-                    // MenuItem StateLayer + 点击
-                    opt-touch := MdStateLayer {
-                        enabled: true;
-                        focusable: false;
-                        state-color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface;
-                        layer-radius: 0px;
-                        clicked => {
-                            root.current-index = idx;
-                            popup.close();
-                            root.selected(idx);
+                        // MenuItem StateLayer + 点击（先播放 100ms 淡出，再由 close-timer 真正 close）
+                        opt-touch := MdStateLayer {
+                            enabled: !root.closing;
+                            focusable: false;
+                            state-color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface;
+                            layer-radius: 0px;
+                            clicked => {
+                                if (root.closing) { return; }
+                                root.current-index = idx;
+                                root.selected(idx);
+                                root.request-close();
+                            }
                         }
                     }
                 }

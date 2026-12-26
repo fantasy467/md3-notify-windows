@@ -6,10 +6,10 @@ import { MdExpressiveLoader } from "components/loading_indicator.slint";
 
 // 单个透明无框 ToastStackWindow，固定 8 个常驻槽位（禁止 for / VecModel 动态增删与节点重排）：
 // - 每个槽位直接绑定 Rust 写入的 current-y / current-opacity（无任何 Slint 隐式 animate y / opacity，
-//   避免与 Rust 16ms 显式指数阻尼动画双重插值打架）；
+//   避免与 Rust 8ms 显式指数阻尼动画双重插值打架）；
 // - Rust 侧维护稳定 id、target_y / target_opacity，并以真实 Instant dt 逐帧缓动：
-//   新卡 current_y = target_y + 32、current_opacity = 0 起步；退场 target_y -14、target_opacity = 0，
-//   current_opacity <= 0.02 后回收槽位；全部槽位收敛后立即停止 16ms 动画定时器；
+//   新卡 current_y = target_y + 16、current_opacity = 0 起步；退场 target_y -14、target_opacity = 0，
+//   current_opacity <= 0.02 后回收槽位；全部槽位收敛后立即停止 8ms 动画定时器；
 // - 窗口尺寸按最大堆叠高度固定，动画期间不移动/缩放 Win32 窗口；空区域透明点击穿透；
 // - 卡片内部阴影 / 内容两态切换 / 加载动画仍保留轻量 Slint 原生过渡；
 // - 纯白/深色无边框 + 极轻单层阴影（hover 150ms 过渡），同一 replace_key 内容淡出 110ms 后切换淡入。

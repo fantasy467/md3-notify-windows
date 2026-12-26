@@ -3,7 +3,7 @@ import { MdText } from "typography.slint";
 import { MdIcon } from "icon.slint";
 
 // MD3E 桌面紧凑 TextField：宽220、高32（可覆盖）、radius 8、左右 padding 10、字号 12.5
-// 常态：无边框纯色块 field-bg（Light #F2EDF7 / Dark #18161C）；Focus：仅 1.5px primary 描边（无外框）；
+// 常态：无边框纯色块 field-bg（Light #FFFFFF / Dark #2B2930）；Focus：仅 1.5px primary 描边（无外框）；
 // 错误态：1.5px error 描边；文本/占位符左对齐垂直居中并裁切。
 export component MdTextField inherits VerticalLayout {
     in-out property <string> text: "";
@@ -99,7 +99,7 @@ export component MdTextField inherits VerticalLayout {
         }
 
         // 占位文字：与 TextInput 文本起点一致，左对齐垂直居中
-        if root.text == "" && root.placeholder != "" && !input.has-focus : MdText {
+        if root.text == "" && root.placeholder != "" : MdText {
             x: 10px + (root.leading-icon != "" ? 22px : 0px);
             y: 0px;
             width: field-box.width - 20px
