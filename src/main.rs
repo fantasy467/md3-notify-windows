@@ -2666,7 +2666,7 @@ fn apply_scrcpy_toggle(
     cfg: &AppConfig,
 ) {
     let outcome = scrcpy_ctrl.toggle(base_dir, cfg);
-    app_tray.set_scrcpy_hidden(scrcpy_ctrl.is_hidden());
+    app_tray.set_scrcpy_state(scrcpy_ctrl.tray_state());
     match outcome {
         ToggleOutcome::Hidden => toasts.show_keyed(
             "投屏已隐藏",
@@ -2747,7 +2747,7 @@ fn apply_scrcpy_serial(
 ) {
     // 按 serial 维护多实例：启动新设备不会关闭其他 serial；同一设备已运行则仅恢复/置顶
     let outcome = scrcpy_ctrl.launch_serial(base_dir, cfg, serial);
-    app_tray.set_scrcpy_hidden(scrcpy_ctrl.is_hidden());
+    app_tray.set_scrcpy_state(scrcpy_ctrl.tray_state());
     match outcome {
         ToggleOutcome::Launching(_exe) => {
             toasts.show_keyed(
@@ -3914,7 +3914,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         if !focused {
                             let _ = scrcpy_ctrl.show_existing();
-                            app_tray.set_scrcpy_hidden(scrcpy_ctrl.is_hidden());
+                            app_tray.set_scrcpy_state(scrcpy_ctrl.tray_state());
                         }
                     }
                     _ => {}
@@ -3935,6 +3935,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             // 1.65 记住各设备 scrcpy 窗口位置（移动后自动写入 ScrcpyWindowPositions）
             capture_scrcpy_positions(&mut scrcpy_ctrl, &poll_cfg, &poll_base_dir);
+
+            // 1.66 投屏三态托盘图标：未投屏蓝 / 投屏中且可见黄 / 投屏中且隐藏红（每 250ms 同步，外部启动/关闭也联动）
+            app_tray.set_scrcpy_state(scrcpy_ctrl.tray_state());
 
             // 1.7 后台异步刷新 `adb devices -l` → 托盘「投屏指定设备 ▸」动态列表（不阻塞 UI）
             adb_ticks = adb_ticks.wrapping_add(1);

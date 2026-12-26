@@ -24,6 +24,15 @@ const MOD_SHIFT: u32 = 0x0004;
 const MOD_WIN: u32 = 0x0008;
 const MOD_NOREPEAT: u32 = 0x4000;
 
+/// 托盘图标三态：未投屏（蓝）/ 投屏中且窗口可见（黄）/ 投屏中且被隐藏（红）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrayMirrorState {
+    #[default]
+    Inactive,
+    Active,
+    Hidden,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToggleOutcome {
     Hidden,
@@ -236,7 +245,8 @@ impl ScrcpyController {
         Self::default()
     }
 
-    /// 当前是否处于「已隐藏」状态（托盘图标据此联动）
+    /// 当前是否处于「已隐藏」状态（保留给旧逻辑/诊断使用）
+    #[allow(dead_code)]
     pub fn is_hidden(&self) -> bool {
         #[cfg(windows)]
         {
@@ -245,6 +255,29 @@ impl ScrcpyController {
         #[cfg(not(windows))]
         {
             false
+        }
+    }
+
+    /// 计算托盘图标状态（主线程 poll_timer 周期同步，外部手动开关 scrcpy 也能正确联动）：
+    /// - 被本程序隐藏的 scrcpy 窗口仍存活 → Hidden（红）
+    /// - 未隐藏且存在可见 scrcpy 顶层窗口（含外部启动）→ Active（黄）
+    /// - 否则 → Inactive（蓝）
+    pub fn tray_state(&mut self) -> TrayMirrorState {
+        #[cfg(windows)]
+        {
+            self.hidden.retain(|h| is_window_alive(*h));
+            if !self.hidden.is_empty() {
+                return TrayMirrorState::Hidden;
+            }
+            if imp::has_visible_scrcpy_window() {
+                TrayMirrorState::Active
+            } else {
+                TrayMirrorState::Inactive
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            TrayMirrorState::Inactive
         }
     }
 
@@ -462,6 +495,11 @@ mod imp {
             )
         };
         list
+    }
+
+    /// 是否存在可见的 scrcpy 顶层窗口（用于投屏中黄色托盘图标）
+    pub(super) fn has_visible_scrcpy_window() -> bool {
+        find_scrcpy_windows().into_iter().any(|h| is_visible(h))
     }
 
     struct PidWindowSearch {

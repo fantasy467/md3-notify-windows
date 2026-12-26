@@ -1,5 +1,5 @@
 use crate::config::AppConfig;
-use crate::scrcpy::AdbDevice;
+use crate::scrcpy::{AdbDevice, TrayMirrorState};
 use crate::shutdown::format_clock;
 use crate::sunshine::ServiceState;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
@@ -8,8 +8,9 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 pub struct AppTray {
     icon: TrayIcon,
     normal_icon: Icon,
+    active_icon: Icon,
     hidden_icon: Icon,
-    scrcpy_hidden: bool,
+    scrcpy_state: TrayMirrorState,
     /// 投屏组（一级平铺）：打开手机投屏 / 投屏指定设备 ▸ / 连接时自动投屏
     pub toggle_scrcpy: MenuItem,
     pub _device_menu: Submenu,
@@ -54,16 +55,59 @@ pub struct AppTray {
     pub quit: MenuItem,
 }
 
-fn load_ico_bytes(bytes: &[u8]) -> Option<Icon> {
-    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
+/// 读取 Windows 托盘小图标目标像素尺寸。
+/// 基线取 32px：即使托盘在进程尚未 DPI 感知时创建，系统把 32px 缩小到 16/20/24px 也清晰；
+/// 高 DPI（250%+）SM_CXSMICON>32 时再取更大的 48/64 帧，避免 16px 小图被放大发糊。
+fn tray_target_icon_px() -> u32 {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        (GetSystemMetrics(SM_CXSMICON).max(32) as u32).min(256)
+    }
+    #[cfg(not(windows))]
+    {
+        32
+    }
+}
+
+/// 从多尺寸 ICO 中精准抽取与托盘目标尺寸最接近的 PNG 帧，避免拿 256px 大图让系统缩放发糊。
+fn load_ico_tray_icon(bytes: &[u8]) -> Option<Icon> {
+    if bytes.len() < 6 {
+        return None;
+    }
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    if bytes.len() < 6 + count * 16 {
+        return None;
+    }
+    let target = tray_target_icon_px();
+    let mut best: Option<(u32, usize, usize)> = None;
+    for i in 0..count {
+        let base = 6 + i * 16;
+        let w = if bytes[base] == 0 { 256u32 } else { bytes[base] as u32 };
+        let size = u32::from_le_bytes([bytes[base + 8], bytes[base + 9], bytes[base + 10], bytes[base + 11]]) as usize;
+        let off = u32::from_le_bytes([bytes[base + 12], bytes[base + 13], bytes[base + 14], bytes[base + 15]]) as usize;
+        if off.checked_add(size).map(|end| end > bytes.len()).unwrap_or(true) || size < 8 {
+            continue;
+        }
+        // 优先精确匹配目标尺寸，其次选比目标略大的最小尺寸，最后回退最大可用尺寸
+        let score = if w == target { 0u32 } else if w > target { 1000 + (w - target) } else { 10000 + (target - w) };
+        if best.map(|(b, _, _)| score < b).unwrap_or(true) {
+            best = Some((score, off, size));
+        }
+    }
+    let (_, off, size) = best?;
+    let frame = bytes.get(off..off + size)?;
+    let img = image::load_from_memory(frame).ok()?.into_rgba8();
     let (width, height) = img.dimensions();
     Icon::from_rgba(img.into_raw(), width, height).ok()
 }
 
 pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>> {
-    let normal_icon = load_ico_bytes(include_bytes!("../assets/app_icon.ico"))
+    let normal_icon = load_ico_tray_icon(include_bytes!("../assets/app_icon.ico"))
         .ok_or("failed to decode app_icon.ico")?;
-    let hidden_icon = load_ico_bytes(include_bytes!("../assets/app_icon_hidden.ico"))
+    let active_icon = load_ico_tray_icon(include_bytes!("../assets/app_icon_active.ico"))
+        .ok_or("failed to decode app_icon_active.ico")?;
+    let hidden_icon = load_ico_tray_icon(include_bytes!("../assets/app_icon_hidden.ico"))
         .ok_or("failed to decode app_icon_hidden.ico")?;
     let icon = normal_icon.clone();
 
@@ -198,8 +242,9 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
     Ok(AppTray {
         icon: tray,
         normal_icon,
+        active_icon,
         hidden_icon,
-        scrcpy_hidden: false,
+        scrcpy_state: TrayMirrorState::Inactive,
         toggle_scrcpy,
         _device_menu: device_menu,
         device_placeholder: Some(device_placeholder),
@@ -355,18 +400,21 @@ pub fn set_autostart(_enabled: bool) -> Result<(), String> {
 }
 
 impl AppTray {
-    /// scrcpy 隐藏态联动托盘图标：正常 `app_icon.ico`，隐藏态 `app_icon_hidden.ico`
-    pub fn set_scrcpy_hidden(&mut self, hidden: bool) {
-        if self.scrcpy_hidden == hidden {
+    /// 投屏三态联动托盘图标：
+    /// - 未投屏：蓝色 `app_icon.ico`
+    /// - 投屏中且窗口可见：黄色 `app_icon_active.ico`
+    /// - 投屏中且已隐藏：红色 `app_icon_hidden.ico`
+    pub fn set_scrcpy_state(&mut self, state: TrayMirrorState) {
+        if self.scrcpy_state == state {
             return;
         }
-        let target = if hidden {
-            self.hidden_icon.clone()
-        } else {
-            self.normal_icon.clone()
+        let target = match state {
+            TrayMirrorState::Inactive => self.normal_icon.clone(),
+            TrayMirrorState::Active => self.active_icon.clone(),
+            TrayMirrorState::Hidden => self.hidden_icon.clone(),
         };
         if self.icon.set_icon(Some(target)).is_ok() {
-            self.scrcpy_hidden = hidden;
+            self.scrcpy_state = state;
         }
     }
 
