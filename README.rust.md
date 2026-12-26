@@ -4,6 +4,12 @@
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
 
+## 图标统一改用官方 M3E（Material Symbols Rounded）素材集（2026-12-26）
+
+- **软件内全部图标改用官方 Material Symbols Rounded（M3E 素材库）filled 字形路径**（`ui/components/icon.slint`）：不再使用手写描边路径，覆盖 `content_copy / close / content_paste / notifications / folder / timer / error / check / keyboard_arrow_down / search / web_asset / description / cast / tune / link / send / smartphone` 共 17 个实际使用的图标；只内嵌这 17 条 SVG 官方路径（总计约 5.7KB 字符），**不打包整套图标字体或素材包**，保持 exe 体积精简。
+- **应用/任务栏/托盘三态图标改用官方 `notifications` filled 字形合成**（`assets/app_icon.ico`、`assets/app_icon_hidden.ico`、`assets/app_icon_active.ico`）：由官方铃铛矢量路径生成全部 7 档 PNG 帧（16/24/32/48/64/128/256），替代此前手工绘制铃铛轮廓，16px 任务栏/高 DPI 托盘下边缘更锐利；保留蓝色（默认）/ 黄色（投屏中可见）/ 红色（投屏中隐藏）三态配色，ICO 体积同时由约 31KB 降至约 23–24KB。
+- **构建嵌入与交付不变**（`build.rs`）：仍由 `build.rs` 将 `assets/app_icon.ico` 嵌入 exe 图标资源（资源 ID 1），`windows-latest` CI 与 `md3-notify-rust-windows-x64` Artifact 名称保持不变。
+
 ## v2.2.2（2026-12-26）：补全 scrcpy `--keep-active`「保持活跃」
 
 - **新增 `--keep-active` 参数解析/重建与设置页「保持活跃」开关**（`src/scrcpy.rs`、`src/settings.rs`、`ui/settings.slint`）：对应 scrcpy 5.2「Keep the screen on by simulating user activity」；与「熄灭手机屏幕」`--turn-screen-off` 组合时，手机屏幕熄灭但系统持续模拟用户活动保持活跃，不锁屏，电脑投屏画面保持亮屏不熄灭。
