@@ -13,6 +13,7 @@
 - **流畅度**：Toast 窗口删除每帧多余目标属性写入并把显式阻尼 tick 提升至 8ms（适配高刷屏，空闲 0 CPU）；scrcpy 窗口检测改为 SDL 类名预过滤，避免每 250ms 对全部窗口调用 OpenProcess。
 - **本版累计功能**：官方 M3E 图标与 13 套主题、Syncthing 独立设置页（REST 直连 / 文件夹 / 设备 / 待处理请求）、scrcpy 多设备并存与全量参数（含 CBR 固定码率、保持活跃、屏幕超时）、通知栈固定槽位平滑动画、历史/编辑窗口增强、KDE Connect 零黑框发送、定时关机胶囊等。
 - **发布后修复（剪贴板编辑窗滚动）**：`ui/editor.slint` 将多行 `TextInput` 放入 `ScrollView`（`content-height = max(visible-height, preferred-height)`），光标移动时自动滚动跟随，长文本不再把底部按钮挤出窗口、可滚轮/拖动滚动条到末尾；每次重新打开回到文本顶部。
+- **字体适配规范 v2.0 收尾补齐（2026-12-26）**：全仓 `ui/**/*.slint` 审计确认 `font-family:` 硬编码 0 处（5 个顶层窗口统一 `default-font-family: Theme.font-family` 继承）、`font-weight:` 硬编码 0 处；额外将 `ui/components/tabs.slint` 与 `ui/settings.slint` 中共 11 处 `type-weight` / `type-emph-weight` / `label-weight` 字面量（400/500）改为对应 `Theme.type-*-weight` token，全部跟随 `max(原字重, Theme.font-weight-floor)`。`src/system_font.rs::font_weight_floor` 注入前将非整百字重量化到最近标准百位阶梯（`550..=649 -> 600`，依此类推），规避 Slint 1.19.1 femtovg / shared-parley + fontique 对静态字重家族的静默跳档；`system_font.log` 保留原始 `raw_lf_weight` / `resolved_weight`，并新增 `renderer` 与 `text_antialias_mode`（当前 `slint_default`）。
 
 ## 体积 / 内存占用 / 流畅度优化（2026-12-26）
 

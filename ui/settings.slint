@@ -83,7 +83,7 @@ component SmallBtn inherits MdBarButton {
     corner-radius: 8px;
     horizontal-padding: 10px;
     label-size: 12px;
-    label-weight: 500;
+    label-weight: Theme.type-label-medium-weight;
 }
 
 component FooterBtn inherits MdBarButton {
@@ -91,7 +91,7 @@ component FooterBtn inherits MdBarButton {
     corner-radius: 15px;
     horizontal-padding: 14px;
     label-size: 13px;
-    label-weight: 500;
+    label-weight: Theme.type-label-large-weight;
 }
 
 
@@ -100,8 +100,8 @@ component GroupTitle inherits MdText {
     text <=> root.label;
     type-size: 11.5px;
     type-line-height-factor: 1.35;
-    type-weight: 500;
-    type-emph-weight: 500;
+    type-weight: Theme.type-label-medium-weight;
+    type-emph-weight: Theme.type-label-medium-emph-weight;
     type-letter-spacing: Theme.type-label-medium-letter-spacing;
     type-emph-letter-spacing: Theme.type-label-medium-emph-letter-spacing;
     color: Theme.on-surface-variant;
@@ -113,8 +113,8 @@ component GroupTitle inherits MdText {
 component LabelText inherits MdText {
     type-size: 13px;
     type-line-height-factor: 1.25;
-    type-weight: 500;
-    type-emph-weight: 500;
+    type-weight: Theme.type-label-large-weight;
+    type-emph-weight: Theme.type-label-large-emph-weight;
     type-letter-spacing: Theme.type-body-medium-letter-spacing;
     type-emph-letter-spacing: Theme.type-body-medium-letter-spacing;
     color: Theme.on-surface;
@@ -127,8 +127,8 @@ component LabelText inherits MdText {
 component SubText inherits MdText {
     type-size: 10.5px;
     type-line-height-factor: 1.3;
-    type-weight: 400;
-    type-emph-weight: 400;
+    type-weight: Theme.type-body-small-weight;
+    type-emph-weight: Theme.type-body-small-emph-weight;
     type-letter-spacing: Theme.type-body-small-letter-spacing;
     type-emph-letter-spacing: Theme.type-body-small-letter-spacing;
     color: Theme.on-surface-variant;
@@ -141,8 +141,8 @@ component SubText inherits MdText {
 component SmallText inherits MdText {
     type-size: 11px;
     type-line-height-factor: 1.25;
-    type-weight: 500;
-    type-emph-weight: 500;
+    type-weight: Theme.type-label-small-weight;
+    type-emph-weight: Theme.type-label-small-emph-weight;
     type-letter-spacing: Theme.type-label-small-letter-spacing;
     type-emph-letter-spacing: Theme.type-label-small-letter-spacing;
     color: Theme.on-surface-variant;
@@ -510,8 +510,8 @@ component ThemeSwatch inherits Rectangle {
             height: parent.height;
             type-size: 11px;
             type-line-height-factor: 1.2;
-            type-weight: 500;
-            type-emph-weight: 500;
+            type-weight: Theme.type-label-small-weight;
+            type-emph-weight: Theme.type-label-small-emph-weight;
             color: Theme.surface;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -2897,8 +2897,8 @@ export component SettingsWindow inherits Window {
                     text: root.syncthing-confirm-title;
                     type-size: 15px;
                     type-line-height-factor: 1.3;
-                    type-weight: 500;
-                    type-emph-weight: 500;
+                    type-weight: Theme.type-title-medium-weight;
+                    type-emph-weight: Theme.type-title-medium-emph-weight;
                     color: Theme.on-surface;
                     wrap: word-wrap;
                 }
@@ -2906,8 +2906,8 @@ export component SettingsWindow inherits Window {
                     text: root.syncthing-confirm-message;
                     type-size: 12px;
                     type-line-height-factor: 1.45;
-                    type-weight: 400;
-                    type-emph-weight: 400;
+                    type-weight: Theme.type-body-small-weight;
+                    type-emph-weight: Theme.type-body-small-emph-weight;
                     color: Theme.on-surface-variant;
                     wrap: word-wrap;
                 }

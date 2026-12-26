@@ -74,19 +74,55 @@ pub fn font_family() -> String {
         .unwrap_or_default()
 }
 
+/// 把非整百字重（如 603）量化到最近的标准百位阶梯，供 `Theme.font-weight-floor` 注入。
+///
+/// Slint 1.19.1 的 femtovg/shared-parley 文本路径会把 `font-weight` 原样传给
+/// `parley::style::FontWeight::new(weight as f32)`，再由 fontique 按 CSS 规则匹配字体：
+/// 对静态字重家族（只有 600 / 700 两个 face）请求 603 会因“>=603 的最小字重”静默跳到 700，
+/// 而请求 600 才能精确命中 SemiBold；为避免非整百值静默跳档，统一四舍五入到百位阶梯
+/// （550..=649 -> 600，650..=749 -> 700，依此类推），原始值仍保留在 `raw_lf_weight` /
+/// `resolved_weight` 日志字段中。
+fn quantize_weight_to_standard_hundred(weight: u32) -> i32 {
+    let clamped = weight.clamp(100, 900);
+    (((clamped + 50) / 100) * 100).clamp(100, 900) as i32
+}
+
 /// 供 `Theme.font-weight-floor` 注入的字重下限：仅当系统字体成功解析且字重大于 400 时抬升到该值，
-/// 否则返回 400（保持项目原有字重 token 不变）。
+/// 否则返回 400（保持项目原有字重 token 不变）；非整百值在注入前量化到标准百位阶梯。
 pub fn font_weight_floor() -> i32 {
     RESOLUTION
         .get()
         .map(|r| {
             if r.enabled && !r.fallback_used && r.reason == "ok" && r.resolved_weight > 400 {
-                r.resolved_weight.min(900) as i32
+                quantize_weight_to_standard_hundred(r.resolved_weight)
             } else {
                 400
             }
         })
         .unwrap_or(400)
+}
+
+/// 当前 Slint 渲染后端观测名：优先环境变量 `SLINT_BACKEND`（与 BackendSelector 实际选择一致），
+/// 否则按编译 features 与 winit 默认渲染器优先级（femtovg 先于 software）推断。
+fn active_renderer_name() -> String {
+    if let Ok(raw) = std::env::var("SLINT_BACKEND") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_ascii_lowercase();
+        }
+    }
+    if cfg!(feature = "renderer-femtovg") {
+        "winit-femtovg".to_string()
+    } else if cfg!(feature = "renderer-software") {
+        "winit-software".to_string()
+    } else {
+        "slint_default".to_string()
+    }
+}
+
+/// Slint 1.19.1 未暴露应用侧文本抗锯齿模式设置，当前项目完全沿用 Slint 默认文本栅格化。
+fn text_antialias_mode_name() -> &'static str {
+    "slint_default"
 }
 
 fn read_config_file_follow_system_font(base_dir: &Path) -> String {
@@ -887,7 +923,7 @@ fn escape_log_field(value: &str) -> String {
 fn format_diagnostic_log(r: &SystemFontResolution) -> String {
     let timestamp = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%:z");
     format!(
-        "[SystemFont] time=\"{}\" enabled={} config_follow_system_font={} config_json_value=\"{}\" raw_logfont_face=\"{}\" raw_lf_weight={} matched_en_us=\"{}\" matched_localized=\"{}\" resolved_family=\"{}\" resolved_weight={} resolve_method=\"{}\" fallback_used={} reason=\"{}\" font_source=\"{}\"",
+        "[SystemFont] time=\"{}\" enabled={} config_follow_system_font={} config_json_value=\"{}\" raw_logfont_face=\"{}\" raw_lf_weight={} matched_en_us=\"{}\" matched_localized=\"{}\" resolved_family=\"{}\" resolved_weight={} resolve_method=\"{}\" fallback_used={} reason=\"{}\" font_source=\"{}\" renderer=\"{}\" text_antialias_mode=\"{}\"",
         timestamp,
         r.enabled,
         r.config_follow_system_font,
@@ -901,7 +937,9 @@ fn format_diagnostic_log(r: &SystemFontResolution) -> String {
         r.resolve_method,
         r.fallback_used,
         r.reason,
-        r.font_source
+        r.font_source,
+        escape_log_field(&active_renderer_name()),
+        text_antialias_mode_name()
     )
 }
 
@@ -940,6 +978,8 @@ mod tests {
         assert!(line.contains("fallback_used=false"));
         assert!(line.contains("reason=\"disabled\""));
         assert!(line.contains("font_source=\"none\""));
+        assert!(line.contains("renderer=\""));
+        assert!(line.contains("text_antialias_mode=\"slint_default\""));
     }
 
     #[test]
@@ -964,6 +1004,8 @@ mod tests {
         assert!(line.contains("raw_lf_weight=600"));
         assert!(line.contains("resolved_weight=600"));
         assert!(line.contains("resolve_method=\"gdi_interop\""));
+        assert!(line.contains("renderer=\""));
+        assert!(line.contains("text_antialias_mode=\"slint_default\""));
     }
 
     #[cfg(windows)]
@@ -981,4 +1023,16 @@ mod tests {
             assert_eq!(m.method, "gdi_interop");
         }
     }
+    #[test]
+    fn weight_floor_quantizes_non_hundred_values_to_standard_steps() {
+        assert_eq!(quantize_weight_to_standard_hundred(603), 600);
+        assert_eq!(quantize_weight_to_standard_hundred(550), 600);
+        assert_eq!(quantize_weight_to_standard_hundred(649), 600);
+        assert_eq!(quantize_weight_to_standard_hundred(650), 700);
+        assert_eq!(quantize_weight_to_standard_hundred(549), 500);
+        assert_eq!(quantize_weight_to_standard_hundred(400), 400);
+        assert_eq!(quantize_weight_to_standard_hundred(950), 900);
+        assert_eq!(quantize_weight_to_standard_hundred(50), 100);
+    }
+
 }
