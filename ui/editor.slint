@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme/tokens.slint";
 export { Theme }
 import { MdBarButton } from "components/button.slint";
@@ -23,6 +24,8 @@ export component EditorWindow inherits Window {
     changed focus-request => {
         edit-scope.focus();
         text-input.focus();
+        // 每次重新打开编辑窗都回到文本顶部，避免复用窗口时停留在上次滚动位置。
+        scroll.content-y = 0px;
     }
 
 
@@ -78,23 +81,36 @@ export component EditorWindow inherits Window {
                 background: Theme.card-bg;
                 border-radius: Theme.card-radius;
 
-                VerticalLayout {
-                    padding: 12px;
+                // 多行 TextInput 自身不会滚动；放进 ScrollView 并跟随光标位置滚动，
+                // 避免长文本把底部按钮挤出窗口且无法看到/编辑下方内容。
+                scroll := ScrollView {
+                    x: 12px;
+                    y: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height - 24px;
+                    content-width: self.visible-width;
+                    content-height: max(self.visible-height, text-input.preferred-height);
 
                     text-input := TextInput {
-                        horizontal-stretch: 1;
-                        vertical-stretch: 1;
                         text <=> root.edit-text;
                         single-line: false;
                         wrap: word-wrap;
                         horizontal-alignment: left;
                         color: Theme.on-surface;
-                                                font-size: Theme.type-body-medium-size;
+                        font-size: Theme.type-body-medium-size;
                         font-weight: Theme.type-body-medium-weight;
                         letter-spacing: Theme.type-body-medium-letter-spacing;
                         line-height-factor: Theme.type-body-medium-line-height-factor;
                         selection-foreground-color: Theme.on-primary;
                         selection-background-color: Theme.primary;
+                        page-height: scroll.visible-height;
+                        cursor-position-changed(cpos) => {
+                            if (cpos.y + scroll.content-y < 0px) {
+                                scroll.content-y = min(0px, max(scroll.visible-height - text-input.height, -cpos.y));
+                            } else if (cpos.y + scroll.content-y > scroll.visible-height - 20px) {
+                                scroll.content-y = min(0px, max(scroll.visible-height - text-input.height, scroll.visible-height - cpos.y - 20px));
+                            }
+                        }
                         key-pressed(event) => {
                             if (event.text == Key.Escape) {
                                 root.cancel-clicked();
