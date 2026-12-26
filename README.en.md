@@ -21,8 +21,8 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 
 | Edition | Installer | Description |
 | --- | --- | --- |
-| Full | `MD3Notify-Rust-Full-Setup-v2.3.0.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
-| Slim | `MD3Notify-Rust-Slim-Setup-v2.3.0.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
+| Full | `MD3Notify-Rust-Full-Setup-v2.4.0.exe` | Bundles the latest official scrcpy win64 portable build and Syncthing windows-amd64; ready out of the box |
+| Slim | `MD3Notify-Rust-Slim-Setup-v2.4.0.exe` | No bundled third-party binaries; automatically finds local scrcpy / Syncthing or uses custom paths from Settings |
 
 - Installs to `%LOCALAPPDATA%\MD3Notify` by default, no administrator rights required, Simplified Chinese setup wizard.
 - Both editions share the same AppId and install directory, so they upgrade and switch in place. Installing Slim over Full automatically removes the bundled `scrcpy\` folder and `syncthing.exe`.
@@ -197,7 +197,7 @@ Key configuration fields (Settings and `src/config.rs` are authoritative):
 - Cross-check: `cargo check --offline --target x86_64-pc-windows-gnu` (kept at 0 warnings).
 - Slint UI lives in `ui/`, tokens and shared components under `ui/theme/` and `ui/components/`; all in-app icons use an embedded subset of official Material Symbols Rounded (M3E) paths. Slint builds with femtovg only by default for a smaller binary; to build a software-rendered edition (lower GPU driver memory), run `cargo build --release --locked --no-default-features --features renderer-software`.
 - `.github/workflows/build-rust.yml` builds on pushes to `feat/rust-rewrite` / `main` and uploads the `md3-notify-rust-windows-x64` artifact.
-- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.3.0`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
+- `.github/workflows/release-installer.yml` runs on `v*` tags whose version matches `Cargo.toml` (e.g. `v2.4.0`): fetches the latest official scrcpy win64 and Syncthing windows-amd64, builds Full and Slim installers, runs silent-install smoke tests, generates `SHA256SUMS.txt` and publishes a public GitHub Release. `workflow_dispatch` performs an artifact-only dry run without publishing.
 - Full module notes, changelog and build switches are kept in [README.rust.md](README.rust.md).
 
 ## Uninstall

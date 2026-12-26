@@ -13,8 +13,16 @@
 
 ## 本版（v__VERSION__）更新亮点
 
+- **剪贴板编辑窗长文本可滚动**（`ui/editor.slint`）：多行 `TextInput` 放入 `ScrollView`，`content-height = max(visible-height, preferred-height)`；长文本不再把底部「取消 / 保存为 TXT / 保存并复制」按钮挤出窗口，鼠标滚轮与滚动条均可滚到文末；光标移动时自动滚动跟随，每次重新打开自动回到文本顶部。
+- **字体适配规范 v2.0 收尾补齐**：全仓 `ui/**/*.slint` 审计确认硬编码 `font-family:` 0 处（5 个顶层窗口统一 `default-font-family: Theme.font-family` 继承）、硬编码 `font-weight:` 0 处；将 `tabs.slint` / `settings.slint` 中共 11 处（22 个赋值）的 `type-weight` / `type-emph-weight` / `label-weight` 字面量 400/500 全部改为对应 `Theme.type-*-weight` token，确保标签栏、设置分组标题、副文案、Tooltip、确认弹窗等全部受 `max(原字重, Theme.font-weight-floor)` 抬升。
+- **非整百字重量化**（`src/system_font.rs`）：`Theme.font-weight-floor` 注入前把非整百值四舍五入到最近标准百位阶梯（`550..=649 -> 600`、`650..=749 -> 700`，钳制 `100..=900`），规避 Slint 1.19.1 `femtovg + shared-parley + fontique` 在静态字重家族上对 `603` 等非整百值静默跳到 700 的风险；`raw_lf_weight` 与 `resolved_weight` 日志仍保留原始值。
+- **字体诊断日志新增渲染层观测**（`system_font.log`）：新增 `renderer="winit-femtovg|winit-software|…"` 与 `text_antialias_mode="slint_default"`；不修改已验收清晰的 Slint 渲染后端与默认文本栅格化链路。
+- **编译警告清零**：修复 `theme_presets.rs` 中 `name_zh` 字段未读取告警，保持 `windows-latest` CI 与发布构建 Rust 0 警告。
+
+## v2.3.0 里程碑：官方 M3E 图标 + 体积 / 内存 / 流畅度
+
 - **图标全部改用官方 M3E / Material Symbols Rounded 素材**：软件内 17 个图标（复制、关闭、剪贴板、通知、文件夹、定时、错误、勾选、下拉、搜索、应用、文件、投屏、调节、链接、发送、手机）全部采用官方 filled 矢量路径，**只内嵌实际使用的 17 条 path，不打包整套素材包或图标字体**；应用/任务栏/托盘图标用官方 `notifications` filled 铃铛字形重新合成，提供 16–256 共 7 档清晰尺寸，保留蓝（默认）/ 黄（投屏中可见）/ 红（投屏中隐藏）三态配色。
-- **体积再降约 12%**：Slint 改为显式最小 features（默认仅 `femtovg`，去除未使用的 software / accessibility / system-tray）并开启 fat LTO；`md3-notify.exe` 从 16,254,464 字节降至 **14,308,864 字节**。需要省 GPU 驱动内存的软件渲染版本仍可按 README 的 `renderer-software` Cargo feature 单独构建。
+- **体积再降约 12%**：Slint 改为显式最小 features（默认仅 `femtovg`，去除未使用的 software / accessibility / system-tray）并开启 fat LTO；`md3-notify.exe` 从 16,254,464 字节降至约 **14.3MB**（v2.4.0 为 14,336,512 字节，较 v2.2.2 下降约 12%）。需要省 GPU 驱动内存的软件渲染版本仍可按 README 的 `renderer-software` Cargo feature 单独构建。
 - **内存与后台占用优化**：窗口 HICON 图标句柄缓存复用；托盘「投屏指定设备」的 `adb devices -l` 后台刷新间隔由 2 秒放宽到 10 秒，减少反复创建 adb.exe 进程带来的 CPU/内存毛刺；编辑窗隐藏、设置/历史窗销毁及通知卡片清空后回收冷工作集。
 - **流畅度优化**：Toast 窗口不再逐帧写入未使用的 `target-y` / `target-opacity` 属性，每帧仅更新 `current-y` / `current-opacity`；显式缓动 tick 提升到 8ms（按真实 `Instant` dt 计算，适配 120Hz，收敛后立即停表、空闲 0 CPU）。scrcpy 窗口检测先按 SDL 窗口类名预过滤，仅对候选窗口调用 `OpenProcess`，消除每 250ms 对系统全部标题窗口反复查询进程名的隐性卡顿。
 - **Syncthing 独立设置页（取代 SyncTrayzor 外壳）**：设置页内置完整 Syncthing 管理，直接连接本地 REST API，无需浏览器；详见下文「外部工具」。

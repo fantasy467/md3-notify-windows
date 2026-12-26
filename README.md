@@ -21,8 +21,8 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 
 | 版本 | 安装包文件名 | 说明 |
 | --- | --- | --- |
-| 完整版 | `MD3Notify-Rust-Full-Setup-v2.3.0.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
-| 精简版 | `MD3Notify-Rust-Slim-Setup-v2.3.0.exe` | 不附带第三方工具；程序自动查找本机已安装的 scrcpy / Syncthing，也可在设置中手动指定路径 |
+| 完整版 | `MD3Notify-Rust-Full-Setup-v2.4.0.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
+| 精简版 | `MD3Notify-Rust-Slim-Setup-v2.4.0.exe` | 不附带第三方工具；程序自动查找本机已安装的 scrcpy / Syncthing，也可在设置中手动指定路径 |
 
 - 默认安装到 `%LOCALAPPDATA%\MD3Notify`，无需管理员权限，简体中文安装向导。
 - 两版共用同一 AppId 与安装目录，可直接覆盖升级或相互切换；从完整版换装精简版时会自动清理内置的 `scrcpy\` 与 `syncthing.exe`。
@@ -197,7 +197,7 @@ MD3 Notify 2.0 不再基于 PowerShell 5.1 + WPF，而是使用 **Rust + Slint 1
 - 交叉检查：`cargo check --offline --target x86_64-pc-windows-gnu`（保持0警告）。
 - Rust UI 位于 `ui/`，主题 Token 与通用组件位于 `ui/theme/`、`ui/components/`；软件内全部图标使用官方 Material Symbols Rounded（M3E）矢量路径子集。Slint 默认仅编入 femtovg 以缩小体积；需要软件渲染（省 GPU 驱动常驻内存）时以 `cargo build --release --locked --no-default-features --features renderer-software` 构建。
 - `.github/workflows/build-rust.yml`：每次推送到 `feat/rust-rewrite` / `main` 自动构建并上传 `md3-notify-rust-windows-x64` Artifact。
-- `.github/workflows/release-installer.yml`：推送 `v*` 标签（版本需与 `Cargo.toml` 一致，如 `v2.3.0`）自动抓取最新官方 scrcpy win64 与 Syncthing windows-amd64，构建完整版与精简版安装包，静默安装冒烟测试，生成 `SHA256SUMS.txt` 并发布公开 GitHub Release；`workflow_dispatch` 仅做不发布的手动验证构建。
+- `.github/workflows/release-installer.yml`：推送 `v*` 标签（版本需与 `Cargo.toml` 一致，如 `v2.4.0`）自动抓取最新官方 scrcpy win64 与 Syncthing windows-amd64，构建完整版与精简版安装包，静默安装冒烟测试，生成 `SHA256SUMS.txt` 并发布公开 GitHub Release；`workflow_dispatch` 仅做不发布的手动验证构建。
 - 更详细的模块说明、修复记录与构建参数见 [README.rust.md](README.rust.md)。
 
 ## 卸载

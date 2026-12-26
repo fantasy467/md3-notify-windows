@@ -1,8 +1,17 @@
-# md3-notify-rust 开发与架构记录（v2.3.0）
+# md3-notify-rust 开发与架构记录（v2.4.0）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
+
+## v2.4.0（2026-12-26）：公开发布版（剪贴板编辑器滚动修复 + 字体适配规范 v2.0 收尾）
+
+- **版本号**：2.3.0 → **2.4.0**；公开 Release 继续固定发布 Full（集成最新 scrcpy + Syncthing）与 Slim（不集成第三方工具）双安装包及 `SHA256SUMS.txt`，Tag 与 Cargo 版本一致。
+- **剪贴板编辑器长文本滚动修复**（`ui/editor.slint`）：多行 `TextInput` 放入 `ScrollView`，`content-height: max(visible-height, text-input.preferred-height)`，滚动条可拖动、鼠标滚轮可滚至文末；底部「取消 / 保存为 TXT / 保存并复制」固定可见，不再被长文本挤出窗口；`cursor-position-changed` 光标跟随滚动，每次重新打开回到文本顶部。
+- **字体适配规范 v2.0 全仓审计**：`ui/**/*.slint` 中 `font-family:` 硬编码 0 处（5 个顶层窗口统一 `default-font-family: Theme.font-family`）、`font-weight:` 硬编码 0 处；`ui/components/tabs.slint`、`ui/settings.slint` 共11处（22 个赋值）`type-weight` / `type-emph-weight` / `label-weight` 字面量 400/500 全部改为对应 `Theme.type-*-weight` token，统一受 `max(原字重, Theme.font-weight-floor)` 抬升。
+- **非整百字重量化**（`src/system_font.rs`）：量化到最近标准百位阶梯（`550..=649 -> 600`、`650..=749 -> 700`，`100..=900` 钳制），规避 Slint 1.19.1 `femtovg/shared-parley + fontique` 在静态字重家族上对 `603` 这类权重的静默跳档；`raw_lf_weight` / `resolved_weight` 日志仍保留原始值。
+- **渲染层观测日志**（`system_font.log`）：新增 `renderer="<当前 Slint 渲染后端名>"`（默认 `winit-femtovg`；软件渲染构建为 `winit-software`；环境变量 `SLINT_BACKEND` 优先）与 `text_antialias_mode="slint_default"`；不修改 Slint 渲染后端或抗锯齿链路。
+- **同步修复**：包含上一版发布后的 `theme_presets.rs` 未使用字段警告消除，CI 保持 Rust 0 警告。
 
 ## v2.3.0（2026-12-26）：公开发布版（官方 M3E 图标 + 体积 / 内存 / 流畅度优化）
 
