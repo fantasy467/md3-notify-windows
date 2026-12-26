@@ -1,8 +1,17 @@
-# md3-notify-rust 开发与架构记录（v2.2.2）
+# md3-notify-rust 开发与架构记录（v2.3.0）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
+
+## v2.3.0（2026-12-26）：公开发布版（官方 M3E 图标 + 体积 / 内存 / 流畅度优化）
+
+- **版本号**：2.2.2 → **2.3.0**；公开 Release 固定发布 Full（集成最新 scrcpy + Syncthing）与 Slim（不集成第三方工具）双安装包及 `SHA256SUMS.txt`。
+- **图标**：软件内 17 个图标全部改为官方 Material Symbols Rounded（M3E）filled 字形路径，不打包整套字体/素材包；应用/任务栏/托盘三态图标由官方 `notifications` glyph 合成（蓝默认 / 黄投屏可见 / 红投屏隐藏），单个 ICO 约 23–24KB。
+- **体积**：Slint 使用最小 features 并仅编入 femtovg + `lto = "fat"`，exe 由 16,254,464 字节降至 **14,308,864 字节**（约 -12.0%）；软件渲染保留为 Cargo feature `renderer-software`。
+- **内存**：窗口 HICON 图标按 DPI 尺寸缓存复用；预建/关闭编辑窗口后回收冷工作集；`adb devices -l` 后台刷新由 2 秒改为 10 秒，减少临时进程创建。
+- **流畅度**：Toast 窗口删除每帧多余目标属性写入并把显式阻尼 tick 提升至 8ms（适配高刷屏，空闲 0 CPU）；scrcpy 窗口检测改为 SDL 类名预过滤，避免每 250ms 对全部窗口调用 OpenProcess。
+- **本版累计功能**：官方 M3E 图标与 13 套主题、Syncthing 独立设置页（REST 直连 / 文件夹 / 设备 / 待处理请求）、scrcpy 多设备并存与全量参数（含 CBR 固定码率、保持活跃、屏幕超时）、通知栈固定槽位平滑动画、历史/编辑窗口增强、KDE Connect 零黑框发送、定时关机胶囊等。
 
 ## 体积 / 内存占用 / 流畅度优化（2026-12-26）
 
