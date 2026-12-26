@@ -4,8 +4,13 @@ version = "2.2.2"
 edition = "2024"
 description = "Lightweight native Windows Material Design 3 notification & companion tool (Rust + Slint + windows-rs, no WebView)"
 
+[features]
+default = ["renderer-femtovg"]
+renderer-femtovg = ["slint/renderer-femtovg"]
+renderer-software = ["slint/renderer-software"]
+
 [dependencies]
-slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "compat-1-2", "raw-window-handle-06"] }
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -48,7 +53,7 @@ embed-resource = "3.0"
 
 [profile.release]
 opt-level = "s"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true

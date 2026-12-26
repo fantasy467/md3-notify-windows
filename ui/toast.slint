@@ -31,9 +31,7 @@ component ToastSlotCard inherits Rectangle {
     in property <ToastSlotInfo> info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <bool> animations-enabled: true;
     in property <float> current-y: 0.0;
-    in property <float> target-y: 0.0;
     in property <float> current-opacity: 0.0;
-    in property <float> target-opacity: 0.0;
     in property <length> card-width: 360px;
     in property <length> card-radius: Theme.card-radius;
 
@@ -268,51 +266,35 @@ export component ToastStackWindow inherits Window {
 
     in property <ToastSlotInfo> s0-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s0-current-y: 0.0;
-    in property <float> s0-target-y: 0.0;
     in property <float> s0-current-opacity: 0.0;
-    in property <float> s0-target-opacity: 0.0;
 
     in property <ToastSlotInfo> s1-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s1-current-y: 0.0;
-    in property <float> s1-target-y: 0.0;
     in property <float> s1-current-opacity: 0.0;
-    in property <float> s1-target-opacity: 0.0;
 
     in property <ToastSlotInfo> s2-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s2-current-y: 0.0;
-    in property <float> s2-target-y: 0.0;
     in property <float> s2-current-opacity: 0.0;
-    in property <float> s2-target-opacity: 0.0;
 
     in property <ToastSlotInfo> s3-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s3-current-y: 0.0;
-    in property <float> s3-target-y: 0.0;
     in property <float> s3-current-opacity: 0.0;
-    in property <float> s3-target-opacity: 0.0;
 
     in property <ToastSlotInfo> s4-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s4-current-y: 0.0;
-    in property <float> s4-target-y: 0.0;
     in property <float> s4-current-opacity: 0.0;
-    in property <float> s4-target-opacity: 0.0;
 
     in property <ToastSlotInfo> s5-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s5-current-y: 0.0;
-    in property <float> s5-target-y: 0.0;
     in property <float> s5-current-opacity: 0.0;
-    in property <float> s5-target-opacity: 0.0;
 
     in property <ToastSlotInfo> s6-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s6-current-y: 0.0;
-    in property <float> s6-target-y: 0.0;
     in property <float> s6-current-opacity: 0.0;
-    in property <float> s6-target-opacity: 0.0;
 
     in property <ToastSlotInfo> s7-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s7-current-y: 0.0;
-    in property <float> s7-target-y: 0.0;
     in property <float> s7-current-opacity: 0.0;
-    in property <float> s7-target-opacity: 0.0;
 
     callback card-clicked(int);
     callback card-dismissed(int);
@@ -327,9 +309,7 @@ export component ToastStackWindow inherits Window {
     ToastSlotCard {
         info: root.s0-info;
         current-y: root.s0-current-y;
-        target-y: root.s0-target-y;
         current-opacity: root.s0-current-opacity;
-        target-opacity: root.s0-target-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
         animations-enabled: root.animations-enabled;
@@ -340,9 +320,7 @@ export component ToastStackWindow inherits Window {
     ToastSlotCard {
         info: root.s1-info;
         current-y: root.s1-current-y;
-        target-y: root.s1-target-y;
         current-opacity: root.s1-current-opacity;
-        target-opacity: root.s1-target-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
         animations-enabled: root.animations-enabled;
@@ -353,9 +331,7 @@ export component ToastStackWindow inherits Window {
     ToastSlotCard {
         info: root.s2-info;
         current-y: root.s2-current-y;
-        target-y: root.s2-target-y;
         current-opacity: root.s2-current-opacity;
-        target-opacity: root.s2-target-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
         animations-enabled: root.animations-enabled;
@@ -366,9 +342,7 @@ export component ToastStackWindow inherits Window {
     ToastSlotCard {
         info: root.s3-info;
         current-y: root.s3-current-y;
-        target-y: root.s3-target-y;
         current-opacity: root.s3-current-opacity;
-        target-opacity: root.s3-target-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
         animations-enabled: root.animations-enabled;
@@ -379,9 +353,7 @@ export component ToastStackWindow inherits Window {
     ToastSlotCard {
         info: root.s4-info;
         current-y: root.s4-current-y;
-        target-y: root.s4-target-y;
         current-opacity: root.s4-current-opacity;
-        target-opacity: root.s4-target-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
         animations-enabled: root.animations-enabled;
@@ -392,9 +364,7 @@ export component ToastStackWindow inherits Window {
     ToastSlotCard {
         info: root.s5-info;
         current-y: root.s5-current-y;
-        target-y: root.s5-target-y;
         current-opacity: root.s5-current-opacity;
-        target-opacity: root.s5-target-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
         animations-enabled: root.animations-enabled;
@@ -405,9 +375,7 @@ export component ToastStackWindow inherits Window {
     ToastSlotCard {
         info: root.s6-info;
         current-y: root.s6-current-y;
-        target-y: root.s6-target-y;
         current-opacity: root.s6-current-opacity;
-        target-opacity: root.s6-target-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
         animations-enabled: root.animations-enabled;
@@ -418,9 +386,7 @@ export component ToastStackWindow inherits Window {
     ToastSlotCard {
         info: root.s7-info;
         current-y: root.s7-current-y;
-        target-y: root.s7-target-y;
         current-opacity: root.s7-current-opacity;
-        target-opacity: root.s7-target-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
         animations-enabled: root.animations-enabled;

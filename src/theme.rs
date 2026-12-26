@@ -444,19 +444,156 @@ pub fn install_pass_through_hit_test<H: ComponentHandle>(_handle: &H) -> bool {
 
 /// 为设置 / 历史等普通窗口显式设置与可执行文件资源（build.rs 嵌入的 `assets/app_icon.ico`，资源 ID 1）
 /// 一致的大/小窗口图标，确保任务栏按钮与 Alt+Tab 显示蓝色铃铛图标。
+/// 图标句柄按 (大图标尺寸, 小图标尺寸) 缓存，进程生命周期只加载一次，避免每次开窗
+/// 重复 LoadImageW 造成 USER/GDI 句柄泄漏与冷启动抖动。
 #[cfg(windows)]
 pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::collections::HashMap;
     use std::os::windows::ffi::OsStrExt;
+    use std::sync::{Mutex, OnceLock};
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, LoadIconW, LoadImageW, SendMessageW, SetClassLongPtrW, SetWindowPos,
-        HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE,
-        SM_CXICON, SM_CXSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, WM_SETICON, GCLP_HICON, GCLP_HICONSM,
+        GetSystemMetrics, LoadIconW, LoadImageW, SetClassLongPtrW, SetWindowPos, HICON, ICON_BIG,
+        ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE, SM_CXICON,
+        SM_CXSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        GCLP_HICON, GCLP_HICONSM,
     };
+
+    type IconCache = HashMap<(i32, i32), (isize, Option<isize>)>;
+    static ICON_CACHE: OnceLock<Mutex<IconCache>> = OnceLock::new();
+
+    #[derive(Clone, Copy)]
+    struct LoadedIcons {
+        big: isize,
+        small: Option<isize>,
+    }
+
+    fn apply_icons(hwnd: HWND, icons: LoadedIcons) {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SETICON};
+        unsafe {
+            if icons.big != 0 {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_BIG as usize)),
+                    Some(LPARAM(icons.big)),
+                );
+                let _ = SetClassLongPtrW(hwnd, GCLP_HICON, icons.big);
+            }
+            if let Some(small) = icons.small {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_SMALL as usize)),
+                    Some(LPARAM(small)),
+                );
+                let _ = SetClassLongPtrW(hwnd, GCLP_HICONSM, small);
+            }
+            // 强制刷新非客户区标题栏图标（不移动、不改大小、不抢焦点）
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    fn load_icons(module: HMODULE, big_w: i32, small_w: i32) -> Option<LoadedIcons> {
+        let hinst = HINSTANCE(module.0);
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|p| p.to_path_buf()));
+        let mut icon_files: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(dir) = exe_dir.as_ref() {
+            icon_files.push(dir.join("app_icon.ico"));
+            icon_files.push(dir.join("assets").join("app_icon.ico"));
+        }
+        let load_from_file = |cx: i32, cy: i32| -> Option<HICON> {
+            for file in &icon_files {
+                if !file.is_file() {
+                    continue;
+                }
+                let wide: Vec<u16> = file
+                    .as_os_str()
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
+                unsafe {
+                    if let Ok(handle) = LoadImageW(
+                        None,
+                        PCWSTR(wide.as_ptr()),
+                        IMAGE_ICON,
+                        cx,
+                        cy,
+                        LR_LOADFROMFILE | LR_DEFAULTCOLOR,
+                    ) {
+                        if !handle.0.is_null() {
+                            return Some(HICON(handle.0));
+                        }
+                    }
+                }
+            }
+            None
+        };
+        let load_at = |cx: i32, cy: i32| -> Option<HICON> {
+            unsafe {
+                // 1. EXE 嵌入资源（build.rs 资源 ID 1）按目标尺寸加载；0 句柄视为失败
+                if let Ok(handle) = LoadImageW(
+                    Some(hinst),
+                    PCWSTR(1 as *const u16),
+                    IMAGE_ICON,
+                    cx,
+                    cy,
+                    LR_DEFAULTCOLOR,
+                ) {
+                    if !handle.0.is_null() {
+                        return Some(HICON(handle.0));
+                    }
+                }
+                // 2. 回退程序目录同目录 / assets 下的 app_icon.ico（按目标尺寸加载）
+                if let Some(icon) = load_from_file(cx, cy) {
+                    return Some(icon);
+                }
+                // 3. 再回退默认尺寸文件图标与内嵌图标资源
+                for file in &icon_files {
+                    if file.is_file() {
+                        let wide: Vec<u16> = file
+                            .as_os_str()
+                            .encode_wide()
+                            .chain(std::iter::once(0))
+                            .collect();
+                        if let Ok(handle) = LoadImageW(
+                            None,
+                            PCWSTR(wide.as_ptr()),
+                            IMAGE_ICON,
+                            0,
+                            0,
+                            LR_LOADFROMFILE | LR_DEFAULTSIZE | LR_DEFAULTCOLOR,
+                        ) {
+                            if !handle.0.is_null() {
+                                return Some(HICON(handle.0));
+                            }
+                        }
+                    }
+                }
+                LoadIconW(Some(hinst), PCWSTR(1 as *const u16)).ok()
+            }
+        };
+        let big = load_at(big_w, big_w)?;
+        let small = load_at(small_w, small_w).or_else(|| Some(big));
+        Some(LoadedIcons {
+            big: big.0 as isize,
+            small: small.map(|icon| icon.0 as isize),
+        })
+    }
 
     let window_handle = handle.window().window_handle();
     let Ok(raw) = window_handle.window_handle() else {
@@ -468,124 +605,29 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
             let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
                 return false;
             };
-            let hinst = HINSTANCE(module.0);
             let big_w = unsafe { GetSystemMetrics(SM_CXICON) }.max(32);
             let small_w = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
-            let exe_dir = std::env::current_exe()
+            let key = (big_w, small_w);
+            if let Some(icons) = ICON_CACHE
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
                 .ok()
-                .and_then(|exe| exe.parent().map(|p| p.to_path_buf()));
-            let mut icon_files: Vec<std::path::PathBuf> = Vec::new();
-            if let Some(dir) = exe_dir.as_ref() {
-                icon_files.push(dir.join("app_icon.ico"));
-                icon_files.push(dir.join("assets").join("app_icon.ico"));
+                .and_then(|cache| cache.get(&key).copied())
+                .map(|(big, small)| LoadedIcons { big, small })
+            {
+                apply_icons(hwnd, icons);
+                return true;
             }
-            let load_from_file = |cx: i32, cy: i32| -> Option<HICON> {
-                for file in &icon_files {
-                    if !file.is_file() {
-                        continue;
-                    }
-                    let wide: Vec<u16> = file
-                        .as_os_str()
-                        .encode_wide()
-                        .chain(std::iter::once(0))
-                        .collect();
-                    unsafe {
-                        if let Ok(handle) = LoadImageW(
-                            None,
-                            PCWSTR(wide.as_ptr()),
-                            IMAGE_ICON,
-                            cx,
-                            cy,
-                            LR_LOADFROMFILE | LR_DEFAULTCOLOR,
-                        ) {
-                            // LoadImageW 失败会返回 Err；0 句柄同样视为失败
-                            if !handle.0.is_null() {
-                                return Some(HICON(handle.0));
-                            }
-                        }
-                    }
-                }
-                None
-            };
-            let load_at = |cx: i32, cy: i32| -> Option<HICON> {
-                unsafe {
-                    // 1. EXE 嵌入资源（build.rs 资源 ID 1）按目标尺寸加载；0 句柄视为失败
-                    if let Ok(handle) = LoadImageW(
-                        Some(hinst),
-                        PCWSTR(1 as *const u16),
-                        IMAGE_ICON,
-                        cx,
-                        cy,
-                        LR_DEFAULTCOLOR,
-                    ) {
-                        if !handle.0.is_null() {
-                            return Some(HICON(handle.0));
-                        }
-                    }
-                    // 2. 回退程序目录同目录 / assets 下的 app_icon.ico（按 16x16 / 32x32 加载）
-                    if let Some(icon) = load_from_file(cx, cy) {
-                        return Some(icon);
-                    }
-                    // 3. 再回退默认尺寸文件图标与内嵌图标资源
-                    for file in &icon_files {
-                        if file.is_file() {
-                            let wide: Vec<u16> = file
-                                .as_os_str()
-                                .encode_wide()
-                                .chain(std::iter::once(0))
-                                .collect();
-                            if let Ok(handle) = LoadImageW(
-                                None,
-                                PCWSTR(wide.as_ptr()),
-                                IMAGE_ICON,
-                                0,
-                                0,
-                                LR_LOADFROMFILE | LR_DEFAULTSIZE | LR_DEFAULTCOLOR,
-                            ) {
-                                if !handle.0.is_null() {
-                                    return Some(HICON(handle.0));
-                                }
-                            }
-                        }
-                    }
-                    LoadIconW(Some(hinst), PCWSTR(1 as *const u16)).ok()
-                }
-            };
-            let big = load_at(big_w, big_w);
-            let small = load_at(small_w, small_w).or_else(|| big);
-            if big.is_none() && small.is_none() {
+            let Some(icons) = load_icons(module, big_w, small_w) else {
                 return false;
+            };
+            if let Ok(mut cache) = ICON_CACHE
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+            {
+                cache.insert(key, (icons.big, icons.small));
             }
-            unsafe {
-                if let Some(icon) = big {
-                    SendMessageW(
-                        hwnd,
-                        WM_SETICON,
-                        Some(WPARAM(ICON_BIG as usize)),
-                        Some(LPARAM(icon.0 as isize)),
-                    );
-                    let _ = SetClassLongPtrW(hwnd, GCLP_HICON, icon.0 as isize);
-                }
-                if let Some(icon) = small {
-                    SendMessageW(
-                        hwnd,
-                        WM_SETICON,
-                        Some(WPARAM(ICON_SMALL as usize)),
-                        Some(LPARAM(icon.0 as isize)),
-                    );
-                    let _ = SetClassLongPtrW(hwnd, GCLP_HICONSM, icon.0 as isize);
-                }
-                // 强制刷新非客户区标题栏图标（不移动、不改大小、不抢焦点）
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
+            apply_icons(hwnd, icons);
             true
         }
         _ => false,

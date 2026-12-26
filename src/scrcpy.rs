@@ -472,8 +472,17 @@ mod imp {
     }
 
     fn is_scrcpy_window(hwnd: HWND) -> bool {
-        let title = window_text(hwnd);
-        if title.is_empty() {
+        // 先按窗口类名过滤：scrcpy 由 SDL 创建顶层窗口（SDL_app / SDL3 等），
+        // 仅对极少数 SDL 窗口才 OpenProcess 查询 exe 名，避免每 250ms 对系统全部标题窗口
+        // 执行 OpenProcess+QueryFullProcessImageNameW 导致后台 CPU 抖动与开窗卡顿。
+        let class = window_class(hwnd);
+        let is_sdl_app = class.eq_ignore_ascii_case("SDL_app");
+        let is_sdl_class = is_sdl_app
+            || class
+                .as_bytes()
+                .get(..3)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"sdl"));
+        if !is_sdl_class {
             return false;
         }
         if let Some(exe) = process_exe_name(hwnd) {
@@ -482,8 +491,10 @@ mod imp {
             }
         }
         // 兜底：scrcpy 2.x 基于 SDL2，类名 SDL_app；仅在标题含 scrcpy 时命中
-        window_class(hwnd).eq_ignore_ascii_case("SDL_app")
-            && title.to_ascii_lowercase().contains("scrcpy")
+        is_sdl_app && {
+            let title = window_text(hwnd);
+            !title.is_empty() && title.to_ascii_lowercase().contains("scrcpy")
+        }
     }
 
     fn find_scrcpy_windows() -> Vec<isize> {
@@ -499,7 +510,25 @@ mod imp {
 
     /// 是否存在可见的 scrcpy 顶层窗口（用于投屏中黄色托盘图标）
     pub(super) fn has_visible_scrcpy_window() -> bool {
-        find_scrcpy_windows().into_iter().any(|h| is_visible(h))
+        struct VisibleScan {
+            found: bool,
+        }
+        unsafe extern "system" fn enum_visible_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let scan = unsafe { &mut *(lparam.0 as *mut VisibleScan) };
+            if unsafe { IsWindowVisible(hwnd) }.as_bool() && is_scrcpy_window(hwnd) {
+                scan.found = true;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut scan = VisibleScan { found: false };
+        let _ = unsafe {
+            EnumWindows(
+                Some(enum_visible_proc),
+                LPARAM(&mut scan as *mut VisibleScan as isize),
+            )
+        };
+        scan.found
     }
 
     struct PidWindowSearch {

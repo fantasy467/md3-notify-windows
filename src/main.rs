@@ -1218,6 +1218,9 @@ fn prewarm_editor_window(
     } else {
         let _ = toasts;
     }
+    drop(guard);
+    // 预创建完成后立即回收冷工作集；窗口实例保留以维持首次点击秒开。
+    theme::trim_working_set();
 }
 
 /// 按需打开剪贴板独立编辑窗口：首次打开前已预创建隐藏实例，之后复用并置前；
@@ -3054,6 +3057,17 @@ fn run_send_cli_mode(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 默认发行构建仅编入 femtovg；若旧文档遗留了 SLINT_BACKEND=software/sw 环境变量，忽略它以免后端选择失败。
+    #[cfg(all(feature = "renderer-femtovg", not(feature = "renderer-software")))]
+    {
+        if let Ok(backend) = std::env::var("SLINT_BACKEND") {
+            let lower = backend.to_ascii_lowercase();
+            if lower.contains("software") || lower == "sw" || lower.contains("-sw") {
+                // SAFETY: 此时尚未启动任何线程/事件循环。
+                unsafe { std::env::remove_var("SLINT_BACKEND") };
+            }
+        }
+    }
     // 在创建任何按需窗口/CLI 发卡窗口之前先选定 Slint 后端，避免事件循环启动前 Component::new 失败静默丢卡片
     let _ = slint::BackendSelector::new().select();
     // 启动时创建隐藏的 WS_POPUP owner 窗口（Toast / 关机胶囊永不进入任务栏与 Alt+Tab）
@@ -3430,6 +3444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     save_editor_geometry(win, &poll_cfg, &poll_base_dir);
                     let _ = win.hide();
                 }
+                theme::trim_working_set();
             }
             if let Some(text) = poll_editor_request.borrow_mut().take() {
                 open_editor_window(
@@ -3942,7 +3957,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // 1.7 后台异步刷新 `adb devices -l` → 托盘「投屏指定设备 ▸」动态列表（不阻塞 UI）
             adb_ticks = adb_ticks.wrapping_add(1);
             if adb_rx.is_none() && adb_ticks >= adb_next_refresh {
-                adb_next_refresh = adb_ticks.wrapping_add(8);
+                // 托盘设备列表低频刷新即可；避免每 2 秒拉起一次 adb.exe 造成 CPU/内存抖动。
+                adb_next_refresh = adb_ticks.wrapping_add(40);
                 let cfg_snapshot = poll_cfg.borrow().clone();
                 let base = poll_base_dir.clone();
                 let (tx, rx) = mpsc::channel::<Vec<AdbDevice>>();

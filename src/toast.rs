@@ -3,11 +3,11 @@
 //   或下标重排；窗口尺寸按最大堆叠高度固定，动画期间绝不移动/缩放 Win32 窗口句柄，空区域点击穿透；
 // - 每张卡片由 Rust 持久化 id / slot / target_y / current_y / target_opacity / current_opacity，
 //   Slint 槽位只做 y: current-y * 1px、opacity: current-opacity 的直接绑定（不叠加隐式 animate）；
-// - 入场：分配空闲槽位后写初始态 current_y = target_y + 32.0、current_opacity = 0.0，再启动 16ms Timer；
+// - 入场：分配空闲槽位后写初始态 current_y = target_y + 32.0、current_opacity = 0.0，再启动 8ms Timer；
 // - 上推：仅更新已有槽位 target_y（sticky 固定最底，普通区在最上方按最新在下排列），绝不重置 current_y；
 // - 退场：exiting=true、target_opacity=0、target_y -= 14.0，待 current_opacity <= 0.02 后回收槽位；
 // - 每 tick 用真实 Instant dt 计算 factor = 1 - exp(-dt * k)（y k=12 / opacity k=16）；
-//   全部槽位收敛后立即停止 16ms 动画定时器；另用低频 housekeeping 处理倒计时、悬停、内容交换与高度回报，
+//   全部槽位收敛后立即停止 8ms 动画定时器；另用低频 housekeeping 处理倒计时、悬停、内容交换与高度回报，
 //   没有可见槽位时停止全部定时器、隐藏窗口并回收冷工作集。
 
 use crate::theme::{self, ThemeSnapshot};
@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const MARGIN: f32 = 16.0;
-const TICK_MS: u64 = 16;
+const TICK_MS: u64 = 8;
 const HOUSE_MS: u64 = 80;
 const SWAP_MS: u64 = 110;
 const SLOT_COUNT: usize = 8;
@@ -434,10 +434,10 @@ impl ToastManager {
 
         st.work_area = Some(screen_work_area());
         // 初始化新槽位初始态（current_y = target_y + 32、current_opacity = 0）并显示窗口，
-        // 随后在窗口已显示状态下立即启动 16ms 显式动画 Timer
+        // 随后在窗口已显示状态下立即启动 8ms 显式动画 Timer
         relayout(&mut st, &settings);
         if let Some(rt) = st.runtime.as_ref() {
-            // 先让窗口提交初始态（current_y = target_y + 16、opacity = 0）一帧，再启动 16ms 显式缓动
+            // 先让窗口提交初始态（current_y = target_y + 16、opacity = 0）一帧，再启动 8ms 显式缓动
             rt.win.window().request_redraw();
         }
         ensure_house_timer(self, &mut st);
@@ -642,65 +642,47 @@ fn set_slot_anim_in_win(
     win: &ToastStackWindow,
     slot: usize,
     current_y: f32,
-    target_y: f32,
     current_opacity: f32,
-    target_opacity: f32,
 ) {
     match slot {
         0 => {
             win.set_s0_current_y(current_y);
-            win.set_s0_target_y(target_y);
             win.set_s0_current_opacity(current_opacity);
-            win.set_s0_target_opacity(target_opacity);
         }
         1 => {
             win.set_s1_current_y(current_y);
-            win.set_s1_target_y(target_y);
             win.set_s1_current_opacity(current_opacity);
-            win.set_s1_target_opacity(target_opacity);
         }
         2 => {
             win.set_s2_current_y(current_y);
-            win.set_s2_target_y(target_y);
             win.set_s2_current_opacity(current_opacity);
-            win.set_s2_target_opacity(target_opacity);
         }
         3 => {
             win.set_s3_current_y(current_y);
-            win.set_s3_target_y(target_y);
             win.set_s3_current_opacity(current_opacity);
-            win.set_s3_target_opacity(target_opacity);
         }
         4 => {
             win.set_s4_current_y(current_y);
-            win.set_s4_target_y(target_y);
             win.set_s4_current_opacity(current_opacity);
-            win.set_s4_target_opacity(target_opacity);
         }
         5 => {
             win.set_s5_current_y(current_y);
-            win.set_s5_target_y(target_y);
             win.set_s5_current_opacity(current_opacity);
-            win.set_s5_target_opacity(target_opacity);
         }
         6 => {
             win.set_s6_current_y(current_y);
-            win.set_s6_target_y(target_y);
             win.set_s6_current_opacity(current_opacity);
-            win.set_s6_target_opacity(target_opacity);
         }
         _ => {
             win.set_s7_current_y(current_y);
-            win.set_s7_target_y(target_y);
             win.set_s7_current_opacity(current_opacity);
-            win.set_s7_target_opacity(target_opacity);
         }
     }
 }
 
 fn deactivate_slot_in_win(win: &ToastStackWindow, slot: usize) {
     set_slot_info_in_win(win, slot, empty_slot_info());
-    set_slot_anim_in_win(win, slot, 0.0, 0.0, 0.0, 0.0);
+    set_slot_anim_in_win(win, slot, 0.0, 0.0);
 }
 
 /// 写入整张卡片（info + 动画状态）；用于状态/内容/布局变化，不用于每帧动画。
@@ -715,9 +697,7 @@ fn write_slot_full(st: &StackState, item_idx: usize) {
         &rt.win,
         item.slot,
         item.current_y,
-        item.target_y,
         item.current_opacity,
-        item.target_opacity,
     );
 }
 
@@ -768,7 +748,7 @@ fn icon_for_badge(badge: &str) -> &'static str {
     }
 }
 
-/// 开始退场：仅设置目标状态（target_opacity = 0, target_y -= 14），由 16ms 显式缓动驱动到
+/// 开始退场：仅设置目标状态（target_opacity = 0, target_y -= 14），由 8ms 显式缓动驱动到
 /// current_opacity <= 0.02 后再回收槽位，绝不直接隐藏造成闪灭。
 fn begin_exit(item: &mut ToastItem) {
     if item.exiting {
@@ -1022,8 +1002,8 @@ fn process_heights(st: &mut StackState, heights: &Rc<RefCell<Vec<(i32, f32)>>>) 
     changed
 }
 
-/// 显式 16ms 动画 tick：用真实 Instant dt 做指数阻尼缓动，直接写 current_y / current_opacity；
-/// 全部槽位收敛（且无待切换内容）后立刻停止 16ms 动画定时器。
+/// 显式 8ms 动画 tick：用真实 Instant dt 做指数阻尼缓动，直接写 current_y / current_opacity；
+/// 全部槽位收敛（且无待切换内容）后立刻停止 8ms 动画定时器。
 fn anim_tick(
     state: &Rc<RefCell<StackState>>,
     settings: &Rc<RefCell<ToastSettings>>,
@@ -1064,7 +1044,7 @@ fn anim_tick(
     let factor_opacity = 1.0 - (-dt * OPACITY_STIFFNESS).exp();
 
     for idx in 0..st.items.len() {
-        let (slot, cy, ty, co, to) = {
+        let (slot, cy, co) = {
             let item = &mut st.items[idx];
             if animate {
                 item.current_y += (item.target_y - item.current_y) * factor_y;
@@ -1079,10 +1059,10 @@ fn anim_tick(
                 item.current_y = item.target_y;
                 item.current_opacity = item.target_opacity;
             }
-            (item.slot, item.current_y, item.target_y, item.current_opacity, item.target_opacity)
+            (item.slot, item.current_y, item.current_opacity)
         };
         if let Some(rt) = st.runtime.as_ref() {
-            set_slot_anim_in_win(&rt.win, slot, cy, ty, co, to);
+            set_slot_anim_in_win(&rt.win, slot, cy, co);
         }
     }
 
@@ -1119,7 +1099,7 @@ fn anim_tick(
         return;
     }
 
-    // 5. 收敛判定：全部槽位 |y| < 0.5 且 |opacity| < 0.01 且无待切换内容后立即停止 16ms 定时器
+    // 5. 收敛判定：全部槽位 |y| < 0.5 且 |opacity| < 0.01 且无待切换内容后立即停止 8ms 定时器
     let pending_fast = st.items.iter().any(|it| it.swap_due.is_some());
     let still_moving = st.items.iter().any(|it| {
         (it.current_y - it.target_y).abs() >= Y_EPSILON
@@ -1131,10 +1111,10 @@ fn anim_tick(
             if item.current_y != item.target_y || item.current_opacity != item.target_opacity {
                 item.current_y = item.target_y;
                 item.current_opacity = item.target_opacity;
-                let (slot, cy, ty, co, to) =
-                    (item.slot, item.current_y, item.target_y, item.current_opacity, item.target_opacity);
+                let (slot, cy, co) =
+                    (item.slot, item.current_y, item.current_opacity);
                 if let Some(rt) = st.runtime.as_ref() {
-                    set_slot_anim_in_win(&rt.win, slot, cy, ty, co, to);
+                    set_slot_anim_in_win(&rt.win, slot, cy, co);
                 }
             }
         }
@@ -1262,7 +1242,7 @@ fn house_tick(
     if relayout_needed {
         relayout(&mut st, &settings);
     }
-    refresh_hit_regions(&st, &settings);
+    // 命中区由 relayout / anim_tick 同步更新；静态无变化时无需每 80ms 重新分配 Vec。
 
     let has_pending_anim = started_exit
         || relayout_needed

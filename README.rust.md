@@ -4,6 +4,16 @@
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
 
+## 体积 / 内存占用 / 流畅度优化（2026-12-26）
+
+- **体积**：`Cargo.toml` 改为显式最小 Slint features（`std / backend-winit / compat-1-2 / raw-window-handle-06`，默认 `renderer-femtovg`），移除未使用的 `renderer-software`、`accessibility`、`system-tray` 编译产物；开启 `lto = "fat"`。软件渲染保留为可选 Cargo feature `renderer-software`（按需构建低 GPU 驱动内存版本）。
+- **内存**：`src/theme.rs::apply_default_window_icon` 将 `LoadImageW` 返回的大/小 HICON 按 DPI 尺寸缓存复用，消除每次打开/复用设置、历史、编辑窗口重复加载造成的 USER/GDI 句柄与内存增长；预创建完成及编辑窗关闭隐藏后立即 `SetProcessWorkingSetSize(-1,-1)` 回收冷工作集（窗口实例仍保留以维持编辑窗秒开）。
+- **流畅度**：
+  - `ui/toast.slint` + `src/toast.rs`：删除每帧多余写入 Slint 的未使用 `target-y` / `target-opacity` 属性（每个槽位每帧少 2 次属性通知与重绘失效），只写 `current-y` / `current-opacity`；Toast 显式缓动 tick 从 16ms 提升为 **8ms**（依赖真实 `Instant` dt，最高适配 120Hz 显示器，由 Slint 按显示器刷新率节流；动画收敛即停，空闲仍 0 CPU）。
+  - `src/scrcpy.rs`：窗口枚举改为**先按 SDL 窗口类名过滤**，仅对候选窗口调用 `OpenProcess / QueryFullProcessImageNameW`；`has_visible_scrcpy_window` 先判 `IsWindowVisible` 并找到即停。消除后台每 250ms 对系统全部标题窗口反复 OpenProcess 的隐性 CPU 抖动（空闲扫描开销大幅下降）。
+  - `src/main.rs`：托盘「投屏指定设备」的 `adb devices -l` 后台刷新间隔从 2 秒放宽到 **10 秒**，大幅减少常驻期间反复创建 adb.exe 进程的 CPU/内存毛刺；通知/投屏/Tray 状态响应不受影响。
+- **可读性**：`src/toast.rs` 的 `set_slot_anim_in_win` 精简为只接收 `(slot, current_y, current_opacity)`。
+
 ## 图标统一改用官方 M3E（Material Symbols Rounded）素材集（2026-12-26）
 
 - **软件内全部图标改用官方 Material Symbols Rounded（M3E 素材库）filled 字形路径**（`ui/components/icon.slint`）：不再使用手写描边路径，覆盖 `content_copy / close / content_paste / notifications / folder / timer / error / check / keyboard_arrow_down / search / web_asset / description / cast / tune / link / send / smartphone` 共 17 个实际使用的图标；只内嵌这 17 条 SVG 官方路径（总计约 5.7KB 字符），**不打包整套图标字体或素材包**，保持 exe 体积精简。
@@ -66,7 +76,7 @@
 - **已移除的旧 noMeiryoUI 补丁**：`src/theme.rs` 中的 `MessageFont` 注册表解析/`parse_message_font*`/`read_message_font_bytes`、字重偏移 `Theme.font-weight-offset` 及所有组件级 `font-weight`/`font-family` 覆盖、`Cargo.toml` 的 `unstable-fontique-012` 与字体文件动态注册代码、主循环每秒字体热查询；此前分散在 `ui/components/typography.slint`、`text_field.slint`、`text_area.slint`、`editor.slint`、`history.slint` 的字体覆盖全部移除。
 - **新增持久化开关**：`FollowSystemFont`（默认 `false`），位于设置页「应用与跳转」→「界面与字体」；标题「跟随系统界面字体（兼容 noMeiryoUI）」，说明「开启后读取 Windows 系统消息字体，重启应用生效；图标字体与等宽字体不受影响。」切换后立即写入 `md3_config.json`，重启应用生效（非 Windows 隐藏该选项）。
 - **单一隔离模块 `src/system_font.rs`**：仅当 `FollowSystemFont == true` 时在启动阶段执行一次并缓存：首选 `SystemParametersInfoW(SPI_GETNONCLIENTMETRICS).lfMessageFont.lfFaceName`（仅 API 失败才回退 `HKCU\Control Panel\Desktop\WindowMetrics\MessageFont`）；用 DirectWrite `IDWriteFactory::GetSystemFontCollection` 遍历系统字体并同时比对所有本地化名称表（`zh-CN` / `zh-TW` / `en-US` / 当前系统 locale），命中后同时提取 typographic Family Name 的 `en-US` 英文名与本地化名，**优先把 `en-US` 英文名注入 Slint**（仅无 `en-US` 条目时退回本地化名）；GDI 面名样式后缀（如 `Semibold`）只用于比对，不会当作族名返回。失败/为空/未匹配时静默回退应用默认字体。
-- **`Window.default-font-family: Theme.font-family`**：全部 5 个顶层 Slint 窗口（`ToastStackWindow` / `SettingsWindow` / `HistoryWindow` / `EditorWindow` / `ShutdownPillWindow`）统一在根级绑定，组件不再单独覆盖字体。`system_font::initialize` 在启动最早阶段、任何窗口创建/展示之前执行，结果缓存后由 `theme::snapshot()` 注入；运行时无热轮询、无逐帧系统查询。Slint 默认启用 `femtovg`（并编入 `software` 备用），二者均通过系统字体集合按 family name 解析，不依赖 `unstable-fontique-012`；`SLINT_BACKEND=winit-software` 可切换软件渲染。
+- **`Window.default-font-family: Theme.font-family`**：全部 5 个顶层 Slint 窗口（`ToastStackWindow` / `SettingsWindow` / `HistoryWindow` / `EditorWindow` / `ShutdownPillWindow`）统一在根级绑定，组件不再单独覆盖字体。`system_font::initialize` 在启动最早阶段、任何窗口创建/展示之前执行，结果缓存后由 `theme::snapshot()` 注入；运行时无热轮询、无逐帧系统查询。Slint 默认仅编入 `femtovg`（OpenGL，按需切换软件渲染见下文「体积/内存/流畅度优化」与「Slint 渲染后端说明」），通过系统字体集合按 family name 解析，不依赖 `unstable-fontique-012`。
 - **启动诊断日志（每次启动覆盖写入一行，带时间戳）**：写入 `md3_config.json` 同级目录的 `system_font.log`（避免 Windows GUI 子系统吞掉 stdout），同时打印到 stdout：`[SystemFont] time="<ISO8601>" enabled=<true|false> config_follow_system_font=<true|false> config_json_value="<FollowSystemFont=...>" raw_logfont_face="<原始值>" matched_en_us="<en-US 族名>" matched_localized="<本地化族名>" resolved_family="<最终注入值>" fallback_used=<true|false> reason="<ok|disabled|api_failed|not_found|non_windows>" font_source="<spi|registry|none>"`。
 
 ### 设置窗口桌面紧凑重排（`ui/settings.slint`）
@@ -162,12 +172,13 @@
 
 ### Slint 渲染后端说明
 
-- 当前 `Cargo.toml` 使用 Slint 默认 features，实际同时编入 **femtovg（OpenGL，默认渲染器）与 software**，**未编入 skia**（`cargo tree --target x86_64-pc-windows-gnu -e features` 可核对）
-- 运行时切换软件渲染（无需改包，省 GPU 驱动常驻内存）：设置环境变量 `SLINT_BACKEND=software`（或 `sw`）；软件渲染/RDP 会话下 `src/theme.rs` 会自动关闭 `drop-shadow`
-- 仅编入软件渲染的精简 Cargo feature 方案（构建期去掉 femtovg/OpenGL，进一步减小体积与 GPU 驱动依赖）：
-  ```toml
-  slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "raw-window-handle-06"] }
+- 当前 `Cargo.toml` 使用 **最小 features（`default-features = false`）**，默认只编入 **femtovg（OpenGL）**，**未编入 skia / software / accessibility / system-tray**（`cargo tree --target x86_64-pc-windows-gnu -e features` 可核对）；`Cargo.lock` 随之移除 282 行未使用依赖，明显缩小 exe 与常驻映射。
+- 默认发行包不再同时携带 software 渲染器；旧环境变量 `SLINT_BACKEND=software/sw` 会被忽略并回退到 femtovg，避免后端选择失败。
+- 需要软件渲染（省 GPU 驱动常驻内存）时通过 Cargo feature 构建专用精简包：
+  ```powershell
+  cargo build --release --locked --no-default-features --features renderer-software
   ```
+  （此时软件渲染与 RDP 会话下 `src/theme.rs` 会自动关闭 `drop-shadow`；需同时保留两种渲染器时使用 `--features "renderer-femtovg renderer-software"` 并通过 `SLINT_BACKEND` 选择。）
 
 ## Phase 4：全量 MD3E 确定性换皮
 
