@@ -1115,8 +1115,9 @@ mod imp {
 }
 
 
-/// scrcpy 命令行参数的解析 / 重建状态，供 5 标签页设置窗口对齐 `--render-driver`、
-/// `--video-bit-rate` 等参数使用（与 PowerShell 版参数顺序保持一致）。
+/// scrcpy 5.2 命令行参数的解析 / 重建状态，供设置窗口「画质与控制」等分组使用。
+/// 覆盖视频编码（含固定码率 CBR `--video-codec-options=bitrate-mode=2`）、音频、窗口、输入、
+/// 虚拟显示、录制、相机与连接进阶选项；未识别的参数原样保留在 `extra_args`。
 #[derive(Debug, Clone, Default)]
 pub struct ScrcpyArgsState {
     pub turn_screen_off: bool,
@@ -1134,6 +1135,37 @@ pub struct ScrcpyArgsState {
     pub no_control: bool,
     pub no_mouse_hover: bool,
     pub no_power_on: bool,
+    /// 固定码率 CBR：写入 `--video-codec-options=bitrate-mode=2`（安卓 MediaCodec CBR 模式）
+    pub cbr: bool,
+    pub new_display_enabled: bool,
+    pub no_video: bool,
+    pub no_audio_playback: bool,
+    pub no_video_playback: bool,
+    pub no_playback: bool,
+    pub no_window: bool,
+    pub no_downsize_on_error: bool,
+    pub ignore_video_encoder_constraints: bool,
+    pub no_mipmaps: bool,
+    pub no_window_aspect_ratio_lock: bool,
+    pub print_fps: bool,
+    pub no_cleanup: bool,
+    pub no_terminal_title: bool,
+    pub no_vd_destroy_content: bool,
+    pub no_vd_system_decorations: bool,
+    pub vd_desktop_mode: bool,
+    pub flex_display: bool,
+    pub select_usb: bool,
+    pub select_tcpip: bool,
+    pub otg: bool,
+    pub force_adb_forward: bool,
+    pub kill_adb_on_close: bool,
+    pub legacy_paste: bool,
+    pub prefer_text: bool,
+    pub raw_key_events: bool,
+    pub no_key_repeat: bool,
+    pub require_audio: bool,
+    pub camera_torch: bool,
+    pub camera_high_speed: bool,
     pub window_height: String,
     pub screen_off_timeout: String,
     pub window_title: String,
@@ -1147,6 +1179,48 @@ pub struct ScrcpyArgsState {
     pub keyboard_mode: String,
     pub mouse_mode: String,
     pub shortcut_mod: String,
+    pub video_codec_options: String,
+    pub video_encoder: String,
+    pub hwdec: String,
+    pub render_fit: String,
+    pub video_source: String,
+    pub min_size_alignment: String,
+    pub video_buffer: String,
+    pub crop: String,
+    pub angle: String,
+    pub capture_orientation: String,
+    pub display_id: String,
+    pub display_ime_policy: String,
+    pub background_color: String,
+    pub window_width: String,
+    pub new_display_spec: String,
+    pub vd_name: String,
+    pub audio_bit_rate: String,
+    pub audio_codec: String,
+    pub audio_encoder: String,
+    pub audio_codec_options: String,
+    pub audio_buffer: String,
+    pub audio_output_buffer: String,
+    pub gamepad_mode: String,
+    pub mouse_bind: String,
+    pub start_app: String,
+    pub push_target: String,
+    pub port: String,
+    pub tunnel_host: String,
+    pub tunnel_port: String,
+    pub verbosity: String,
+    pub pause_on_exit: String,
+    pub time_limit: String,
+    pub tcpip: String,
+    pub record_path: String,
+    pub record_format: String,
+    pub record_orientation: String,
+    pub camera_id: String,
+    pub camera_facing: String,
+    pub camera_size: String,
+    pub camera_fps: String,
+    pub camera_ar: String,
+    pub camera_zoom: String,
     pub extra_args: String,
 }
 
@@ -1179,61 +1253,557 @@ fn tokenize_args(input: &str) -> Vec<String> {
     tokens
 }
 
+/// 取出 `--flag=value` 或 `--flag value` 的参数值（同时消费下一个 token）。
+fn take_arg_value(tokens: &[String], idx: &mut usize, flag: &str) -> Option<String> {
+    let token = &tokens[*idx];
+    if let Some(rest) = token.strip_prefix(flag).and_then(|r| r.strip_prefix('=')) {
+        return Some(rest.to_string());
+    }
+    if token == flag {
+        if *idx + 1 < tokens.len() {
+            *idx += 1;
+            return Some(tokens[*idx].clone());
+        }
+        return Some(String::new());
+    }
+    None
+}
+
+fn is_bitrate_mode_entry(entry: &str) -> bool {
+    entry
+        .split(['=', ':'])
+        .next()
+        .map(|k| k.trim() == "bitrate-mode")
+        .unwrap_or(false)
+}
+
+fn bitrate_mode_value(entry: &str) -> Option<&str> {
+    entry.rsplit('=').next().map(str::trim)
+}
+
 impl ScrcpyArgsState {
     pub fn parse(input: &str) -> Self {
         let mut state = Self::default();
         let mut extra: Vec<String> = Vec::new();
-        for token in tokenize_args(input) {
-            let recognized = match token.as_str() {
-                "--turn-screen-off" => { state.turn_screen_off = true; true }
-                "--keep-active" => { state.keep_active = true; true }
-                "--stay-awake" => { state.stay_awake = true; true }
-                "--power-off-on-close" => { state.power_off_on_close = true; true }
-                "--always-on-top" => { state.always_on_top = true; true }
-                "--window-borderless" => { state.borderless = true; true }
-                "--fullscreen" => { state.fullscreen = true; true }
-                "--disable-screensaver" => { state.disable_screensaver = true; true }
-                "--show-touches" => { state.show_touches = true; true }
-                "--no-audio" => { state.no_audio = true; true }
-                "--audio-dup" => { state.audio_dup = true; true }
-                "--no-clipboard-autosync" => { state.no_clipboard_autosync = true; true }
-                "--no-control" => { state.no_control = true; true }
-                "--no-mouse-hover" => { state.no_mouse_hover = true; true }
-                "--no-power-on" => { state.no_power_on = true; true }
-                _ => false,
-            };
-            if recognized {
+        let tokens = tokenize_args(input);
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let token = tokens[i].clone();
+            // 1) 布尔开关（精确匹配）
+            let mut matched = true;
+            match token.as_str() {
+                "--turn-screen-off" => state.turn_screen_off = true,
+                "--keep-active" => state.keep_active = true,
+                "--stay-awake" => state.stay_awake = true,
+                "--power-off-on-close" => state.power_off_on_close = true,
+                "--always-on-top" => state.always_on_top = true,
+                "--window-borderless" => state.borderless = true,
+                "--fullscreen" => state.fullscreen = true,
+                "--disable-screensaver" => state.disable_screensaver = true,
+                "--show-touches" => state.show_touches = true,
+                "--no-audio" => state.no_audio = true,
+                "--audio-dup" => state.audio_dup = true,
+                "--no-clipboard-autosync" => state.no_clipboard_autosync = true,
+                "--no-control" => state.no_control = true,
+                "--no-mouse-hover" => state.no_mouse_hover = true,
+                "--no-power-on" => state.no_power_on = true,
+                "--no-video" => state.no_video = true,
+                "--no-audio-playback" => state.no_audio_playback = true,
+                "--no-video-playback" => state.no_video_playback = true,
+                "--no-playback" => state.no_playback = true,
+                "--no-window" => state.no_window = true,
+                "--no-downsize-on-error" => state.no_downsize_on_error = true,
+                "--ignore-video-encoder-constraints" => state.ignore_video_encoder_constraints = true,
+                "--no-mipmaps" => state.no_mipmaps = true,
+                "--no-window-aspect-ratio-lock" => state.no_window_aspect_ratio_lock = true,
+                "--print-fps" => state.print_fps = true,
+                "--no-cleanup" => state.no_cleanup = true,
+                "--no-terminal-title" => state.no_terminal_title = true,
+                "--no-vd-destroy-content" => state.no_vd_destroy_content = true,
+                "--no-vd-system-decorations" => state.no_vd_system_decorations = true,
+                "--vd-desktop-mode" => state.vd_desktop_mode = true,
+                "--flex-display" => state.flex_display = true,
+                "--select-usb" => state.select_usb = true,
+                "--select-tcpip" => state.select_tcpip = true,
+                "--otg" => state.otg = true,
+                "--force-adb-forward" => state.force_adb_forward = true,
+                "--kill-adb-on-close" => state.kill_adb_on_close = true,
+                "--legacy-paste" => state.legacy_paste = true,
+                "--prefer-text" => state.prefer_text = true,
+                "--raw-key-events" => state.raw_key_events = true,
+                "--no-key-repeat" => state.no_key_repeat = true,
+                "--require-audio" => state.require_audio = true,
+                "--camera-torch" => state.camera_torch = true,
+                "--camera-high-speed" => state.camera_high_speed = true,
+                _ => matched = false,
+            }
+            if matched {
+                i += 1;
                 continue;
             }
-            let mut matched = true;
-            if let Some(v) = token.strip_prefix("--window-height=") {
-                state.window_height = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--screen-off-timeout=") {
-                state.screen_off_timeout = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--window-title=") {
-                state.window_title = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--max-size=") {
-                state.max_size = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--max-fps=") {
-                state.max_fps = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--video-bit-rate=") {
-                state.video_bit_rate = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--render-driver=") {
-                state.render_driver = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--video-codec=") {
-                state.video_codec = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--audio-source=") {
-                state.audio_source = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--display-orientation=") {
-                state.orientation = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--keyboard=") {
-                state.keyboard_mode = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--mouse=") {
-                state.mouse_mode = v.to_string();
-            } else if let Some(v) = token.strip_prefix("--shortcut-mod=") {
-                state.shortcut_mod = v.to_string();
-            } else {
-                matched = false;
+            // 2) 特殊参数：固定码率 / 视频 codec 选项
+            if let Some(v) = take_arg_value(&tokens, &mut i, "--video-codec-options") {
+                let mut remaining: Vec<String> = Vec::new();
+                for entry in v.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+                    if is_bitrate_mode_entry(entry) {
+                        state.cbr = bitrate_mode_value(entry) == Some("2");
+                    } else {
+                        remaining.push(entry.to_string());
+                    }
+                }
+                state.video_codec_options = remaining.join(",");
+                i += 1;
+                continue;
+            }
+            // 3) --new-display[=规格]
+            if token == "--new-display" {
+                state.new_display_enabled = true;
+                state.new_display_spec.clear();
+                i += 1;
+                continue;
+            }
+            if let Some(v) = token.strip_prefix("--new-display=") {
+                state.new_display_enabled = true;
+                state.new_display_spec = v.to_string();
+                i += 1;
+                continue;
+            }
+            // 4) --pause-on-exit[=mode] / --tcpip[=addr]
+            if token == "--pause-on-exit" {
+                state.pause_on_exit = "true".to_string();
+                i += 1;
+                continue;
+            }
+            if let Some(v) = token.strip_prefix("--pause-on-exit=") {
+                state.pause_on_exit = v.to_string();
+                i += 1;
+                continue;
+            }
+            if token == "--tcpip" {
+                state.tcpip = "auto".to_string();
+                i += 1;
+                continue;
+            }
+            if let Some(v) = token.strip_prefix("--tcpip=") {
+                state.tcpip = v.to_string();
+                i += 1;
+                continue;
+            }
+            // 5) 其余带值参数（--flag=value 或 --flag value）
+            let mut matched = false;
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--window-height") {
+                    if !v.trim().is_empty() {
+                        state.window_height = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--screen-off-timeout") {
+                    if !v.trim().is_empty() {
+                        state.screen_off_timeout = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--window-title") {
+                    state.window_title = v;
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--max-size") {
+                    if !v.trim().is_empty() {
+                        state.max_size = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--max-fps") {
+                    if !v.trim().is_empty() {
+                        state.max_fps = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--video-bit-rate") {
+                    if !v.trim().is_empty() {
+                        state.video_bit_rate = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--render-driver") {
+                    if !v.trim().is_empty() {
+                        state.render_driver = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--video-codec") {
+                    if !v.trim().is_empty() {
+                        state.video_codec = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--audio-source") {
+                    if !v.trim().is_empty() {
+                        state.audio_source = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--display-orientation") {
+                    if !v.trim().is_empty() {
+                        state.orientation = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--keyboard") {
+                    if !v.trim().is_empty() {
+                        state.keyboard_mode = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--mouse") {
+                    if !v.trim().is_empty() {
+                        state.mouse_mode = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--shortcut-mod") {
+                    if !v.trim().is_empty() {
+                        state.shortcut_mod = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--video-codec-options") {
+                    if !v.trim().is_empty() {
+                        state.video_codec_options = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--video-encoder") {
+                    if !v.trim().is_empty() {
+                        state.video_encoder = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--hwdec") {
+                    if !v.trim().is_empty() {
+                        state.hwdec = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--render-fit") {
+                    if !v.trim().is_empty() {
+                        state.render_fit = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--video-source") {
+                    if !v.trim().is_empty() {
+                        state.video_source = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--min-size-alignment") {
+                    if !v.trim().is_empty() {
+                        state.min_size_alignment = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--video-buffer") {
+                    if !v.trim().is_empty() {
+                        state.video_buffer = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--crop") {
+                    if !v.trim().is_empty() {
+                        state.crop = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--angle") {
+                    if !v.trim().is_empty() {
+                        state.angle = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--capture-orientation") {
+                    if !v.trim().is_empty() {
+                        state.capture_orientation = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--display-id") {
+                    if !v.trim().is_empty() {
+                        state.display_id = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--display-ime-policy") {
+                    if !v.trim().is_empty() {
+                        state.display_ime_policy = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--background-color") {
+                    if !v.trim().is_empty() {
+                        state.background_color = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--window-width") {
+                    if !v.trim().is_empty() {
+                        state.window_width = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--vd-name") {
+                    if !v.trim().is_empty() {
+                        state.vd_name = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--audio-bit-rate") {
+                    if !v.trim().is_empty() {
+                        state.audio_bit_rate = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--audio-codec") {
+                    if !v.trim().is_empty() {
+                        state.audio_codec = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--audio-encoder") {
+                    if !v.trim().is_empty() {
+                        state.audio_encoder = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--audio-codec-options") {
+                    if !v.trim().is_empty() {
+                        state.audio_codec_options = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--audio-buffer") {
+                    if !v.trim().is_empty() {
+                        state.audio_buffer = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--audio-output-buffer") {
+                    if !v.trim().is_empty() {
+                        state.audio_output_buffer = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--gamepad") {
+                    if !v.trim().is_empty() {
+                        state.gamepad_mode = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--mouse-bind") {
+                    if !v.trim().is_empty() {
+                        state.mouse_bind = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--start-app") {
+                    if !v.trim().is_empty() {
+                        state.start_app = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--push-target") {
+                    if !v.trim().is_empty() {
+                        state.push_target = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--port") {
+                    if !v.trim().is_empty() {
+                        state.port = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--tunnel-host") {
+                    if !v.trim().is_empty() {
+                        state.tunnel_host = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--tunnel-port") {
+                    if !v.trim().is_empty() {
+                        state.tunnel_port = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--verbosity") {
+                    if !v.trim().is_empty() {
+                        state.verbosity = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--time-limit") {
+                    if !v.trim().is_empty() {
+                        state.time_limit = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--record") {
+                    if !v.trim().is_empty() {
+                        state.record_path = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--record-format") {
+                    if !v.trim().is_empty() {
+                        state.record_format = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--record-orientation") {
+                    if !v.trim().is_empty() {
+                        state.record_orientation = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--camera-id") {
+                    if !v.trim().is_empty() {
+                        state.camera_id = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--camera-facing") {
+                    if !v.trim().is_empty() {
+                        state.camera_facing = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--camera-size") {
+                    if !v.trim().is_empty() {
+                        state.camera_size = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--camera-fps") {
+                    if !v.trim().is_empty() {
+                        state.camera_fps = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--camera-ar") {
+                    if !v.trim().is_empty() {
+                        state.camera_ar = v.trim().to_string();
+                    }
+                    matched = true;
+                }
+            }
+            if !matched {
+                if let Some(v) = take_arg_value(&tokens, &mut i, "--camera-zoom") {
+                    if !v.trim().is_empty() {
+                        state.camera_zoom = v.trim().to_string();
+                    }
+                    matched = true;
+                }
             }
             if !matched {
                 if token.contains(' ') {
@@ -1242,6 +1812,7 @@ impl ScrcpyArgsState {
                     extra.push(token);
                 }
             }
+            i += 1;
         }
         state.extra_args = extra.join(" ").trim().to_string();
         state
@@ -1265,6 +1836,34 @@ impl ScrcpyArgsState {
             (self.no_control, "--no-control"),
             (self.no_mouse_hover, "--no-mouse-hover"),
             (self.no_power_on, "--no-power-on"),
+            (self.no_video, "--no-video"),
+            (self.no_audio_playback, "--no-audio-playback"),
+            (self.no_video_playback, "--no-video-playback"),
+            (self.no_playback, "--no-playback"),
+            (self.no_window, "--no-window"),
+            (self.no_downsize_on_error, "--no-downsize-on-error"),
+            (self.ignore_video_encoder_constraints, "--ignore-video-encoder-constraints"),
+            (self.no_mipmaps, "--no-mipmaps"),
+            (self.no_window_aspect_ratio_lock, "--no-window-aspect-ratio-lock"),
+            (self.print_fps, "--print-fps"),
+            (self.no_cleanup, "--no-cleanup"),
+            (self.no_terminal_title, "--no-terminal-title"),
+            (self.no_vd_destroy_content, "--no-vd-destroy-content"),
+            (self.no_vd_system_decorations, "--no-vd-system-decorations"),
+            (self.vd_desktop_mode, "--vd-desktop-mode"),
+            (self.flex_display, "--flex-display"),
+            (self.select_usb, "--select-usb"),
+            (self.select_tcpip, "--select-tcpip"),
+            (self.otg, "--otg"),
+            (self.force_adb_forward, "--force-adb-forward"),
+            (self.kill_adb_on_close, "--kill-adb-on-close"),
+            (self.legacy_paste, "--legacy-paste"),
+            (self.prefer_text, "--prefer-text"),
+            (self.raw_key_events, "--raw-key-events"),
+            (self.no_key_repeat, "--no-key-repeat"),
+            (self.require_audio, "--require-audio"),
+            (self.camera_torch, "--camera-torch"),
+            (self.camera_high_speed, "--camera-high-speed"),
         ];
         for (enabled, flag) in flags {
             if enabled {
@@ -1283,6 +1882,53 @@ impl ScrcpyArgsState {
             }
         }
 
+        fn push_float(parts: &mut Vec<String>, flag: &str, value: &str) {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            if let Ok(num) = trimmed.parse::<f32>() {
+                if num.is_finite() {
+                    parts.push(format!("{flag}={trimmed}"));
+                }
+            }
+        }
+
+        fn push_value(parts: &mut Vec<String>, flag: &str, value: &str) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                parts.push(format!("{flag}={trimmed}"));
+            }
+        }
+
+        fn push_quoted(parts: &mut Vec<String>, flag: &str, value: &str) {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let clean = trimmed.trim_matches('"').replace('"', "");
+            if clean.chars().any(char::is_whitespace) {
+                parts.push(format!("{flag}=\"{clean}\""));
+            } else {
+                parts.push(format!("{flag}={clean}"));
+            }
+        }
+
+        // 固定码率 CBR 与编码器扩展参数合并为单个 --video-codec-options（不重复写入 bitrate-mode）
+        let mut codec_opts: Vec<String> = self
+            .video_codec_options
+            .split(',')
+            .map(str::trim)
+            .filter(|e| !e.is_empty() && !is_bitrate_mode_entry(e))
+            .map(str::to_string)
+            .collect();
+        if self.cbr {
+            codec_opts.push("bitrate-mode=2".to_string());
+        }
+        if !codec_opts.is_empty() {
+            parts.push(format!("--video-codec-options={}", codec_opts.join(",")));
+        }
+
         push_number(&mut parts, "--window-height", &self.window_height, 200, 5);
         push_number(&mut parts, "--screen-off-timeout", &self.screen_off_timeout, 1, 6);
         // 允许纯空格标题（用于隐藏标题栏文字）：仅去除外层引号，不 trim 内部空格
@@ -1292,21 +1938,69 @@ impl ScrcpyArgsState {
         }
         push_number(&mut parts, "--max-size", &self.max_size, 1, 5);
         push_number(&mut parts, "--max-fps", &self.max_fps, 1, 4);
-
-        fn push_value(parts: &mut Vec<String>, flag: &str, value: &str) {
-            let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                parts.push(format!("{flag}={trimmed}"));
-            }
-        }
         push_value(&mut parts, "--video-bit-rate", &self.video_bit_rate);
         push_value(&mut parts, "--render-driver", &self.render_driver);
-        push_value(&mut parts, "--audio-source", &self.audio_source);
         push_value(&mut parts, "--video-codec", &self.video_codec);
+        push_value(&mut parts, "--audio-source", &self.audio_source);
         push_value(&mut parts, "--display-orientation", &self.orientation);
         push_value(&mut parts, "--keyboard", &self.keyboard_mode);
         push_value(&mut parts, "--mouse", &self.mouse_mode);
         push_value(&mut parts, "--shortcut-mod", &self.shortcut_mod);
+        push_value(&mut parts, "--video-encoder", &self.video_encoder);
+        push_value(&mut parts, "--hwdec", &self.hwdec);
+        push_value(&mut parts, "--render-fit", &self.render_fit);
+        push_value(&mut parts, "--video-source", &self.video_source);
+        push_number(&mut parts, "--min-size-alignment", &self.min_size_alignment, 1, 2);
+        push_number(&mut parts, "--video-buffer", &self.video_buffer, 0, 7);
+        push_value(&mut parts, "--crop", &self.crop);
+        push_float(&mut parts, "--angle", &self.angle);
+        push_value(&mut parts, "--capture-orientation", &self.capture_orientation);
+        push_number(&mut parts, "--display-id", &self.display_id, 0, 8);
+        push_value(&mut parts, "--display-ime-policy", &self.display_ime_policy);
+        push_value(&mut parts, "--background-color", &self.background_color);
+        push_number(&mut parts, "--window-width", &self.window_width, 100, 5);
+        if self.new_display_enabled {
+            let spec = self.new_display_spec.trim();
+            if spec.is_empty() {
+                parts.push("--new-display".to_string());
+            } else {
+                parts.push(format!("--new-display={spec}"));
+            }
+        }
+        push_value(&mut parts, "--vd-name", &self.vd_name);
+        push_value(&mut parts, "--audio-bit-rate", &self.audio_bit_rate);
+        push_value(&mut parts, "--audio-codec", &self.audio_codec);
+        push_value(&mut parts, "--audio-encoder", &self.audio_encoder);
+        push_value(&mut parts, "--audio-codec-options", &self.audio_codec_options);
+        push_number(&mut parts, "--audio-buffer", &self.audio_buffer, 0, 7);
+        push_number(&mut parts, "--audio-output-buffer", &self.audio_output_buffer, 0, 7);
+        push_value(&mut parts, "--gamepad", &self.gamepad_mode);
+        push_value(&mut parts, "--mouse-bind", &self.mouse_bind);
+        push_value(&mut parts, "--start-app", &self.start_app);
+        push_quoted(&mut parts, "--push-target", &self.push_target);
+        push_value(&mut parts, "--port", &self.port);
+        push_value(&mut parts, "--tunnel-host", &self.tunnel_host);
+        push_number(&mut parts, "--tunnel-port", &self.tunnel_port, 1, 5);
+        push_value(&mut parts, "--verbosity", &self.verbosity);
+        push_value(&mut parts, "--pause-on-exit", &self.pause_on_exit);
+        push_number(&mut parts, "--time-limit", &self.time_limit, 1, 7);
+        let tcpip = self.tcpip.trim();
+        if !tcpip.is_empty() {
+            if tcpip.eq_ignore_ascii_case("auto") || tcpip == "1" {
+                parts.push("--tcpip".to_string());
+            } else {
+                parts.push(format!("--tcpip={tcpip}"));
+            }
+        }
+        push_quoted(&mut parts, "--record", &self.record_path);
+        push_value(&mut parts, "--record-format", &self.record_format);
+        push_value(&mut parts, "--record-orientation", &self.record_orientation);
+        push_value(&mut parts, "--camera-id", &self.camera_id);
+        push_value(&mut parts, "--camera-facing", &self.camera_facing);
+        push_value(&mut parts, "--camera-size", &self.camera_size);
+        push_number(&mut parts, "--camera-fps", &self.camera_fps, 1, 3);
+        push_value(&mut parts, "--camera-ar", &self.camera_ar);
+        push_float(&mut parts, "--camera-zoom", &self.camera_zoom);
 
         let extra = self.extra_args.trim();
         if !extra.is_empty() {
@@ -1377,6 +2071,58 @@ mod tests {
         assert_eq!(rebuilt, "--window-title=\"   \"");
         let parsed = ScrcpyArgsState::parse(&rebuilt);
         assert_eq!(parsed.window_title, "   ");
+    }
+
+    #[test]
+    fn fixed_bitrate_cbr_roundtrip_and_merge_codec_options() {
+        let raw = "--video-bit-rate=15M --video-codec-options=profile=1,bitrate-mode:int=2,level=5";
+        let st = ScrcpyArgsState::parse(raw);
+        assert!(st.cbr);
+        assert_eq!(st.video_codec_options, "profile=1,level=5");
+        let rebuilt = st.to_args();
+        assert!(rebuilt.contains("--video-codec-options=profile=1,level=5,bitrate-mode=2"), "{rebuilt}");
+        assert_eq!(rebuilt.matches("bitrate-mode").count(), 1);
+        let mut off = ScrcpyArgsState::parse(&rebuilt);
+        off.cbr = false;
+        let rebuilt_off = off.to_args();
+        assert!(!rebuilt_off.contains("bitrate-mode"), "{rebuilt_off}");
+        assert!(rebuilt_off.contains("--video-codec-options=profile=1,level=5"));
+        let cbr_only = ScrcpyArgsState { cbr: true, ..Default::default() }.to_args();
+        assert_eq!(cbr_only, "--video-codec-options=bitrate-mode=2");
+    }
+
+    #[test]
+    fn advanced_options_roundtrip() {
+        let raw = "--no-video --no-playback --new-display=1920x1080/420 --vd-name=desk --pause-on-exit=if-error --tcpip=auto --hwdec=d3d11va --render-fit=unscaled --video-source=camera --camera-facing=back --camera-fps=30 --audio-codec=aac --audio-bit-rate=192K --record=\"D:\\cap ture.mp4\" --record-format=mkv --verbosity=debug --crop=1080:1920:0:0 --angle=90.5 --mouse-bind=bhsn:xxxx --force-adb-forward";
+        let st = ScrcpyArgsState::parse(raw);
+        assert!(st.no_video && st.no_playback && st.force_adb_forward);
+        assert!(st.new_display_enabled);
+        assert_eq!(st.new_display_spec, "1920x1080/420");
+        assert_eq!(st.vd_name, "desk");
+        assert_eq!(st.pause_on_exit, "if-error");
+        assert_eq!(st.tcpip, "auto");
+        assert_eq!(st.hwdec, "d3d11va");
+        assert_eq!(st.render_fit, "unscaled");
+        assert_eq!(st.video_source, "camera");
+        assert_eq!(st.camera_facing, "back");
+        assert_eq!(st.audio_codec, "aac");
+        assert_eq!(st.audio_bit_rate, "192K");
+        assert_eq!(st.record_path, "D:\\cap ture.mp4");
+        assert_eq!(st.record_format, "mkv");
+        assert_eq!(st.verbosity, "debug");
+        assert_eq!(st.crop, "1080:1920:0:0");
+        assert_eq!(st.angle, "90.5");
+        let rebuilt = st.to_args();
+        assert!(rebuilt.contains("--new-display=1920x1080/420"));
+        assert!(rebuilt.contains("--pause-on-exit=if-error"));
+        assert!(rebuilt.contains("--tcpip"));
+        assert!(!rebuilt.contains("--tcpip="));
+        assert!(rebuilt.contains("--record=\"D:\\cap ture.mp4\""), "{rebuilt}");
+        let re = ScrcpyArgsState::parse(&rebuilt);
+        assert!(re.new_display_enabled && re.cbr == false);
+        assert_eq!(re.audio_codec, "aac");
+        assert_eq!(re.record_format, "mkv");
+        assert_eq!(re.extra_args, "");
     }
 
     #[test]

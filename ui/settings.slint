@@ -1001,6 +1001,80 @@ export component SettingsWindow inherits Window {
     in-out property <int> shortcut-mod-index: 0;
     in-out property <string> extra-args: "";
 
+    // ── 画质与控制进阶（scrcpy 5.2 参数全集）──────────────────────────────
+    in-out property <bool> scrcpy-cbr: false;
+    in-out property <bool> new-display-enabled: false;
+    in-out property <bool> no-video: false;
+    in-out property <bool> no-audio-playback: false;
+    in-out property <bool> no-video-playback: false;
+    in-out property <bool> no-playback: false;
+    in-out property <bool> no-window: false;
+    in-out property <bool> no-downsize-on-error: false;
+    in-out property <bool> ignore-video-encoder-constraints: false;
+    in-out property <bool> no-mipmaps: false;
+    in-out property <bool> no-window-aspect-ratio-lock: false;
+    in-out property <bool> print-fps: false;
+    in-out property <bool> no-cleanup: false;
+    in-out property <bool> no-terminal-title: false;
+    in-out property <bool> no-vd-destroy-content: false;
+    in-out property <bool> no-vd-system-decorations: false;
+    in-out property <bool> vd-desktop-mode: false;
+    in-out property <bool> flex-display: false;
+    in-out property <bool> select-usb: false;
+    in-out property <bool> select-tcpip: false;
+    in-out property <bool> otg: false;
+    in-out property <bool> force-adb-forward: false;
+    in-out property <bool> kill-adb-on-close: false;
+    in-out property <bool> legacy-paste: false;
+    in-out property <bool> prefer-text: false;
+    in-out property <bool> raw-key-events: false;
+    in-out property <bool> no-key-repeat: false;
+    in-out property <bool> require-audio: false;
+    in-out property <bool> camera-torch: false;
+    in-out property <bool> camera-high-speed: false;
+    in-out property <string> video-codec-options-text: "";
+    in-out property <string> video-encoder-text: "";
+    in-out property <int> hwdec-index: 0;
+    in-out property <int> render-fit-index: 0;
+    in-out property <int> min-size-alignment-index: 0;
+    in-out property <string> video-buffer-text: "";
+    in-out property <string> crop-text: "";
+    in-out property <string> angle-text: "";
+    in-out property <int> capture-orientation-index: 0;
+    in-out property <string> display-id-text: "";
+    in-out property <int> display-ime-policy-index: 0;
+    in-out property <string> background-color-text: "";
+    in-out property <string> window-width-text: "";
+    in-out property <int> video-source-index: 0;
+    in-out property <string> new-display-spec-text: "";
+    in-out property <string> vd-name-text: "";
+    in-out property <string> audio-bit-rate-text: "";
+    in-out property <int> audio-codec-index: 0;
+    in-out property <string> audio-encoder-text: "";
+    in-out property <string> audio-codec-options-text: "";
+    in-out property <string> audio-buffer-text: "";
+    in-out property <string> audio-output-buffer-text: "";
+    in-out property <int> gamepad-mode-index: 0;
+    in-out property <string> mouse-bind-text: "";
+    in-out property <string> start-app-text: "";
+    in-out property <string> push-target-text: "";
+    in-out property <string> port-text: "";
+    in-out property <string> tunnel-host-text: "";
+    in-out property <string> tunnel-port-text: "";
+    in-out property <int> verbosity-index: 0;
+    in-out property <int> pause-on-exit-index: 0;
+    in-out property <string> time-limit-text: "";
+    in-out property <string> tcpip-text: "";
+    in-out property <string> record-path-text: "";
+    in-out property <int> record-format-index: 0;
+    in-out property <int> record-orientation-index: 0;
+    in-out property <string> camera-id-text: "";
+    in-out property <int> camera-facing-index: 0;
+    in-out property <string> camera-size-text: "";
+    in-out property <string> camera-fps-text: "";
+    in-out property <string> camera-ar-text: "";
+    in-out property <string> camera-zoom-text: "";
+
     // ── 通知卡片 ───────────────────────────────────────────────────────────
     in-out property <bool> pause-clipboard-notifications: false;
     in-out property <bool> pause-other-notifications: false;
@@ -1147,43 +1221,65 @@ export component SettingsWindow inherits Window {
     callback syncthing-pending-folder-ignore(int);
 
     private property <[string]> render-driver-options: [
-        "默认（自动）",
-        "Direct3D (direct3d)",
-        "OpenGL (opengl)",
-        "OpenGL ES 2 (opengles2)",
-        "OpenGL ES (opengles)",
-        "ANGLE (angle)",
-        "Vulkan (vulkan)",
-        "软件渲染 (software)",
+        "默认（自动）", "Direct3D (direct3d)", "Direct3D 11 (direct3d11)", "Direct3D 12 (direct3d12)",
+        "OpenGL (opengl)", "OpenGL ES 2 (opengles2)", "OpenGL ES (opengles)",
+        "ANGLE (angle)", "Vulkan (vulkan)", "GPU 自动 (gpu)", "软件渲染 (software)",
     ];
     private property <[string]> video-codec-options: [
-        "默认",
-        "H.264 (h264)",
-        "H.265 (h265)",
-        "AV1 (av1)",
+        "默认", "H.264 (h264)", "H.265 (h265)", "AV1 (av1)", "VP8 (vp8)", "VP9 (vp9)",
     ];
     private property <[string]> audio-source-options: [
-        "默认（设备输出）",
-        "麦克风 (mic)",
+        "默认（设备输出）", "输出 (output)", "播放 (playback)", "麦克风 (mic)",
     ];
     private property <[string]> orientation-options: [
-        "自动",
-        "0° (0)",
-        "90° (90)",
-        "180° (180)",
-        "270° (270)",
+        "自动", "0° (0)", "90° (90)", "180° (180)", "270° (270)",
+        "水平翻转 0° (flip0)", "水平翻转 90° (flip90)", "水平翻转 180° (flip180)", "水平翻转 270° (flip270)",
     ];
     private property <[string]> input-mode-options: [
-        "默认 (sdk)",
-        "UHID (uhid)",
-        "AOA (aoa，仅 USB)",
-        "禁用 (disabled)",
+        "默认 (sdk)", "SDK (sdk)", "UHID (uhid)", "AOA (aoa，仅 USB)", "禁用 (disabled)",
     ];
     private property <[string]> shortcut-mod-options: [
-        "默认 (lalt,lsuper)",
-        "左 Alt (lalt)",
-        "左 Ctrl (lctrl)",
-        "左 Win (lsuper)",
+        "默认 (lalt,lsuper)", "左 Alt (lalt)", "左 Ctrl (lctrl)", "左 Win (lsuper)",
+    ];
+    private property <[string]> hwdec-options: [
+        "默认 (auto)", "自动 (auto)", "禁用硬件解码 (disabled)", "VAAPI (vaapi，Linux)", "D3D11VA (d3d11va)", "VideoToolbox (videotoolbox)",
+    ];
+    private property <[string]> render-fit-options: [
+        "默认 (letterbox)", "留黑边 (letterbox)", "拉伸铺满 (stretched)", "不缩放 (unscaled)",
+    ];
+    private property <[string]> min-size-alignment-options: [
+        "默认", "1", "2", "4", "8", "16",
+    ];
+    private property <[string]> video-source-options: [
+        "默认（display）", "屏幕 (display)", "相机 (camera)",
+    ];
+    private property <[string]> capture-orientation-options: [
+        "默认", "0° (0)", "90° (90)", "180° (180)", "270° (270)",
+        "flip0", "flip90", "flip180", "flip270", "锁定 0° (@0)", "锁定 90° (@90)", "锁定 180° (@180)", "锁定 270° (@270)",
+    ];
+    private property <[string]> display-ime-policy-options: [
+        "默认", "本地 (local)", "回退 (fallback)", "隐藏 (hide)",
+    ];
+    private property <[string]> audio-codec-options: [
+        "默认 (opus)", "OPUS (opus)", "AAC (aac)", "FLAC (flac)", "RAW (raw)",
+    ];
+    private property <[string]> gamepad-mode-options: [
+        "默认", "禁用 (disabled)", "UHID (uhid)", "AOA (aoa)",
+    ];
+    private property <[string]> verbosity-options: [
+        "默认 (info)", "详细 (verbose)", "调试 (debug)", "信息 (info)", "警告 (warn)", "错误 (error)",
+    ];
+    private property <[string]> pause-on-exit-options: [
+        "关闭", "总是暂停 (true)", "从不暂停 (false)", "仅错误暂停 (if-error)",
+    ];
+    private property <[string]> record-format-options: [
+        "自动", "MP4 (mp4)", "MKV (mkv)", "M4A (m4a)", "MKA (mka)", "OPUS (opus)", "AAC (aac)", "FLAC (flac)", "WAV (wav)",
+    ];
+    private property <[string]> record-orientation-options: [
+        "默认 0°", "0° (0)", "90° (90)", "180° (180)", "270° (270)",
+    ];
+    private property <[string]> camera-facing-options: [
+        "默认", "后置 (back)", "前置 (front)", "外接 (external)",
     ];
     private property <[string]> card-position-options: [
         "右下角 (BottomRight)",
@@ -1438,7 +1534,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                // ── 标签页 1：画质与控制 ──────────────────────────────────
+                // ── 标签页 1：画质与控制（scrcpy 5.2 全量常用/进阶参数；未列出的冷门参数走「附加参数」）──
                 if root.current-tab == 1 : VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 10px;
@@ -1446,20 +1542,20 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "常用画质参数";
                         GroupBox {
-                            FieldRow {
-                                outer-tl: true;
-                                outer-tr: true;
+                            FieldRow { outer-tl: true; outer-tr: true;
                                 title: "视频码率";
                                 subtitle: "--video-bit-rate";
-                                FieldInput {
-                                    text <=> root.video-bit-rate;
-                                    placeholder: "8M / 12M / 15M / 20M / 30M";
-                                }
+                                FieldInput { text <=> root.video-bit-rate; placeholder: "8M / 12M / 15M / 20M / 30M"; }
                             }
                             FieldRow {
                                 title: "视频编码";
                                 subtitle: "--video-codec";
                                 FieldSelect { options: root.video-codec-options; current-index <=> root.video-codec-index; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "固定码率（CBR）"; subtitle: "--video-codec-options=bitrate-mode=2 · 静止画面也按设置码率"; checked <=> root.scrcpy-cbr; }
                             }
                             FieldRow {
                                 title: "渲染驱动";
@@ -1476,12 +1572,161 @@ export component SettingsWindow inherits Window {
                                 subtitle: "--max-size";
                                 FieldInput { text <=> root.max-size-text; placeholder: "例如 1600"; suffix: "px"; }
                             }
-                            FieldRow {
-                                outer-bl: true;
-                                outer-br: true;
+                            FieldRow { outer-bl: true; outer-br: true;
                                 title: "自定义参数";
                                 subtitle: "ScrcpyArgs（优先）";
                                 FieldInput { text <=> root.scrcpy-args-text; placeholder: "--turn-screen-off --keep-active --stay-awake ..."; }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "编码与画质进阶";
+                        GroupBox {
+                            FieldRow { outer-tl: true; outer-tr: true;
+                                title: "编码器扩展参数";
+                                subtitle: "--video-codec-options 其它项";
+                                FieldInput { text <=> root.video-codec-options-text; placeholder: "例如 profile=1,level=2"; }
+                            }
+                            FieldRow {
+                                title: "视频编码器";
+                                subtitle: "--video-encoder · 留空自动";
+                                FieldInput { text <=> root.video-encoder-text; placeholder: "例如 c2.android.avc.encoder"; }
+                            }
+                            FieldRow {
+                                title: "硬件解码";
+                                subtitle: "--hwdec";
+                                FieldSelect { options: root.hwdec-options; current-index <=> root.hwdec-index; }
+                            }
+                            FieldRow {
+                                title: "渲染适配";
+                                subtitle: "--render-fit";
+                                FieldSelect { options: root.render-fit-options; current-index <=> root.render-fit-index; }
+                            }
+                            FieldRow {
+                                title: "视频源";
+                                subtitle: "--video-source";
+                                FieldSelect { options: root.video-source-options; current-index <=> root.video-source-index; }
+                            }
+                            FieldRow {
+                                title: "采集方向";
+                                subtitle: "--capture-orientation";
+                                FieldSelect { options: root.capture-orientation-options; current-index <=> root.capture-orientation-index; }
+                            }
+                            FieldRow {
+                                title: "最小尺寸对齐";
+                                subtitle: "--min-size-alignment";
+                                FieldSelect { options: root.min-size-alignment-options; current-index <=> root.min-size-alignment-index; }
+                            }
+                            FieldRow {
+                                title: "视频缓冲";
+                                subtitle: "--video-buffer";
+                                FieldInput { text <=> root.video-buffer-text; placeholder: "0"; suffix: "ms"; }
+                            }
+                            FieldRow {
+                                title: "画面裁剪";
+                                subtitle: "--crop=宽:高:x:y";
+                                FieldInput { text <=> root.crop-text; placeholder: "例如 1080:1920:0:0"; }
+                            }
+                            FieldRow {
+                                title: "旋转角度";
+                                subtitle: "--angle · 顺时针";
+                                FieldInput { text <=> root.angle-text; placeholder: "例如 90"; suffix: "°"; }
+                            }
+                            FieldRow {
+                                title: "显示 ID";
+                                subtitle: "--display-id · 0 为主屏";
+                                FieldInput { text <=> root.display-id-text; placeholder: "例如 0"; }
+                            }
+                            FieldRow {
+                                title: "输入法策略";
+                                subtitle: "--display-ime-policy";
+                                FieldSelect { options: root.display-ime-policy-options; current-index <=> root.display-ime-policy-index; }
+                            }
+                            FieldRow { outer-bl: true; outer-br: true;
+                                title: "背景色";
+                                subtitle: "--background-color";
+                                FieldInput { text <=> root.background-color-text; placeholder: "#222 / #RRGGBB"; }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "音频进阶";
+                        GroupBox {
+                            FieldRow { outer-tl: true; outer-tr: true;
+                                title: "音频来源";
+                                subtitle: "--audio-source";
+                                FieldSelect { options: root.audio-source-options; current-index <=> root.audio-source-index; }
+                            }
+                            FieldRow {
+                                title: "音频编码";
+                                subtitle: "--audio-codec";
+                                FieldSelect { options: root.audio-codec-options; current-index <=> root.audio-codec-index; }
+                            }
+                            FieldRow {
+                                title: "音频码率";
+                                subtitle: "--audio-bit-rate";
+                                FieldInput { text <=> root.audio-bit-rate-text; placeholder: "128K / 192K / 256K"; }
+                            }
+                            FieldRow {
+                                title: "音频编码器";
+                                subtitle: "--audio-encoder · 留空自动";
+                                FieldInput { text <=> root.audio-encoder-text; placeholder: "例如 c2.android.opus.encoder"; }
+                            }
+                            FieldRow {
+                                title: "音频编码参数";
+                                subtitle: "--audio-codec-options";
+                                FieldInput { text <=> root.audio-codec-options-text; placeholder: "key[:type]=value,..."; }
+                            }
+                            FieldRow {
+                                title: "音频缓冲";
+                                subtitle: "--audio-buffer";
+                                FieldInput { text <=> root.audio-buffer-text; placeholder: "0"; suffix: "ms"; }
+                            }
+                            FieldRow { outer-bl: true; outer-br: true;
+                                title: "音频输出缓冲";
+                                subtitle: "--audio-output-buffer";
+                                FieldInput { text <=> root.audio-output-buffer-text; placeholder: "10"; suffix: "ms"; }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "窗口与显示";
+                        GroupBox {
+                            FieldRow { outer-tl: true; outer-tr: true;
+                                title: "自定义窗口标题";
+                                subtitle: "--window-title";
+                                FieldInput { text <=> root.window-title-text; placeholder: "留空使用 scrcpy 默认标题"; }
+                            }
+                            FieldRow {
+                                title: "窗口宽度";
+                                subtitle: "--window-width";
+                                FieldInput { text <=> root.window-width-text; placeholder: "例如 480"; suffix: "px"; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "全屏显示"; subtitle: "--fullscreen"; checked <=> root.fullscreen; }
+                                SwitchCell { title: "禁用屏幕保护"; subtitle: "--disable-screensaver"; checked <=> root.disable-screensaver; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "显示触摸点"; subtitle: "--show-touches"; checked <=> root.show-touches; }
+                                SwitchCell { title: "禁用 mipmaps"; subtitle: "--no-mipmaps"; checked <=> root.no-mipmaps; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "解除宽高比锁定"; subtitle: "--no-window-aspect-ratio-lock"; checked <=> root.no-window-aspect-ratio-lock; }
+                                SwitchCell { title: "打印 FPS"; subtitle: "--print-fps"; checked <=> root.print-fps; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { outer-bl: true; outer-br: true; title: "禁用终端标题更新"; subtitle: "--no-terminal-title"; checked <=> root.no-terminal-title; }
                             }
                         }
                     }
@@ -1504,8 +1749,61 @@ export component SettingsWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
-                                SwitchCell { outer-bl: true; title: "禁用鼠标悬停事件"; subtitle: "--no-mouse-hover"; checked <=> root.no-mouse-hover; }
-                                SwitchCell { outer-br: true; title: "启动时不唤醒手机"; subtitle: "--no-power-on"; checked <=> root.no-power-on; }
+                                SwitchCell { title: "禁用鼠标悬停事件"; subtitle: "--no-mouse-hover"; checked <=> root.no-mouse-hover; }
+                                SwitchCell { title: "启动时不唤醒手机"; subtitle: "--no-power-on"; checked <=> root.no-power-on; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "禁用视频"; subtitle: "--no-video"; checked <=> root.no-video; }
+                                SwitchCell { title: "禁用视频回放"; subtitle: "--no-video-playback"; checked <=> root.no-video-playback; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "禁用音频回放"; subtitle: "--no-audio-playback"; checked <=> root.no-audio-playback; }
+                                SwitchCell { title: "禁用全部回放"; subtitle: "--no-playback"; checked <=> root.no-playback; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "禁用 scrcpy 窗口"; subtitle: "--no-window · 配合录制"; checked <=> root.no-window; }
+                                SwitchCell { title: "音频失败时报错"; subtitle: "--require-audio"; checked <=> root.require-audio; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "禁用出错降分辨率"; subtitle: "--no-downsize-on-error"; checked <=> root.no-downsize-on-error; }
+                                SwitchCell { title: "忽略编码器约束"; subtitle: "--ignore-video-encoder-constraints"; checked <=> root.ignore-video-encoder-constraints; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "传统粘贴注入"; subtitle: "--legacy-paste"; checked <=> root.legacy-paste; }
+                                SwitchCell { title: "优先文本输入"; subtitle: "--prefer-text"; checked <=> root.prefer-text; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "原始按键事件"; subtitle: "--raw-key-events"; checked <=> root.raw-key-events; }
+                                SwitchCell { title: "禁用按键连发"; subtitle: "--no-key-repeat"; checked <=> root.no-key-repeat; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "优先选择 USB 设备"; subtitle: "--select-usb"; checked <=> root.select-usb; }
+                                SwitchCell { title: "优先选择 TCP/IP 设备"; subtitle: "--select-tcpip"; checked <=> root.select-tcpip; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "OTG 模式"; subtitle: "--otg · 仅 USB，无投屏画面"; checked <=> root.otg; }
+                                SwitchCell { title: "强制 adb forward"; subtitle: "--force-adb-forward"; checked <=> root.force-adb-forward; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { outer-bl: true; outer-br: true; title: "退出时结束 adb"; subtitle: "--kill-adb-on-close"; checked <=> root.kill-adb-on-close; }
                             }
                         }
                     }
@@ -1513,14 +1811,7 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "输入与方向";
                         GroupBox {
-                            FieldRow {
-                                outer-tl: true;
-                                outer-tr: true;
-                                title: "音频来源";
-                                subtitle: "--audio-source";
-                                FieldSelect { options: root.audio-source-options; current-index <=> root.audio-source-index; }
-                            }
-                            FieldRow {
+                            FieldRow { outer-tl: true; outer-tr: true;
                                 title: "画面旋转";
                                 subtitle: "--display-orientation";
                                 FieldSelect { options: root.orientation-options; current-index <=> root.orientation-index; }
@@ -1536,15 +1827,170 @@ export component SettingsWindow inherits Window {
                                 FieldSelect { options: root.input-mode-options; current-index <=> root.mouse-mode-index; }
                             }
                             FieldRow {
+                                title: "手柄模式";
+                                subtitle: "--gamepad";
+                                FieldSelect { options: root.gamepad-mode-options; current-index <=> root.gamepad-mode-index; }
+                            }
+                            FieldRow {
                                 title: "快捷键修饰键";
                                 subtitle: "--shortcut-mod";
                                 FieldSelect { options: root.shortcut-mod-options; current-index <=> root.shortcut-mod-index; }
                             }
                             FieldRow {
-                                outer-bl: true;
-                                outer-br: true;
+                                title: "鼠标绑定";
+                                subtitle: "--mouse-bind";
+                                FieldInput { text <=> root.mouse-bind-text; placeholder: "例如 bhsn:xxxx"; }
+                            }
+                            FieldRow {
+                                title: "启动应用";
+                                subtitle: "--start-app · 包名/?/+";
+                                FieldInput { text <=> root.start-app-text; placeholder: "例如 +org.mozilla.firefox"; }
+                            }
+                            FieldRow {
+                                title: "拖放目标目录";
+                                subtitle: "--push-target";
+                                FieldInput { text <=> root.push-target-text; placeholder: "/sdcard/Download/"; }
+                            }
+                            FieldRow {
+                                title: "TCP/IP 连接";
+                                subtitle: "--tcpip · auto / IP[:端口]";
+                                FieldInput { text <=> root.tcpip-text; placeholder: "auto 或 192.168.1.10:5555"; }
+                            }
+                            FieldRow {
+                                title: "监听端口";
+                                subtitle: "--port";
+                                FieldInput { text <=> root.port-text; placeholder: "例如 27183:27199"; }
+                            }
+                            FieldRow {
+                                title: "隧道主机";
+                                subtitle: "--tunnel-host";
+                                FieldInput { text <=> root.tunnel-host-text; placeholder: "localhost"; }
+                            }
+                            FieldRow {
+                                title: "隧道端口";
+                                subtitle: "--tunnel-port";
+                                FieldInput { text <=> root.tunnel-port-text; placeholder: "例如 27183"; }
+                            }
+                            FieldRow {
+                                title: "日志级别";
+                                subtitle: "--verbosity";
+                                FieldSelect { options: root.verbosity-options; current-index <=> root.verbosity-index; }
+                            }
+                            FieldRow {
+                                title: "暂停退出";
+                                subtitle: "--pause-on-exit";
+                                FieldSelect { options: root.pause-on-exit-options; current-index <=> root.pause-on-exit-index; }
+                            }
+                            FieldRow { outer-bl: true; outer-br: true;
+                                title: "时长限制";
+                                subtitle: "--time-limit · 留空不限时";
+                                FieldInput { text <=> root.time-limit-text; placeholder: "例如 3600"; suffix: "秒"; }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "虚拟显示（进阶）";
+                        GroupBox {
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { outer-tl: true; outer-tr: true; title: "启用新虚拟显示"; subtitle: "--new-display · 新桌面/独立显示，Android 16+ 部分支持"; checked <=> root.new-display-enabled; }
+                            }
+                            FieldRow {
+                                title: "虚拟显示规格";
+                                subtitle: "--new-display=宽x高[/dpi]";
+                                FieldInput { text <=> root.new-display-spec-text; placeholder: "例如 1920x1080/420，留空用主屏规格"; }
+                            }
+                            FieldRow {
+                                title: "虚拟显示名称";
+                                subtitle: "--vd-name";
+                                FieldInput { text <=> root.vd-name-text; placeholder: "留空自动"; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "弹性虚拟显示"; subtitle: "--flex-display · 随窗口连续缩放"; checked <=> root.flex-display; }
+                                SwitchCell { title: "桌面模式虚拟显示"; subtitle: "--vd-desktop-mode"; checked <=> root.vd-desktop-mode; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { outer-bl: true; title: "保留虚拟显示应用内容"; subtitle: "--no-vd-destroy-content"; checked <=> root.no-vd-destroy-content; }
+                                SwitchCell { outer-br: true; title: "无系统装饰虚拟显示"; subtitle: "--no-vd-system-decorations"; checked <=> root.no-vd-system-decorations; }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "录制（进阶）";
+                        GroupBox {
+                            FieldRow { outer-tl: true; outer-tr: true;
+                                title: "录制文件";
+                                subtitle: "--record · 路径含空格自动加引号";
+                                FieldInput { text <=> root.record-path-text; placeholder: "例如 D:\\capture.mp4"; }
+                            }
+                            FieldRow {
+                                title: "录制格式";
+                                subtitle: "--record-format";
+                                FieldSelect { options: root.record-format-options; current-index <=> root.record-format-index; }
+                            }
+                            FieldRow { outer-bl: true; outer-br: true;
+                                title: "录制方向";
+                                subtitle: "--record-orientation";
+                                FieldSelect { options: root.record-orientation-options; current-index <=> root.record-orientation-index; }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "相机模式（进阶）";
+                        GroupBox {
+                            FieldRow { outer-tl: true; outer-tr: true;
+                                title: "相机 ID";
+                                subtitle: "--camera-id · 留空自动";
+                                FieldInput { text <=> root.camera-id-text; placeholder: "例如 0"; }
+                            }
+                            FieldRow {
+                                title: "相机朝向";
+                                subtitle: "--camera-facing";
+                                FieldSelect { options: root.camera-facing-options; current-index <=> root.camera-facing-index; }
+                            }
+                            FieldRow {
+                                title: "相机分辨率";
+                                subtitle: "--camera-size";
+                                FieldInput { text <=> root.camera-size-text; placeholder: "例如 1920x1080"; }
+                            }
+                            FieldRow {
+                                title: "相机帧率";
+                                subtitle: "--camera-fps";
+                                FieldInput { text <=> root.camera-fps-text; placeholder: "例如 30"; suffix: "fps"; }
+                            }
+                            FieldRow {
+                                title: "相机宽高比";
+                                subtitle: "--camera-ar";
+                                FieldInput { text <=> root.camera-ar-text; placeholder: "sensor / 4:3 / 16:9"; }
+                            }
+                            FieldRow {
+                                title: "相机缩放";
+                                subtitle: "--camera-zoom";
+                                FieldInput { text <=> root.camera-zoom-text; placeholder: "例如 1.0"; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { outer-bl: true; title: "打开闪光灯"; subtitle: "--camera-torch"; checked <=> root.camera-torch; }
+                                SwitchCell { outer-br: true; title: "高帧率相机模式"; subtitle: "--camera-high-speed"; checked <=> root.camera-high-speed; }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "附加参数";
+                        GroupBox {
+                            FieldRow { outer-tl: true; outer-tr: true; outer-bl: true; outer-br: true;
                                 title: "附加参数";
-                                subtitle: "追加到命令行末尾";
+                                subtitle: "追加到命令行末尾（原样保留）";
                                 FieldInput { text <=> root.extra-args; placeholder: "例如 --no-window --power-on"; }
                             }
                         }
