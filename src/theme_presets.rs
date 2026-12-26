@@ -61,6 +61,8 @@ struct PresetMode {
 #[derive(Debug, Clone, Copy)]
 pub struct ThemePreset {
     pub id: &'static str,
+    /// 中文显示名（UI 侧通过 Theme.theme-preset-names 使用；保留在预设表中便于测试/维护查阅）
+    #[allow(dead_code)]
     pub name_zh: &'static str,
     light: PresetMode,
     dark: PresetMode,
