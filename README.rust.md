@@ -1,8 +1,17 @@
-# md3-notify-rust 开发与架构记录（v2.4.0）
+# md3-notify-rust 开发与架构记录（v2.5.0）
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 
 自 v2.0.0 起，面向用户的完整说明见 [README.md](README.md) 与 [README.en.md](README.en.md)；本文件保留 Rust 重写线的开发阶段记录、修复细节与构建参数。
+
+## v2.5.0（2026-12-26）：公开发布版（UI 与动效细节精修）
+
+- **版本号**：2.4.0 → **2.5.0**；公开 Release 继续固定发布 Full（集成最新 scrcpy + Syncthing）与 Slim（不集成第三方工具）双安装包及 `SHA256SUMS.txt`，Tag 与 Cargo 版本一致。
+- **关机倒计时胶囊**（`ui/shutdown_pill.slint`）：预警态图标由 `Theme.tertiary` 改为 `Theme.error`；倒计时文本显式指定 `font-family: "monospace"`，防止秒数变化导致文本宽度抖动。
+- **下拉选择完整交互**（`ui/components/select.slint`）：箭头 `0° -> 180°` 旋转（200ms）；菜单 `Theme.menu-open-scale`（0.85 -> 1）缩放与淡入；选中项后先播放 100ms 淡出再 `close()`；超过 8 项用 `Flickable` 包裹滚动并在重新展开时回到顶部；触发器挂载 `MdFocusRing`（仅键盘焦点模式显示）。
+- **标签栏**（`ui/components/tabs.slint`）：按压态 StateLayer 改回 `Theme.state-pressed`（0.10）；Tab 焦点环圆角改为 `0px`，不再套用 `card-radius`（17px）。
+- **按钮与输入框细节**：`ui/components/button.slint` Elevated 的 `drop-shadow-offset-y` 与模糊同步 100ms 过渡；`ui/history.slint` 搜索框 `border-color` 增加 100ms 过渡；`ui/components/text_field.slint` 占位文字仅在 `text == ""` 时显示；`ui/settings.slint` Syncthing 本地保存路径「浏览...」按钮宽 64px -> 60px，与 scrcpy.exe / adb.exe 对齐。
+- **过期注释清理**：`toast.slint`/`toast.rs`（8ms / 16px）、`switch.slint`（`surface-container-highest` 轨道）、`text_field.slint`（field-bg 实际色值 `#FFFFFF` / `#2B2930`）、`shutdown_pill.slint`（`floating-bg` 深色 `#2B2930`、预警 `error`）。
 
 ## v2.4.0（2026-12-26）：公开发布版（剪贴板编辑器滚动修复 + 字体适配规范 v2.0 收尾）
 

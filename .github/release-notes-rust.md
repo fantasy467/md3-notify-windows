@@ -13,6 +13,16 @@
 
 ## 本版（v__VERSION__）更新亮点
 
+本次 v2.5.0 是一轮面向日常手感的 **UI 与动效细节精修**，不改变业务逻辑与已验收清晰的系统字体渲染核心：
+
+- **关机倒计时胶囊更醒目、不抖动**：预警态图标由单色主题下与主色相同的 `Theme.tertiary` 改为 `Theme.error`，云海蓝等主题下也能一眼看出预警变化；倒计时文本显式使用 `monospace` 等宽字体族，秒数跳动时宽度不再轻微抖动。
+- **下拉选择（Select）完整交互**：展开时 `chevron-down` 箭头播放 `0° -> 180°` 旋转（`200ms`）；菜单接入 `Theme.menu-open-scale`（`0.85 -> 1`）缩放与淡入，退出先播放 `100ms` 淡出再真正 `close()`；选项超过 8 项时用 `Flickable` 包裹，可滚轮/拖动滚动且重新展开回到顶部；触发器挂载 `MdFocusRing`，仅键盘 Tab 导航时显示焦点环。
+- **标签栏与焦点环修正**：Tab 按压态 StateLayer 由过重的 `Theme.state-dragged`（0.16）改回 `Theme.state-pressed`（0.10）；Tab 焦点环圆角由套用卡片圆角（17px）改为 0px 直角，贴合 Tab 本体不再突兀。
+- **按钮与输入框细节**：Elevated 按钮的 `drop-shadow-offset-y` 补齐 `100ms` 过渡并与模糊同步；历史搜索框 `border-color` 增加 `100ms` 过渡；输入框占位文字改为仅在文本为空时显示，聚焦但尚未输入时不会立刻消失；Syncthing 本地保存路径「浏览...」按钮宽由 64px 统一为 60px，与 scrcpy.exe / adb.exe 行严格对齐。
+- **清理过期注释**：同步修正 `toast.slint`/`toast.rs` 的 `16ms`/`32px` 旧描述、`switch.slint` 轨道颜色、`text_field.slint` 的 `field-bg` 色值及 `shutdown_pill.slint` 的深色底色说明。
+
+## v2.4.0 里程碑：剪贴板编辑窗滚动修复 + 字体适配规范 v2.0 收尾
+
 - **剪贴板编辑窗长文本可滚动**（`ui/editor.slint`）：多行 `TextInput` 放入 `ScrollView`，`content-height = max(visible-height, preferred-height)`；长文本不再把底部「取消 / 保存为 TXT / 保存并复制」按钮挤出窗口，鼠标滚轮与滚动条均可滚到文末；光标移动时自动滚动跟随，每次重新打开自动回到文本顶部。
 - **字体适配规范 v2.0 收尾补齐**：全仓 `ui/**/*.slint` 审计确认硬编码 `font-family:` 0 处（5 个顶层窗口统一 `default-font-family: Theme.font-family` 继承）、硬编码 `font-weight:` 0 处；将 `tabs.slint` / `settings.slint` 中共 11 处（22 个赋值）的 `type-weight` / `type-emph-weight` / `label-weight` 字面量 400/500 全部改为对应 `Theme.type-*-weight` token，确保标签栏、设置分组标题、副文案、Tooltip、确认弹窗等全部受 `max(原字重, Theme.font-weight-floor)` 抬升。
 - **非整百字重量化**（`src/system_font.rs`）：`Theme.font-weight-floor` 注入前把非整百值四舍五入到最近标准百位阶梯（`550..=649 -> 600`、`650..=749 -> 700`，钳制 `100..=900`），规避 Slint 1.19.1 `femtovg + shared-parley + fontique` 在静态字重家族上对 `603` 等非整百值静默跳到 700 的风险；`raw_lf_weight` 与 `resolved_weight` 日志仍保留原始值。
