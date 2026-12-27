@@ -142,6 +142,8 @@ pub struct AppConfig {
     pub disable_animations: bool,
     /// 通知卡片宽度（逻辑像素，默认 360）
     pub card_width_px: i32,
+    /// 通知卡片正文字号（px，10–24，默认 12；标题按比例同步放大）
+    pub notif_font_size_px: i32,
     /// 点击文件/截图通知卡片的默认行为：reveal / open
     pub folder_click_action: String,
     /// 点击剪贴板通知卡片的默认行为：editor / copy
@@ -323,6 +325,7 @@ impl Default for AppConfig {
             pin_sticky_toast_bottom: true,
             disable_animations: false,
             card_width_px: 360,
+            notif_font_size_px: 12,
             folder_click_action: "reveal".to_string(),
             clip_click_action: "editor".to_string(),
             history_max_items: DEFAULT_HISTORY_MAX_ITEMS,

@@ -56,6 +56,7 @@ pub struct ToastSettings {
     pub corner_radius: i32,
     pub max_stacked_toasts: usize,
     pub visual_width_px: f32,
+    pub notif_font_size_px: i32,
     pub replace_same_key_toast: bool,
     pub pin_sticky_toast_bottom: bool,
     pub disable_animations: bool,
@@ -222,6 +223,7 @@ impl ToastManager {
         }
         if let Some(rt) = st.runtime.as_ref() {
             rt.win.set_card_radius(new_settings.corner_radius.max(0) as f32);
+            rt.win.set_font_scale(new_settings.notif_font_size_px.clamp(10, 24) as f32 / 12.0);
             rt.win.set_animations_enabled(!new_settings.disable_animations);
         }
         *self.settings.borrow_mut() = new_settings;
@@ -380,6 +382,7 @@ impl ToastManager {
             body,
             settings.visual_width_px,
             opts.payload.kind == "notif",
+            settings.notif_font_size_px,
         );
         let duration = if opts.loading { 0.0 } else { duration_ms.max(600) as f64 };
         st.items.push(ToastItem {
@@ -556,6 +559,7 @@ fn create_runtime(
 ) -> Result<ToastRuntime, slint::PlatformError> {
     let win = ToastStackWindow::new()?;
     win.set_card_width(settings.visual_width_px.clamp(280.0, 640.0));
+    win.set_font_scale(settings.notif_font_size_px.clamp(10, 24) as f32 / 12.0);
     win.set_stack_height(0.0);
     win.set_card_radius(settings.corner_radius.max(0) as f32);
     win.set_animations_enabled(!settings.disable_animations);
@@ -717,7 +721,13 @@ fn write_slot_info_only(st: &StackState, item_idx: usize) {
     }
 }
 
-fn estimate_card_height(body: &str, visual_w: f32, long_body: bool) -> f32 {
+fn estimate_card_height(
+    body: &str,
+    visual_w: f32,
+    long_body: bool,
+    font_px: i32,
+) -> f32 {
+    let scale = font_px.clamp(10, 24) as f32 / 12.0;
     let max_lines = if long_body { 12usize } else { 2usize };
     let text_width = (visual_w.clamp(280.0, 640.0) - 104.0).max(60.0);
     let mut lines = 1usize;
@@ -730,7 +740,7 @@ fn estimate_card_height(body: &str, visual_w: f32, long_body: bool) -> f32 {
             }
             continue;
         }
-        let char_w = if ch.is_ascii() { 6.8 } else { 12.2 };
+        let char_w = if ch.is_ascii() { 6.8 * scale } else { 12.2 * scale };
         if width + char_w > text_width && lines < max_lines {
             lines += 1;
             width = char_w;
@@ -738,9 +748,10 @@ fn estimate_card_height(body: &str, visual_w: f32, long_body: bool) -> f32 {
             width += char_w;
         }
     }
-    let text_h = (if long_body { 32.0 } else { 20.0 })
-        + if body.trim().is_empty() { 0.0 } else { 4.0 + lines as f32 * 16.0 };
-    let content_h = text_h.max(36.0);
+    let title_h = if long_body { 2.7 * (font_px.clamp(10, 24) + 2) as f32 } else { 1.6 * (font_px.clamp(10, 24) + 2) as f32 };
+    let text_h = title_h
+        + if body.trim().is_empty() { 0.0 } else { 4.0 + lines as f32 * 16.0 * scale };
+    let content_h = text_h.max(36.0 * scale);
     (24.0 + content_h).max(68.0)
 }
 
@@ -992,6 +1003,7 @@ fn apply_pending_content_if_due(st: &mut StackState, settings: &ToastSettings, n
                 &item.body,
                 settings.visual_width_px,
                 item.payload.kind == "notif",
+                settings.notif_font_size_px,
             );
         }
         st.items[idx].content_visible = true;
@@ -1380,9 +1392,9 @@ mod tests {
 
     #[test]
     fn estimate_height_grows_for_two_lines() {
-        let one = estimate_card_height("short", 360.0, false);
-        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0, false);
-        let long = estimate_card_height("第一行\n第二行\n第三行\n第四行\n第五行", 360.0, true);
+        let one = estimate_card_height("short", 360.0, false, 12);
+        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0, false, 12);
+        let long = estimate_card_height("第一行\n第二行\n第三行\n第四行\n第五行", 360.0, true, 12);
         assert!(one >= 68.0);
         assert!(two >= one);
         assert!(long > two);

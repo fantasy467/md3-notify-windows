@@ -160,6 +160,7 @@ pub fn toast_settings_from_config(cfg: &AppConfig) -> ToastSettings {
         corner_radius: cfg.corner_radius,
         max_stacked_toasts: cfg.max_stacked_toasts.clamp(1, 8),
         visual_width_px: cfg.card_width_px.clamp(280, 640) as f32,
+        notif_font_size_px: cfg.notif_font_size_px.clamp(10, 24),
         replace_same_key_toast: cfg.replace_same_key_toast,
         pin_sticky_toast_bottom: cfg.pin_sticky_toast_bottom,
         disable_animations: cfg.disable_animations,
@@ -316,6 +317,7 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_theme_preset_index(theme_presets::preset_index(&cfg.theme_preset));
     window.set_card_position_index(index_of(&CARD_POSITIONS, &cfg.card_position));
     window.set_card_width_text(cfg.card_width_px.clamp(280, 640).to_string().into());
+    window.set_notif_font_size_text(cfg.notif_font_size_px.clamp(10, 24).to_string().into());
     window.set_corner_radius_text(cfg.corner_radius.to_string().into());
     window.set_top_offset_text(cfg.top_offset_px.to_string().into());
     window.set_edge_offset_text(cfg.edge_offset_px.to_string().into());
@@ -563,6 +565,9 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.mute_notification_sounds = window.get_mute_notification_sounds();
     cfg.card_position = option_at(&CARD_POSITIONS, window.get_card_position_index()).to_string();
     cfg.card_width_px = parse_i32_or(&text(window.get_card_width_text()), base.card_width_px, 280).clamp(280, 640);
+    cfg.notif_font_size_px =
+        parse_i32_or(&text(window.get_notif_font_size_text()), base.notif_font_size_px, 12)
+            .clamp(10, 24);
     cfg.corner_radius = parse_i32_or(&text(window.get_corner_radius_text()), base.corner_radius, 0);
     cfg.top_offset_px = parse_i32_or(&text(window.get_top_offset_text()), base.top_offset_px, 0);
     cfg.edge_offset_px = parse_i32_or(&text(window.get_edge_offset_text()), base.edge_offset_px, 0);

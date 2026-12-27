@@ -36,6 +36,7 @@ component ToastSlotCard inherits Rectangle {
     in property <float> current-opacity: 0.0;
     in property <length> card-width: 360px;
     in property <length> card-radius: Theme.card-radius;
+    in property <float> font-scale: 1.0;
 
     callback card-clicked(int);
     callback card-dismissed(int);
@@ -180,7 +181,7 @@ component ToastSlotCard inherits Rectangle {
 
                     MdText {
                         text: root.info.title;
-                        type-size: Theme.type-title-small-size;
+                        type-size: 14px * root.font-scale;
                         type-line-height-factor: Theme.type-title-small-line-height-factor;
                         type-weight: Theme.type-title-small-weight;
                         type-emph-weight: Theme.type-title-small-emph-weight;
@@ -196,7 +197,7 @@ component ToastSlotCard inherits Rectangle {
 
                     if root.info.body != "" : MdText {
                         text: root.info.body;
-                        type-size: Theme.type-body-small-size;
+                        type-size: 12px * root.font-scale;
                         type-line-height-factor: Theme.type-body-small-line-height-factor;
                         type-weight: Theme.type-body-small-weight;
                         type-emph-weight: Theme.type-body-small-emph-weight;
@@ -266,6 +267,7 @@ export component ToastStackWindow inherits Window {
     in property <length> card-radius: Theme.card-radius;
     in property <length> stack-height: 0px;
     in property <bool> animations-enabled: true;
+    in property <float> font-scale: 1.0;
 
     in property <ToastSlotInfo> s0-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
     in property <float> s0-current-y: 0.0;
@@ -315,6 +317,7 @@ export component ToastStackWindow inherits Window {
         current-opacity: root.s0-current-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
+        font-scale: root.font-scale;
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
@@ -326,6 +329,7 @@ export component ToastStackWindow inherits Window {
         current-opacity: root.s1-current-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
+        font-scale: root.font-scale;
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
@@ -337,6 +341,7 @@ export component ToastStackWindow inherits Window {
         current-opacity: root.s2-current-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
+        font-scale: root.font-scale;
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
@@ -348,6 +353,7 @@ export component ToastStackWindow inherits Window {
         current-opacity: root.s3-current-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
+        font-scale: root.font-scale;
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
@@ -359,6 +365,7 @@ export component ToastStackWindow inherits Window {
         current-opacity: root.s4-current-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
+        font-scale: root.font-scale;
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
@@ -370,6 +377,7 @@ export component ToastStackWindow inherits Window {
         current-opacity: root.s5-current-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
+        font-scale: root.font-scale;
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
@@ -381,6 +389,7 @@ export component ToastStackWindow inherits Window {
         current-opacity: root.s6-current-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
+        font-scale: root.font-scale;
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
@@ -392,6 +401,7 @@ export component ToastStackWindow inherits Window {
         current-opacity: root.s7-current-opacity;
         card-width: root.card-width;
         card-radius: root.card-radius;
+        font-scale: root.font-scale;
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }

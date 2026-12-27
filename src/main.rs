@@ -1490,10 +1490,10 @@ fn center_settings_window(window: &SettingsWindow, cfg: &AppConfig) {
     let scale = window.window().scale_factor().max(0.5);
     let max_w = (work.right - work.left).max(1);
     let max_h = (work.bottom - work.top).max(1);
-    let min_w = ((580.0 * scale).round() as i32).clamp(1, max_w);
-    let min_h = ((480.0 * scale).round() as i32).clamp(1, max_h);
-    let default_w = ((640.0 * scale).round() as i32).clamp(min_w.min(max_w), max_w);
-    let default_h = ((560.0 * scale).round() as i32).clamp(min_h.min(max_h), max_h);
+    let min_w = ((680.0 * scale).round() as i32).clamp(1, max_w);
+    let min_h = ((500.0 * scale).round() as i32).clamp(1, max_h);
+    let default_w = ((760.0 * scale).round() as i32).clamp(min_w.min(max_w), max_w);
+    let default_h = ((620.0 * scale).round() as i32).clamp(min_h.min(max_h), max_h);
     let w = cfg.settings_window_w.map(|v| v.clamp(min_w, max_w)).unwrap_or(default_w);
     let h = cfg.settings_window_h.map(|v| v.clamp(min_h, max_h)).unwrap_or(default_h);
     window
@@ -1731,7 +1731,7 @@ fn open_settings_window(
         let syncthing_page = Rc::clone(syncthing_page);
         let weak = weak.clone();
         window.on_tab_changed(move |idx| {
-            if idx == 4 {
+            if idx == 5 {
                 let cli = weak
                     .upgrade()
                     .map(|w| w.get_kdeconnect_cli_path().to_string())
@@ -1739,8 +1739,8 @@ fn open_settings_window(
                 start_kde_load(&kde_state, &weak, false, cli);
             }
             let mut st = syncthing_page.borrow_mut();
-            st.active_tab = idx == 5;
-            if idx == 5 {
+            st.active_tab = idx == 6;
+            if idx == 6 {
                 st.next_refresh = Some(Instant::now());
                 if let Some(win) = weak.upgrade() {
                     win.set_syncthing_status_message(SharedString::from("正在读取 Syncthing 状态…"));
