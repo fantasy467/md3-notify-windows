@@ -225,9 +225,10 @@ fn primary_work_area() -> (i32, i32, i32, i32) {
     (0, 0, 1920, 1040)
 }
 
-/// 固定定位到主显示器工作区右下角：
-/// x = work.right - window_w - 8；y = work.bottom - window_h - 8（已含 8px 阴影留白，
-/// 因此视觉胶囊距工作区右缘/底缘实际为 16px），同时重新校准置顶、无任务栏与穿透样式。
+/// 固定定位到主显示器工作区右下角，视觉胶囊距任务栏上缘和屏幕右缘均为 6dp：
+/// 窗口四周各有 8dp 透明阴影留白，因此窗口坐标按「工作区边缘 + 8dp 留白 - 6dp 间距」计算
+/// （等效 window_gap = -2dp，即 window_x = right - window_w - gap + margin），
+/// 同时重新校准置顶、无任务栏与鼠标穿透样式。
 fn position_pill_bottom_right(window: &ShutdownPillWindow) {
     let (work_left, work_top, work_right, work_bottom) = primary_work_area();
     let scale = window.window().scale_factor().max(0.5);
@@ -242,9 +243,10 @@ fn position_pill_bottom_right(window: &ShutdownPillWindow) {
     } else {
         (PILL_H_LOGICAL * scale).round() as i32
     };
-    let edge_gap = (8.0 * scale).round() as i32;
-    let x = (work_right - pill_w - edge_gap).max(work_left);
-    let y = (work_bottom - pill_h - edge_gap).max(work_top);
+    let visible_gap = (6.0 * scale).round() as i32;
+    let window_margin = (8.0 * scale).round() as i32;
+    let x = (work_right - pill_w - visible_gap + window_margin).max(work_left);
+    let y = (work_bottom - pill_h - visible_gap + window_margin).max(work_top);
     window.window().set_position(PhysicalPosition::new(x, y));
     // 位置/尺寸更新后校准置顶、任务栏隐藏与鼠标穿透样式（幂等；未显示时自动跳过）
     theme::apply_click_through_tool_window(window);
