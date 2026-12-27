@@ -407,15 +407,20 @@ mod imp {
     use std::process::{Command, Stdio};
     use std::sync::{Arc, Mutex};
     use windows::core::{BOOL, PWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow,
-        ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+        BringWindowToTop, EnumWindows, GetClassNameW, GetSystemMetrics,
+        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindow, IsWindowVisible, IsZoomed, SetForegroundWindow, SetWindowPos, ShowWindow,
+        SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYCAPTION, SM_CYSIZEFRAME, SWP_NOACTIVATE,
+        SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
     };
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -563,43 +568,130 @@ mod imp {
         search.list
     }
 
-    fn position_on_screen(x: i32, y: i32) -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-            SM_YVIRTUALSCREEN,
-        };
+    fn work_area_for_point(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
         unsafe {
-            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-            vw > 0
-                && vh > 0
-                && x >= vx
-                && x <= vx + vw - 120
-                && y >= vy
-                && y <= vy + vh - 80
+            let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                let r = info.rcWork;
+                Some((r.left, r.top, r.right, r.bottom))
+            } else {
+                None
+            }
         }
     }
 
-    pub(super) fn first_window_pos(pid: u32) -> Option<(i32, i32)> {
-        use windows::Win32::Foundation::RECT;
-        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    /// 普通窗口外框偏移（标题栏 + 可调边框）；无边框窗口为 0。
+    fn scrcpy_frame_metrics(borderless: bool) -> (i32, i32) {
+        if borderless {
+            return (0, 0);
+        }
+        unsafe {
+            let frame_x =
+                (GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER)).max(0);
+            let frame_y = (GetSystemMetrics(SM_CYCAPTION)
+                + GetSystemMetrics(SM_CYSIZEFRAME)
+                + GetSystemMetrics(SM_CXPADDEDBORDER))
+            .max(0);
+            (frame_x, frame_y)
+        }
+    }
 
+    /// 将保存的窗口位置夹紧到对应显示器工作区内部，保证标题栏与关闭按钮不会跑到屏幕外。
+    /// 注意：scrcpy 的 `--window-x/--window-y` 与 SDL_GetWindowPosition 使用「客户区左上角」坐标，
+    /// 不是 GetWindowRect 的外框坐标；旧版本保存的外框坐标此处也会被安全夹紧并很快迁移为新坐标。
+    fn normalize_saved_position(x: i32, y: i32, borderless: bool) -> Option<(i32, i32)> {
+        let (wl, wt, wr, wb) =
+            work_area_for_point(x, y).or_else(|| work_area_for_point(0, 0))?;
+        let (frame_x, frame_y) = scrcpy_frame_metrics(borderless);
+        let min_x = wl + frame_x + 4;
+        let max_x = (wr - 180).max(min_x);
+        let min_y = wt + frame_y + 4;
+        let max_y = (wb - 100).max(min_y);
+        Some((x.clamp(min_x, max_x), y.clamp(min_y, max_y)))
+    }
+
+    /// 返回 scrcpy 窗口的「客户区左上角」屏幕坐标（与 SDL / --window-x/y 语义一致）。
+    /// 同时跳过隐藏/最小化/最大化/全屏窗口；若标题栏或关闭按钮被屏幕遮挡，自动平移（必要时按比例缩小）到工作区内。
+    pub(super) fn first_window_pos(pid: u32) -> Option<(i32, i32)> {
         let windows = find_windows_for_pid(pid);
         for hwnd_raw in windows {
             let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
             unsafe {
-                if IsIconic(hwnd).as_bool() {
+                if IsIconic(hwnd).as_bool()
+                    || IsZoomed(hwnd).as_bool()
+                    || !IsWindowVisible(hwnd).as_bool()
+                {
                     continue;
                 }
                 let mut rect = RECT::default();
-                if GetWindowRect(hwnd, &mut rect).is_ok() {
-                    let w = rect.right - rect.left;
-                    let h = rect.bottom - rect.top;
-                    if w >= 120 && h >= 120 && rect.left > -10000 && rect.top > -10000 {
-                        return Some((rect.left, rect.top));
+                if GetWindowRect(hwnd, &mut rect).is_err() {
+                    continue;
+                }
+                let mut w = rect.right - rect.left;
+                let mut h = rect.bottom - rect.top;
+                if w < 120 || h < 120 || rect.left <= -10000 || rect.top <= -10000 {
+                    continue;
+                }
+                let probe_x = rect.left + w / 2;
+                let probe_y = rect.top + 12.min(h / 2);
+                let (wl, wt, wr, wb) =
+                    work_area_for_point(probe_x, probe_y).unwrap_or((0, 0, 1920, 1040));
+                // 全屏窗口不参与记忆/夹紧，避免把全屏尺寸保存成普通窗口或强行缩小
+                if w >= (wr - wl - 8) && rect.left <= wl + 8 && rect.right >= wr - 8 {
+                    continue;
+                }
+                let mut nx = rect.left;
+                let mut ny = rect.top;
+                let mut nw = w;
+                let mut nh = h;
+                let mut needs_move = false;
+                let max_w = (wr - wl - 8).max(200);
+                if nw > max_w {
+                    let ratio = max_w as f32 / nw as f32;
+                    nw = max_w;
+                    nh = ((h as f32 * ratio).round() as i32).max(200);
+                    nx = wl + 4;
+                    ny = wt + 4;
+                    needs_move = true;
+                }
+                if ny < wt + 2 {
+                    ny = wt + 4;
+                    needs_move = true;
+                } else if ny > wb - 48 {
+                    ny = (wb - 120).max(wt + 4);
+                    needs_move = true;
+                }
+                if nx + nw > wr - 4 {
+                    nx = (wr - nw - 4).max(wl + 4);
+                    needs_move = true;
+                }
+                if nx < wl + 4 {
+                    nx = wl + 4;
+                    needs_move = true;
+                }
+                if needs_move {
+                    let flags = if nw != w || nh != h {
+                        SWP_NOZORDER | SWP_NOACTIVATE
+                    } else {
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                    };
+                    let _ = SetWindowPos(hwnd, None, nx, ny, nw, nh, flags);
+                    if GetWindowRect(hwnd, &mut rect).is_err() {
+                        continue;
                     }
+                    w = rect.right - rect.left;
+                    h = rect.bottom - rect.top;
+                    if w < 120 || h < 120 {
+                        continue;
+                    }
+                }
+                let mut pt = POINT { x: 0, y: 0 };
+                if ClientToScreen(hwnd, &mut pt).as_bool() {
+                    return Some((pt.x, pt.y));
                 }
             }
         }
@@ -757,13 +849,19 @@ mod imp {
             prefixed.extend(args);
             args = prefixed;
         }
-        // 1.5 按设备恢复上次窗口位置（用户未在 ScrcpyArgs 中手写 --window-x/--window-y 时）
+        // 1.5 按设备恢复上次窗口位置（用户未在 ScrcpyArgs 中手写 --window-x/--window-y 时）。
+        // 保存值为 SDL 客户区坐标；启动前夹紧到显示器工作区，避免旧版外框坐标或分辨率变化导致标题栏出屏。
         if let Some(pos) = cfg.scrcpy_window_positions.get(&serial_key(serial)) {
             let has_x = args.iter().any(|a| a == "--window-x" || a.starts_with("--window-x="));
             let has_y = args.iter().any(|a| a == "--window-y" || a.starts_with("--window-y="));
-            if !has_x && !has_y && position_on_screen(pos.x, pos.y) {
-                args.push(format!("--window-x={}", pos.x));
-                args.push(format!("--window-y={}", pos.y));
+            let borderless = args
+                .iter()
+                .any(|a| a == "--window-borderless" || a.starts_with("--window-borderless="));
+            if !has_x && !has_y {
+                if let Some((nx, ny)) = normalize_saved_position(pos.x, pos.y, borderless) {
+                    args.push(format!("--window-x={nx}"));
+                    args.push(format!("--window-y={ny}"));
+                }
             }
         }
 
