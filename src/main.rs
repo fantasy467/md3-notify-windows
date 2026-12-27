@@ -537,6 +537,7 @@ fn start_kde_load(
         if let Some(win) = weak.upgrade() {
             win.set_kde_loading(true);
             win.set_kde_status(SharedString::from("正在加载 KDE Connect 设备…"));
+            win.set_kde_status_short(SharedString::from("加载中"));
             win.set_kde_device_labels(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
             win.set_kde_device_index(-1);
         }
@@ -550,6 +551,7 @@ fn start_kde_load(
             if let Some(win) = weak.upgrade() {
                 win.set_kde_loading(false);
                 win.set_kde_status(SharedString::from("无法启动设备加载线程"));
+                win.set_kde_status_short(SharedString::from("加载失败"));
             }
             let mut st = state.borrow_mut();
             st.loading = false;
@@ -612,6 +614,11 @@ fn poll_kde_load(state: &Rc<RefCell<KdeDeviceState>>, window: Option<&SettingsWi
             } else {
                 format!("已加载{count}台设备，{online_count}台在线")
             }));
+            window.set_kde_status_short(SharedString::from(if count == 0 {
+                "未发现设备".to_string()
+            } else {
+                format!("{online_count}/{count} 在线")
+            }));
         }
         Err(err) => {
             drop(st);
@@ -619,6 +626,7 @@ fn poll_kde_load(state: &Rc<RefCell<KdeDeviceState>>, window: Option<&SettingsWi
             window.set_kde_device_index(-1);
             window.set_kde_loading(false);
             window.set_kde_status(SharedString::from(err));
+            window.set_kde_status_short(SharedString::from("加载失败"));
         }
     }
 }
@@ -3861,7 +3869,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     match poll_shutdown.borrow_mut().start(secs) {
                         Ok(()) => poll_toasts.show(
                             "定时关机已启动",
-                            &format!("将在{}后关机，可拖动悬浮胶囊或取消", shutdown::format_clock(secs)),
+                            &format!("{}后关机，可在托盘菜单「定时关机 → 取消」中中止", shutdown::format_clock(secs)),
                             "关机",
                             2000,
                         ),

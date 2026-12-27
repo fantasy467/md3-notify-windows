@@ -1,52 +1,52 @@
 import { Theme } from "theme/tokens.slint";
 export { Theme }
 import { MdIcon } from "components/icon.slint";
-import { MdIconButton } from "components/button.slint";
 import { MdText } from "components/typography.slint";
 
-// MD3E 定时关机倒计时悬浮胶囊：
-// 视觉胶囊固定高 40、pad 0 12 0 16、gap 8、radius 9999、bg floating-bg 纯白/深色 #2B2930、无边框；
-// 悬浮层极轻单层阴影（offset_y 2 / blur 8）；左侧图标 18（预警 error / 正常 primary），
-// 等宽 monospace 数字 label-large，右侧取消 28x28 IconButton；四周 8px 透明阴影留白。
-// 动画：弹出 opacity 0->1 + y +12->0（260ms）；关闭 opacity 1->0 + y 0->+12（180ms）。
+// MD3E 定时关机倒计时悬浮胶囊（全局鼠标穿透，不可点击/不可拖动，取消走托盘菜单「定时关机 → 取消」）：
+// 视觉胶囊高 30、圆角 15、底色跟随主题 Theme.page-bg（浅色 page-bg / 深色 page-bg）、无边框；
+// 极轻单层阴影（offset-y 2 / blur 8，颜色跟随 Theme.floating-shadow-color：Light #00000014 / Dark #00000052）；
+// 单行布局：14px timer 图标（正常 primary / 预警 error）+ 6px 间距 + monospace 12px 倒计时文本，
+// 左右 padding 12、图标与文字同处居中 30px 高行内保证中心严格对齐；窗口四周保留 8px 透明阴影留白；
+// 窗口宽度随文本自适应紧凑收口（视觉宽 140–156px，窗口宽 = 胶囊宽 + 16px）；
+// 默认固定定位在主显示器工作区右下角（x=right-window_w-8, y=bottom-window_h-8）；
+// 动画：弹出 opacity 0->1 + y +10->0（240ms）；关闭 opacity 1->0 + y 0->+10（180ms）。
 export component ShutdownPillWindow inherits Window {
     default-font-family: Theme.font-family;
     title: "MD3 Notify 关机倒计时";
-    width: 276px;
-    height: 56px;
+    width: Math.min(172px, Math.max(156px, 60px + clock-text.preferred-width));
+    height: 46px;
     no-frame: true;
     always-on-top: true;
     background: transparent;
 
-    in-out property <string> countdown-text: "将在05:00后关机";
+    in-out property <string> countdown-text: "01:59:58 后关机";
     in-out property <bool> warning: false;
     /// 弹出动画状态：show() 前 false，之后下一帧置 true
     in-out property <bool> shown: false;
     /// 关闭动画状态：置 true 后播放滑出淡出，190ms 后由 Rust 销毁
     in-out property <bool> closing: false;
-    callback cancel-clicked();
-    callback drag-start();
 
     pop-layer := Rectangle {
         x: 0px;
-        y: root.shown ? 0px : 12px;
+        y: root.shown ? 0px : 10px;
         width: parent.width;
         height: parent.height;
         opacity: root.shown ? 1.0 : 0.0;
         background: transparent;
 
         animate y {
-            duration: 260ms;
+            duration: 240ms;
             easing: Easing.cubic-bezier(0.27, 1.06, 0.18, 1.0);
         }
         animate opacity {
-            duration: 260ms;
+            duration: 240ms;
             easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
 
         close-layer := Rectangle {
             x: 0px;
-            y: root.closing ? 12px : 0px;
+            y: root.closing ? 10px : 0px;
             width: parent.width;
             height: parent.height;
             opacity: root.closing ? 0.0 : 1.0;
@@ -60,65 +60,55 @@ export component ShutdownPillWindow inherits Window {
             pill := Rectangle {
                 x: 8px;
                 y: 8px;
-                width: 260px;
-                height: 40px;
-                border-radius: Theme.pill-radius;
-                background: Theme.floating-bg;
+                width: parent.width - 16px;
+                height: 30px;
+                border-radius: 15px;
+                background: Theme.page-bg;
                 border-width: 0px;
                 drop-shadow-color: Theme.enable-shadows ? Theme.floating-shadow-color : transparent;
                 drop-shadow-blur: Theme.enable-shadows ? Theme.floating-shadow-blur : 0px;
                 drop-shadow-offset-y: Theme.enable-shadows ? Theme.floating-shadow-y : 0px;
                 drop-shadow-offset-x: 0px;
-
-                // 整张胶囊可拖动（取消按钮 TouchArea 位于更上层，不会触发拖动）
-                drag-touch := TouchArea {
-                    z: -1;
-                    x: 0; y: 0;
-                    width: parent.width;
-                    height: parent.height;
-                    mouse-cursor: move;
-                    pointer-event(ev) => {
-                        if (ev.kind == PointerEventKind.down) {
-                            Theme.keyboard-focus-mode = false;
-                            root.drag-start();
-                        }
-                    }
-                }
+                clip: true;
 
                 HorizontalLayout {
-                    padding-left: Theme.space-lg;
-                    padding-right: Theme.space-md;
-                    padding-top: 0px;
-                    padding-bottom: 0px;
-                    spacing: Theme.space-sm;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 6px;
                     alignment: center;
 
-                    MdIcon {
-                        name: "timer";
-                        icon-size: 18px;
-                        icon-color: root.warning ? Theme.error : Theme.primary;
+                    icon-slot := Rectangle {
+                        width: 14px;
+                        height: 30px;
+                        background: transparent;
+
+                        MdIcon {
+                            x: 0px;
+                            y: (parent.height - 14px) / 2;
+                            name: "timer";
+                            icon-size: 14px;
+                            icon-color: root.warning ? Theme.error : Theme.primary;
+                        }
                     }
 
-                    MdText {
+                    clock-text := MdText {
                         text: root.countdown-text;
-                        horizontal-stretch: 1;
                         font-family: "monospace";
-                        type-size: Theme.type-label-large-size;
-                        type-line-height-factor: Theme.type-label-large-line-height-factor;
-                        type-weight: Theme.type-label-large-weight;
-                        type-emph-weight: Theme.type-label-large-emph-weight;
-                        type-letter-spacing: 0.5px;
-                        type-emph-letter-spacing: 0.5px;
+                        type-size: 12px;
+                        type-line-height-factor: 1.2;
+                        type-weight: max(500, Theme.font-weight-floor);
+                        type-emph-weight: max(500, Theme.font-weight-floor);
+                        type-letter-spacing: 0px;
+                        type-emph-letter-spacing: 0px;
                         color: Theme.on-surface;
                         vertical-alignment: center;
+                        horizontal-alignment: center;
+                        wrap: no-wrap;
                         overflow: elide;
-                    }
-
-                    MdIconButton {
-                        button-size: 28px;
-                        icon-size: 18px;
-                        icon: "close";
-                        clicked => { root.cancel-clicked(); }
                     }
                 }
             }

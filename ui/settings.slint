@@ -217,6 +217,47 @@ component FieldRow inherits Rectangle {
     }
 }
 
+// 双列紧凑网格字段格：min-height 44、padding 0 12、固定标签列 + 弹性控件（输入框 / 下拉均 32px 高）。
+component CompactFieldCell inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <length> label-width: 112px;
+    in property <bool> outer-tl: false;
+    in property <bool> outer-tr: false;
+    in property <bool> outer-bl: false;
+    in property <bool> outer-br: false;
+
+    horizontal-stretch: 1;
+    height: 44px;
+    background: Theme.card-bg;
+    border-top-left-radius: root.outer-tl ? 12px : 4px;
+    border-top-right-radius: root.outer-tr ? 12px : 4px;
+    border-bottom-left-radius: root.outer-bl ? 12px : 4px;
+    border-bottom-right-radius: root.outer-br ? 12px : 4px;
+    border-width: 0px;
+    clip: true;
+
+    HorizontalLayout {
+        x: 0px; y: 0px;
+        width: root.width;
+        height: root.height;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            width: root.label-width;
+            height: parent.height;
+            alignment: center;
+            spacing: 0px;
+            LabelText { text: root.title; }
+            if root.subtitle != "" : SubText { text: root.subtitle; }
+        }
+        @children
+    }
+}
+
 component PathRow inherits Rectangle {
     in property <string> title;
     in property <string> subtitle: "";
@@ -1135,6 +1176,7 @@ export component SettingsWindow inherits Window {
     in-out property <int> kde-device-index: -1;
     in property <bool> kde-loading: false;
     in property <string> kde-status: "切换到本页时自动加载设备列表";
+    in-out property <string> kde-status-short: "未加载";
     in property <string> sendto-status-text: "正在检测右键「发送到手机」快捷方式…";
     in property <bool> sendto-status-ok: false;
 
@@ -1344,7 +1386,7 @@ export component SettingsWindow inherits Window {
                 width: settings-scroll.visible-width;
                 padding-left: 14px;
                 padding-right: 14px;
-                padding-top: 8px;
+                padding-top: root.current-tab == 2 ? 0px : 8px;
                 padding-bottom: 10px;
                 spacing: 10px;
 
@@ -1542,35 +1584,47 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "常用画质参数";
                         GroupBox {
-                            FieldRow { outer-tl: true; outer-tr: true;
-                                title: "视频码率";
-                                subtitle: "--video-bit-rate";
-                                FieldInput { text <=> root.video-bit-rate; placeholder: "8M / 12M / 15M / 20M / 30M"; }
-                            }
-                            FieldRow {
-                                title: "视频编码";
-                                subtitle: "--video-codec";
-                                FieldSelect { options: root.video-codec-options; current-index <=> root.video-codec-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-tl: true;
+                                    title: "视频码率";
+                                    subtitle: "--video-bit-rate";
+                                    FieldInput { text <=> root.video-bit-rate; placeholder: "8M / 12M / 15M / 20M / 30M"; }
+                                }
+                                CompactFieldCell { outer-tr: true;
+                                    title: "视频编码";
+                                    subtitle: "--video-codec";
+                                    FieldSelect { options: root.video-codec-options; current-index <=> root.video-codec-index; }
+                                }
                             }
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
-                                SwitchCell { title: "固定码率（CBR）"; subtitle: "--video-codec-options=bitrate-mode=2 · 静止画面也按设置码率"; checked <=> root.scrcpy-cbr; }
+                                CompactFieldCell {
+                                    title: "渲染驱动";
+                                    subtitle: "--render-driver";
+                                    FieldSelect { options: root.render-driver-options; current-index <=> root.render-driver-index; }
+                                }
+                                CompactFieldCell {
+                                    title: "最大帧率";
+                                    subtitle: "--max-fps";
+                                    FieldInput { text <=> root.max-fps-text; placeholder: "60 / 90 / 120"; suffix: "fps"; }
+                                }
                             }
-                            FieldRow {
-                                title: "渲染驱动";
-                                subtitle: "--render-driver";
-                                FieldSelect { options: root.render-driver-options; current-index <=> root.render-driver-index; }
-                            }
-                            FieldRow {
-                                title: "最大帧率";
-                                subtitle: "--max-fps";
-                                FieldInput { text <=> root.max-fps-text; placeholder: "60 / 90 / 120"; suffix: "fps"; }
-                            }
-                            FieldRow {
-                                title: "最高分辨率";
-                                subtitle: "--max-size";
-                                FieldInput { text <=> root.max-size-text; placeholder: "例如 1600"; suffix: "px"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "最高分辨率";
+                                    subtitle: "--max-size";
+                                    FieldInput { text <=> root.max-size-text; placeholder: "例如 1600"; suffix: "px"; }
+                                }
+                                SwitchCell {
+                                    title: "固定码率 CBR";
+                                    subtitle: "静止画面也按设置码率";
+                                    checked <=> root.scrcpy-cbr;
+                                }
                             }
                             FieldRow { outer-bl: true; outer-br: true;
                                 title: "自定义参数";
@@ -1593,25 +1647,33 @@ export component SettingsWindow inherits Window {
                                 subtitle: "--video-encoder · 留空自动";
                                 FieldInput { text <=> root.video-encoder-text; placeholder: "例如 c2.android.avc.encoder"; }
                             }
-                            FieldRow {
-                                title: "硬件解码";
-                                subtitle: "--hwdec";
-                                FieldSelect { options: root.hwdec-options; current-index <=> root.hwdec-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "硬件解码";
+                                    subtitle: "--hwdec";
+                                    FieldSelect { options: root.hwdec-options; current-index <=> root.hwdec-index; }
+                                }
+                                CompactFieldCell {
+                                    title: "渲染适配";
+                                    subtitle: "--render-fit";
+                                    FieldSelect { options: root.render-fit-options; current-index <=> root.render-fit-index; }
+                                }
                             }
-                            FieldRow {
-                                title: "渲染适配";
-                                subtitle: "--render-fit";
-                                FieldSelect { options: root.render-fit-options; current-index <=> root.render-fit-index; }
-                            }
-                            FieldRow {
-                                title: "视频源";
-                                subtitle: "--video-source";
-                                FieldSelect { options: root.video-source-options; current-index <=> root.video-source-index; }
-                            }
-                            FieldRow {
-                                title: "采集方向";
-                                subtitle: "--capture-orientation";
-                                FieldSelect { options: root.capture-orientation-options; current-index <=> root.capture-orientation-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "视频源";
+                                    subtitle: "--video-source";
+                                    FieldSelect { options: root.video-source-options; current-index <=> root.video-source-index; }
+                                }
+                                CompactFieldCell {
+                                    title: "采集方向";
+                                    subtitle: "--capture-orientation";
+                                    FieldSelect { options: root.capture-orientation-options; current-index <=> root.capture-orientation-index; }
+                                }
                             }
                             FieldRow {
                                 title: "最小尺寸对齐";
@@ -2001,9 +2063,10 @@ export component SettingsWindow inherits Window {
                 // ── 标签页 2：通知卡片 ────────────────────────────────────
                 if root.current-tab == 2 : VerticalLayout {
                     horizontal-stretch: 1;
-                    spacing: 10px;
+                    spacing: 2px;
 
                     SettingGroup {
+                        spacing: 2px;
                         title: "开关与启动";
                         GroupBox {
                             HorizontalLayout {
@@ -2022,75 +2085,101 @@ export component SettingsWindow inherits Window {
                     }
 
                     SettingGroup {
+                        spacing: 2px;
                         title: "位置、堆叠与动效";
                         GroupBox {
-                            FieldRow {
-                                outer-tl: true;
-                                outer-tr: true;
-                                title: "弹出位置";
-                                subtitle: "CardPosition";
-                                FieldSelect { options: root.card-position-options; current-index <=> root.card-position-index; }
-                            }
-                            FieldRow {
-                                title: "卡片宽度";
-                                subtitle: "逻辑像素，默认 360px";
-                                FieldInput { text <=> root.card-width-text; placeholder: "360"; suffix: "px"; }
-                            }
-                            FieldRow {
-                                title: "最多同时显示";
-                                subtitle: "1–8 张，超出淘汰最早";
-                                FieldInput { text <=> root.max-stacked-text; placeholder: "5"; suffix: "张"; }
-                            }
-                            FieldRow {
-                                title: "卡片间距";
-                                subtitle: "ToastGapPx";
-                                FieldInput { text <=> root.toast-gap-text; placeholder: "8"; suffix: "px"; }
-                            }
-                            FieldRow {
-                                title: "圆角";
-                                subtitle: "卡片圆角半径";
-                                FieldInput { text <=> root.corner-radius-text; placeholder: "12"; suffix: "px"; }
-                            }
-                            FieldRow {
-                                title: "边缘偏移";
-                                subtitle: "距工作区边缘";
-                                FieldInput { text <=> root.edge-offset-text; placeholder: "16"; suffix: "px"; }
-                            }
-                            FieldRow {
-                                title: "顶部偏移";
-                                subtitle: "顶部对齐时垂直偏移";
-                                FieldInput { text <=> root.top-offset-text; placeholder: "16"; suffix: "px"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-tl: true;
+                                    title: "弹出位置";
+                                    subtitle: "CardPosition";
+                                    FieldSelect { options: root.card-position-options; current-index <=> root.card-position-index; }
+                                }
+                                CompactFieldCell { outer-tr: true;
+                                    title: "卡片宽度";
+                                    subtitle: "默认 360px";
+                                    FieldInput { text <=> root.card-width-text; placeholder: "360"; suffix: "px"; }
+                                }
                             }
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
-                                SwitchCell { title: "同类状态卡片原地替换"; subtitle: "同 key 原地更新"; checked <=> root.replace-same-key-toast; }
-                                SwitchCell { title: "常驻卡片固定置底"; subtitle: "固定底部常驻区"; checked <=> root.pin-sticky-toast-bottom; }
+                                CompactFieldCell {
+                                    title: "最多同时显示";
+                                    subtitle: "1–8 张";
+                                    FieldInput { text <=> root.max-stacked-text; placeholder: "5"; suffix: "张"; }
+                                }
+                                CompactFieldCell {
+                                    title: "卡片间距";
+                                    subtitle: "ToastGapPx";
+                                    FieldInput { text <=> root.toast-gap-text; placeholder: "8"; suffix: "px"; }
+                                }
                             }
-                            SwitchCell {
-                                outer-bl: true;
-                                outer-br: true;
-                                title: "禁用动画（减少动效）";
-                                subtitle: "关闭 Toast 弹出 / 让位 / 退出动画";
-                                checked <=> root.disable-animations;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "圆角";
+                                    subtitle: "卡片圆角半径";
+                                    FieldInput { text <=> root.corner-radius-text; placeholder: "12"; suffix: "px"; }
+                                }
+                                CompactFieldCell {
+                                    title: "边缘偏移";
+                                    subtitle: "距工作区边缘";
+                                    FieldInput { text <=> root.edge-offset-text; placeholder: "16"; suffix: "px"; }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "顶部偏移";
+                                    subtitle: "垂直偏移";
+                                    FieldInput { text <=> root.top-offset-text; placeholder: "16"; suffix: "px"; }
+                                }
+                                SwitchCell {
+                                    title: "禁用动画（减少动效）";
+                                    subtitle: "关闭 Toast 动画";
+                                    checked <=> root.disable-animations;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell {
+                                    outer-bl: true;
+                                    title: "同类状态卡片原地替换";
+                                    subtitle: "同 key 原地更新";
+                                    checked <=> root.replace-same-key-toast;
+                                }
+                                SwitchCell {
+                                    outer-br: true;
+                                    title: "常驻卡片固定置底";
+                                    subtitle: "固定底部常驻区";
+                                    checked <=> root.pin-sticky-toast-bottom;
+                                }
                             }
                         }
                     }
 
                     SettingGroup {
+                        spacing: 2px;
                         title: "停留时长与历史";
                         GroupBox {
-                            FieldRow {
-                                outer-tl: true;
-                                outer-tr: true;
-                                title: "普通通知停留时长";
-                                subtitle: "NotifDisplayMs，单位 ms";
-                                FieldInput { text <=> root.notif-display-ms-text; placeholder: "3000"; suffix: "ms"; }
-                            }
-                            FieldRow {
-                                title: "剪贴板通知停留时长";
-                                subtitle: "ClipDisplayMs，单位 ms";
-                                FieldInput { text <=> root.clip-display-ms-text; placeholder: "1500"; suffix: "ms"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-tl: true; label-width: 120px;
+                                    title: "普通通知停留时长";
+                                    subtitle: "NotifDisplayMs";
+                                    FieldInput { text <=> root.notif-display-ms-text; placeholder: "3000"; suffix: "ms"; }
+                                }
+                                CompactFieldCell { outer-tr: true; label-width: 120px;
+                                    title: "剪贴板通知停留时长";
+                                    subtitle: "ClipDisplayMs";
+                                    FieldInput { text <=> root.clip-display-ms-text; placeholder: "1500"; suffix: "ms"; }
+                                }
                             }
                             FieldRow {
                                 title: "通知历史最大条数";
@@ -2273,10 +2362,10 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "设备与路径";
                         GroupBox {
-                            // 已配对设备：左 112 + 右 2 行（Select + 刷新/状态）
+                            // 已配对设备：全宽紧凑单行（标签 + Select flex-1 + 刷新 72px + 简短状态微标）
                             Rectangle {
                                 horizontal-stretch: 1;
-                                height: 92px;
+                                height: 44px;
                                 background: Theme.card-bg;
                                 border-width: 0px;
                                 clip: true;
@@ -2291,60 +2380,52 @@ export component SettingsWindow inherits Window {
                                     height: parent.height;
                                     padding-left: 12px;
                                     padding-right: 12px;
-                                    padding-top: 8px;
-                                    padding-bottom: 8px;
                                     spacing: 8px;
                                     cross-axis-alignment: center;
 
                                     LeftLabelColumn {
                                         title: "已配对设备";
                                         subtitle: "选择后自动填入 ID";
-                                        height: 76px;
+                                        height: root.height;
                                     }
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                                                            spacing: 6px;
-                                        alignment: center;
-
-                                        FieldSelect {
-                                            options: root.kde-device-labels;
-                                            current-index <=> root.kde-device-index;
-                                            enabled: !root.kde-loading && root.kde-device-labels.length > 0;
-                                            placeholder: root.kde-loading ? "正在加载设备…" : (root.kde-device-labels.length > 0 ? "选择设备" : "请选择设备或手动填写");
-                                            selected(idx) => { root.kde-device-picked(idx); }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            cross-axis-alignment: center;
-                                            SmallBtn {
-                                                width: 80px;
-                                                label: root.kde-loading ? "加载中…" : "刷新设备";
-                                                enabled: !root.kde-loading;
-                                                clicked => { root.kde-refresh(); }
-                                            }
-                                            if root.kde-loading : MdExpressiveLoader {
-                                                busy: true;
-                                                width: 24px;
-                                                height: 24px;
-                                                clip: true;
-                                            }
-                                            SmallText {
-                                                horizontal-stretch: 1;
-                                                                                            text: root.kde-status;
-                                            }
-                                        }
+                                    FieldSelect {
+                                        options: root.kde-device-labels;
+                                        current-index <=> root.kde-device-index;
+                                        enabled: !root.kde-loading && root.kde-device-labels.length > 0;
+                                        placeholder: root.kde-loading ? "正在加载设备…" : (root.kde-device-labels.length > 0 ? "选择设备" : "请选择设备或手动填写");
+                                        selected(idx) => { root.kde-device-picked(idx); }
+                                    }
+                                    SmallBtn {
+                                        width: 72px;
+                                        horizontal-padding: 8px;
+                                        label: root.kde-loading ? "加载中…" : "刷新设备";
+                                        enabled: !root.kde-loading;
+                                        clicked => { root.kde-refresh(); }
+                                    }
+                                    SmallText {
+                                        width: 64px;
+                                        horizontal-alignment: right;
+                                        text: root.kde-status-short;
                                     }
                                 }
                             }
-                            FieldRow {
-                                title: "默认设备 ID";
-                                subtitle: "DeviceId";
-                                FieldInput { text <=> root.device-id; placeholder: "选择上方设备后自动填入"; }
-                            }
-                            FieldRow {
-                                title: "显示设备名";
-                                subtitle: "DeviceLabel";
-                                FieldInput { text <=> root.device-label; placeholder: "My Phone"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    horizontal-stretch: 65;
+                                    label-width: 84px;
+                                    title: "默认设备 ID";
+                                    subtitle: "DeviceId";
+                                    FieldInput { text <=> root.device-id; placeholder: "选择上方设备后自动填入"; }
+                                }
+                                CompactFieldCell {
+                                    horizontal-stretch: 35;
+                                    label-width: 68px;
+                                    title: "显示设备名";
+                                    subtitle: "DeviceLabel";
+                                    FieldInput { text <=> root.device-label; placeholder: "My Phone"; }
+                                }
                             }
                             PathRow {
                                 outer-bl: true;
@@ -2367,42 +2448,40 @@ export component SettingsWindow inherits Window {
                                 SwitchCell { outer-tl: true; title: "发送前立即显示进度卡片"; subtitle: "0ms 弹出加载动画"; checked <=> root.send-show-progress-card; }
                                 SwitchCell { outer-tr: true; title: "发送中卡片固定置底"; subtitle: "底部常驻区"; checked <=> root.send-pin-progress-bottom; }
                             }
-                            SwitchCell {
-                                title: "发送完成播放提示音";
-                                subtitle: "仍受全局静音约束";
-                                checked <=> root.send-sound-enabled;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "发送成功停留时长";
+                                    subtitle: "SendSuccessMs";
+                                    FieldInput { text <=> root.send-success-ms-text; placeholder: "2600"; suffix: "ms"; }
+                                }
+                                CompactFieldCell {
+                                    title: "发送失败停留时长";
+                                    subtitle: "默认 6000ms";
+                                    FieldInput { text <=> root.send-failure-ms-text; placeholder: "6000"; suffix: "ms"; }
+                                }
                             }
-                            FieldRow {
-                                title: "发送成功停留时长";
-                                subtitle: "SendSuccessMs（ms）";
-                                FieldInput { text <=> root.send-success-ms-text; placeholder: "2600"; suffix: "ms"; }
-                            }
-                            FieldRow {
-                                outer-bl: true;
-                                outer-br: true;
-                                title: "发送失败停留时长";
-                                subtitle: "单位 ms，默认 6000";
-                                FieldInput { text <=> root.send-failure-ms-text; placeholder: "6000"; suffix: "ms"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { outer-bl: true; title: "发送完成播放提示音"; subtitle: "仍受全局静音约束"; checked <=> root.send-sound-enabled; }
+                                SwitchCell { outer-br: true; title: "接管 KDE Connect 推送的手机通知"; subtitle: "与 WatchedApps 双向同步"; checked <=> root.watch-app-kde; }
                             }
                         }
                     }
 
                     SettingGroup {
-                        title: "手机通知与右键集成";
+                        title: "右键集成与快捷操作";
                         GroupBox {
-                            SwitchCell {
+                            ActionRow {
                                 outer-tl: true;
                                 outer-tr: true;
-                                title: "接管 KDE Connect 推送的手机通知";
-                                subtitle: "与 WatchedApps 双向同步";
-                                checked <=> root.watch-app-kde;
-                            }
-                            ActionRow {
                                 title: "发送到手机快捷方式";
                                 subtitle: root.sendto-status-text;
                                 SmallBtn {
-                                    width: 112px;
-                                    label: root.sendto-status-ok ? "已就绪" : "一键创建 / 修复";
+                                    width: 72px;
+                                    label: root.sendto-status-ok ? "已就绪" : "一键创建";
                                     enabled: !root.sendto-status-ok;
                                     clicked => { root.create-sendto-shortcut(); }
                                 }
@@ -2413,7 +2492,12 @@ export component SettingsWindow inherits Window {
                                 title: "快捷操作";
                                 subtitle: "验证发送与打开 KDE Connect";
                                 SmallBtn { width: 124px; label: "测试发送文件动画"; clicked => { root.preview-send-progress(); } }
-                                SmallBtn { width: 112px; label: "打开 KDE Connect"; clicked => { root.open-kde-connect(); } }
+                                SmallBtn {
+                                    width: 144px;
+                                    horizontal-padding: 14px;
+                                    label: "打开 KDE Connect";
+                                    clicked => { root.open-kde-connect(); }
+                                }
                             }
                         }
                     }

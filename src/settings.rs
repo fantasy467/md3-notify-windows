@@ -330,6 +330,7 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_kde_device_index(-1);
     window.set_kde_loading(false);
     window.set_kde_status(SharedString::from("切换到本页时自动加载设备列表"));
+    window.set_kde_status_short(SharedString::from("未加载"));
     apply_runtime_status(window, cfg, "正在检测系统通知监听权限…", 0);
 }
 

@@ -1,32 +1,24 @@
 //! 定时关机与倒计时悬浮胶囊：
 //! - 倒计时完全由本程序管理（到期时以 `CREATE_NO_WINDOW` 调用 `shutdown.exe /s /t 0`），
 //!   因此应用退出或重启时只需销毁胶囊并丢弃计时器即可清理干净，不会遗留系统级关机计划；
-//! - 悬浮胶囊为按需创建的无边框置顶 Slint 窗口，可按住胶囊拖动（Rust 端定时读取全局鼠标位置移动窗口），
-//!   位置始终钳制在当前显示器工作区内；
+//! - 悬浮胶囊为按需创建的无边框置顶 Slint 窗口，固定定位在主显示器工作区右下角；
+//!   全局鼠标穿透（WS_EX_TRANSPARENT | WS_EX_LAYERED），不拦截任何悬停/点击，取消统一走托盘菜单；
 //! - 最后 60 秒只弹一次提醒卡片；托盘菜单文字由主循环同步实时倒计时；
-//! - 「立即关机」使用原生确认框，取消或退出时释放胶囊窗口与拖动计时器。
+//! - 「立即关机」使用原生确认框，取消或退出时释放胶囊窗口。
 
 use crate::shutdown_pill_ui::ShutdownPillWindow;
 use crate::theme;
-use crate::toast::{self, ToastManager};
-use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use crate::toast::ToastManager;
+use slint::{ComponentHandle, PhysicalPosition, Timer};
 use std::time::{Duration, Instant};
 
-// 与 ui/shutdown_pill.slint 一致：260x40 视觉胶囊 + 四周 8px 透明阴影留白 = 276x56 窗口
-const PILL_W_LOGICAL: f32 = 276.0;
-const PILL_H_LOGICAL: f32 = 56.0;
-const DRAG_TICK_MS: u64 = 16;
-
-struct PillDrag {
-    _timer: Rc<Timer>,
-}
+// 与 ui/shutdown_pill.slint 一致：视觉胶囊高 30 + 四周 8px 透明阴影留白 = 46px 窗口；
+// 窗口宽随文本自适应（156–172px，视觉胶囊 140–156px）。
+const PILL_W_LOGICAL: f32 = 172.0;
+const PILL_H_LOGICAL: f32 = 46.0;
 
 struct PillRuntime {
     window: ShutdownPillWindow,
-    cancel_flag: Rc<Cell<bool>>,
-    _drag: PillDrag,
 }
 
 #[derive(Default)]
@@ -50,9 +42,10 @@ impl ShutdownManager {
         let pill = PillRuntime::new()?;
         let text = countdown_text(seconds);
         pill.window.set_countdown_text(text.as_str().into());
-        pill.window.set_warning(false);
+        let initial_warning = pill_warning(seconds);
+        pill.window.set_warning(initial_warning);
         self.last_pill_text = text;
-        self.last_pill_warning = false;
+        self.last_pill_warning = initial_warning;
         self.deadline = Some(Instant::now() + Duration::from_secs(seconds));
         self.warned_60s = false;
         self.pill = Some(pill);
@@ -78,7 +71,7 @@ impl ShutdownManager {
         }
     }
 
-    /// 取消倒计时、立即销毁悬浮胶囊与拖动计时器（应用退出 / 重启 / 替换倒计时清理入口）。
+    /// 取消倒计时、立即销毁悬浮胶囊（应用退出 / 重启 / 替换倒计时清理入口）。
     pub fn cleanup(&mut self) {
         self.deadline = None;
         self.warned_60s = false;
@@ -118,17 +111,7 @@ impl ShutdownManager {
         let secs = ((remaining.as_millis() as u64) + 999) / 1000;
         let secs = secs.max(1);
 
-        let cancelled = self
-            .pill
-            .as_ref()
-            .map(|pill| pill.cancel_flag.replace(false))
-            .unwrap_or(false);
-        if cancelled {
-            self.cancel();
-            return None;
-        }
-
-        let warning = secs <= 60;
+        let warning = pill_warning(secs);
         if let Some(pill) = self.pill.as_ref() {
             let text = countdown_text(secs);
             if text != self.last_pill_text {
@@ -141,11 +124,12 @@ impl ShutdownManager {
             }
         }
 
-        if warning && !self.warned_60s {
+        // 预警色在剩余不足 5 分钟时切换；最后 60 秒的提醒卡片仍只弹一次
+        if secs <= 60 && !self.warned_60s {
             self.warned_60s = true;
             toasts.show_toned(
                 "关机倒计时提醒",
-                &format!("系统将在{secs}秒后关机，可点击悬浮胶囊的「取消」按钮中止。"),
+                &format!("系统将在{secs}秒后关机，可在托盘菜单「定时关机 → 取消」中中止。"),
                 "timer",
                 notif_display_ms.max(3000),
                 2,
@@ -166,8 +150,13 @@ impl ShutdownManager {
     }
 }
 
+/// 胶囊预警判据：剩余不足 5 分钟（< 300 秒）时切换为 Theme.error 图标。
+fn pill_warning(secs: u64) -> bool {
+    secs < 300
+}
+
 pub fn countdown_text(secs: u64) -> String {
-    format!("将在{}后关机", format_clock(secs))
+    format!("{} 后关机", format_clock(secs))
 }
 
 pub fn format_clock(secs: u64) -> String {
@@ -186,40 +175,61 @@ impl PillRuntime {
         let window = ShutdownPillWindow::new()
             .map_err(|e| format!("创建倒计时悬浮胶囊失败：{e}"))?;
         theme::apply_to_pill(&window, &theme::snapshot());
-        let cancel_flag = Rc::new(Cell::new(false));
-        {
-            let flag = Rc::clone(&cancel_flag);
-            window.on_cancel_clicked(move || flag.set(true));
-        }
-        let drag = PillDrag::attach(&window);
 
-        // 先按估算位置摆放再显示，显示后按真实窗口尺寸/DPI 再钳制一次，避免高 DPI 下偏出工作区
-        position_pill_bottom_center(&window);
+        // 先按主显示器工作区右下角摆放并套用穿透/置顶样式，再显示；显示后按真实尺寸/DPI 再校准一次，
+        // 避免高 DPI 或 winit 初始化冲掉扩展样式。
+        position_pill_bottom_right(&window);
         window
             .show()
             .map_err(|e| format!("显示倒计时悬浮胶囊失败：{e}"))?;
-        theme::apply_no_activate_tool_window(&window);
-        position_pill_bottom_center(&window);
-        // 位置/尺寸更新后再执行一次置顶 + 无任务栏图标样式校准（幂等）
-        theme::apply_no_activate_tool_window(&window);
-        // show() 后下一帧触发弹出动画（opacity 0->1 + y +12->0，260ms）
+        position_pill_bottom_right(&window);
+
+        // show() 后下一帧触发弹出动画（opacity 0->1 + y +10->0，240ms），并再次校准坐标与扩展样式
         let weak = window.as_weak();
         Timer::single_shot(Duration::from_millis(16), move || {
             if let Some(win) = weak.upgrade() {
                 win.set_shown(true);
+                position_pill_bottom_right(&win);
             }
         });
 
-        Ok(Self {
-            window,
-            cancel_flag,
-            _drag: drag,
-        })
+        Ok(Self { window })
     }
 }
 
-fn position_pill_bottom_center(window: &ShutdownPillWindow) {
-    let work = toast::screen_work_area();
+/// 主显示器工作区（SPI_GETWORKAREA，不含任务栏），不跟随鼠标所在显示器。
+#[cfg(windows)]
+fn primary_work_area() -> (i32, i32, i32, i32) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut rect = RECT::default();
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut rect as *mut RECT as *mut core::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if ok.is_ok() && rect.right > rect.left && rect.bottom > rect.top {
+        (rect.left, rect.top, rect.right, rect.bottom)
+    } else {
+        (0, 0, 1920, 1040)
+    }
+}
+
+#[cfg(not(windows))]
+fn primary_work_area() -> (i32, i32, i32, i32) {
+    (0, 0, 1920, 1040)
+}
+
+/// 固定定位到主显示器工作区右下角：
+/// x = work.right - window_w - 8；y = work.bottom - window_h - 8（已含 8px 阴影留白，
+/// 因此视觉胶囊距工作区右缘/底缘实际为 16px），同时重新校准置顶、无任务栏与穿透样式。
+fn position_pill_bottom_right(window: &ShutdownPillWindow) {
+    let (work_left, work_top, work_right, work_bottom) = primary_work_area();
     let scale = window.window().scale_factor().max(0.5);
     let size = window.window().size();
     let pill_w = if size.width > 0 {
@@ -232,103 +242,12 @@ fn position_pill_bottom_center(window: &ShutdownPillWindow) {
     } else {
         (PILL_H_LOGICAL * scale).round() as i32
     };
-    let max_x = (work.right - pill_w).max(work.left);
-    let max_y = (work.bottom - pill_h).max(work.top);
-    let x = (work.left + (work.right - work.left - pill_w) / 2).clamp(work.left, max_x);
-    // 窗口底部含 8px 阴影留白，视觉胶囊距工作区底部约 20px
-    let bottom_gap = (12.0 * scale).round() as i32;
-    let y = (work.bottom - pill_h - bottom_gap).clamp(work.top, max_y);
+    let edge_gap = (8.0 * scale).round() as i32;
+    let x = (work_right - pill_w - edge_gap).max(work_left);
+    let y = (work_bottom - pill_h - edge_gap).max(work_top);
     window.window().set_position(PhysicalPosition::new(x, y));
-    // 位置/尺寸更新后校准置顶与任务栏隐藏样式（未显示时内部自动跳过）
-    theme::apply_no_activate_tool_window(window);
-}
-
-impl PillDrag {
-    fn attach(window: &ShutdownPillWindow) -> Self {
-        let state = Rc::new(RefCell::new(DragState {
-            active: false,
-            start_cursor: (0, 0),
-            start_pos: (0, 0),
-        }));
-        let timer = Rc::new(Timer::default());
-        let weak = window.as_weak();
-        let state_for_start = Rc::clone(&state);
-        let timer_for_start = Rc::clone(&timer);
-
-        window.on_drag_start(move || {
-            let Some(win) = weak.upgrade() else {
-                return;
-            };
-            let Some(cursor) = toast::cursor_position() else {
-                return;
-            };
-            let pos = win.window().position();
-            {
-                let mut st = state_for_start.borrow_mut();
-                st.active = true;
-                st.start_cursor = cursor;
-                st.start_pos = (pos.x, pos.y);
-            }
-
-            timer_for_start.stop();
-            let weak_tick = weak.clone();
-            let state_tick = Rc::clone(&state_for_start);
-            let timer_tick = Rc::clone(&timer_for_start);
-            timer_for_start.start(
-                TimerMode::Repeated,
-                Duration::from_millis(DRAG_TICK_MS),
-                move || {
-                    let Some(win) = weak_tick.upgrade() else {
-                        timer_tick.stop();
-                        return;
-                    };
-                    if !left_button_down() {
-                        if let Ok(mut st) = state_tick.try_borrow_mut() {
-                            st.active = false;
-                        }
-                        timer_tick.stop();
-                        return;
-                    }
-                    let Some(cursor) = toast::cursor_position() else {
-                        return;
-                    };
-                    let (start_cursor, start_pos) = match state_tick.try_borrow() {
-                        Ok(st) if st.active => (st.start_cursor, st.start_pos),
-                        _ => return,
-                    };
-                    let size = win.window().size();
-                    let work = toast::screen_work_area();
-                    let max_x = (work.right - size.width as i32).max(work.left);
-                    let max_y = (work.bottom - size.height as i32).max(work.top);
-                    let nx = (start_pos.0 + cursor.0 - start_cursor.0).clamp(work.left, max_x);
-                    let ny = (start_pos.1 + cursor.1 - start_cursor.1).clamp(work.top, max_y);
-                    win.window().set_position(PhysicalPosition::new(nx, ny));
-                    // 拖动位置更新后再次校准置顶与任务栏隐藏样式（幂等）
-                    theme::apply_no_activate_tool_window(&win);
-                },
-            );
-        });
-
-        Self { _timer: timer }
-    }
-}
-
-struct DragState {
-    active: bool,
-    start_cursor: (i32, i32),
-    start_pos: (i32, i32),
-}
-
-#[cfg(windows)]
-fn left_button_down() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-    let state = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) };
-    (state as u16 & 0x8000) != 0
-}
-
-#[cfg(not(windows))]
-fn left_button_down() -> bool {
-    false
+    // 位置/尺寸更新后校准置顶、任务栏隐藏与鼠标穿透样式（幂等；未显示时自动跳过）
+    theme::apply_click_through_tool_window(window);
 }
 
 #[cfg(windows)]
@@ -372,10 +291,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pill_warning_threshold_is_under_five_minutes() {
+        assert!(!pill_warning(300));
+        assert!(pill_warning(299));
+        assert!(pill_warning(60));
+        assert!(pill_warning(1));
+    }
+
+    #[test]
     fn formats_countdown_clock() {
         assert_eq!(format_clock(59), "00:59");
         assert_eq!(format_clock(90), "01:30");
         assert_eq!(format_clock(3661), "01:01:01");
-        assert_eq!(countdown_text(300), "将在05:00后关机");
+        assert_eq!(countdown_text(300), "05:00 后关机");
+        assert_eq!(countdown_text(7198), "01:59:58 后关机");
     }
 }

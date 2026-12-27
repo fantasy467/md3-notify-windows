@@ -711,6 +711,19 @@ fn ensure_com_initialized() -> bool {
 /// `SW_SHOWNOACTIVATE`；样式/owner 已正确时仅执行轻量 `SetWindowPos(HWND_TOPMOST, ...)` 幂等校准。
 #[cfg(windows)]
 pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
+    apply_overlay_window_style(handle, false)
+}
+
+/// 定时关机倒计时胶囊专用：在无任务栏/不激活/置顶样式基础上叠加
+/// `WS_EX_TRANSPARENT | WS_EX_LAYERED`，让鼠标悬停与点击直接穿透到下层窗口。
+/// 注意：绝不能用于 Toast（仍需悬停暂停与点击跳转）。
+#[cfg(windows)]
+pub fn apply_click_through_tool_window<H: ComponentHandle>(handle: &H) -> bool {
+    apply_overlay_window_style(handle, true)
+}
+
+#[cfg(windows)]
+fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: bool) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
@@ -718,7 +731,8 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
         HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
-        SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TRANSPARENT,
     };
 
     let window_handle = handle.window().window_handle();
@@ -735,9 +749,12 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
                     None => true,
                 };
                 let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let new_style = (old & !(WS_EX_APPWINDOW.0 as isize))
+                let mut new_style = (old & !(WS_EX_APPWINDOW.0 as isize))
                     | WS_EX_TOOLWINDOW.0 as isize
                     | WS_EX_NOACTIVATE.0 as isize;
+                if click_through {
+                    new_style |= (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+                }
                 let style_ok = old == new_style;
                 // 仅当 owner 或工具窗口/不激活样式缺失（含被 winit 冲掉）时才隐藏并重建任务栏归属；
                 // 已正确时走幂等轻量路径，避免重复 Hide/Show 造成闪烁。
@@ -785,6 +802,11 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
 
 #[cfg(not(windows))]
 pub fn apply_no_activate_tool_window<H: ComponentHandle>(_handle: &H) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn apply_click_through_tool_window<H: ComponentHandle>(_handle: &H) -> bool {
     false
 }
 
