@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 const MARGIN: f32 = 16.0;
 const TICK_MS: u64 = 8;
-const HOUSE_MS: u64 = 80;
+const HOUSE_MS: u64 = 40;
 const SWAP_MS: u64 = 110;
 const SLOT_COUNT: usize = 8;
 /// 预留单张卡片高度的逻辑像素上限（窗口高度按最大堆叠数固定，长手机通知不再局限 2 行）。
@@ -872,7 +872,12 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
     }
 }
 
-fn apply_window_geometry(rt: &mut ToastRuntime, plan: &CardPlan, settings: &ToastSettings) {
+fn apply_window_geometry(
+    rt: &mut ToastRuntime,
+    plan: &CardPlan,
+    settings: &ToastSettings,
+    mouse_transparent: bool,
+) {
     let visual_w = settings.visual_width_px.clamp(280.0, 640.0);
     rt.win.set_card_width(visual_w);
     rt.win.set_stack_height((plan.win_h - MARGIN * 2.0).max(0.0));
@@ -886,7 +891,7 @@ fn apply_window_geometry(rt: &mut ToastRuntime, plan: &CardPlan, settings: &Toas
     if !rt.hit_test_installed {
         rt.hit_test_installed = theme::install_pass_through_hit_test(&rt.win);
     }
-    theme::apply_no_activate_tool_window(&rt.win);
+    theme::apply_toast_overlay_window(&rt.win, mouse_transparent);
 }
 
 /// 更新透明区域点击穿透的命中矩形（物理像素）：覆盖每张卡片 current_y..target_y 的滑行范围 + 阴影余量。
@@ -925,15 +930,16 @@ fn relayout(st: &mut StackState, settings: &ToastSettings) {
 
     if !st.win_shown {
         let mut actual_scale: Option<f32> = None;
+        let transparent = !st.hovered;
         if let Some(rt) = st.runtime.as_mut() {
-            apply_window_geometry(rt, &plan, settings);
+            apply_window_geometry(rt, &plan, settings, transparent);
             actual_scale = Some(rt.win.window().scale_factor().max(0.5));
         }
         if let Some(actual) = actual_scale {
             if (actual - scale).abs() > 0.01 {
                 plan = compute_plan(st, settings, work, actual);
                 if let Some(rt) = st.runtime.as_mut() {
-                    apply_window_geometry(rt, &plan, settings);
+                    apply_window_geometry(rt, &plan, settings, transparent);
                 }
             }
         }
@@ -945,7 +951,8 @@ fn relayout(st: &mut StackState, settings: &ToastSettings) {
             || (plan.win_x - st.win_x).abs() > 0.5
             || (scale - st.win_scale).abs() > 0.01;
         if geometry_changed && let Some(rt) = st.runtime.as_mut() {
-            apply_window_geometry(rt, &plan, settings);
+            let transparent = !st.hovered;
+            apply_window_geometry(rt, &plan, settings, transparent);
         }
     }
     st.win_x = plan.win_x;
@@ -1229,6 +1236,10 @@ fn house_tick(
     };
     if hovered != st.hovered {
         st.hovered = hovered;
+        if let Some(rt) = st.runtime.as_ref() {
+            // 鼠标不在卡片上：整窗开启跨进程穿透；进入卡片后关闭穿透以接收悬停/点击
+            theme::apply_toast_overlay_window(&rt.win, !hovered);
+        }
         for idx in 0..st.items.len() {
             st.items[idx].hovered = hovered && !st.items[idx].exiting;
             write_slot_info_only(&st, idx);

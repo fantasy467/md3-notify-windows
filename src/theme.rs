@@ -709,21 +709,29 @@ fn ensure_com_initialized() -> bool {
 /// （加 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`、移除 `WS_EX_APPWINDOW`）→ COM `ITaskbarList::HrInit()` +
 /// `DeleteTab(hwnd)` → `SetWindowPos(HWND_TOPMOST, SWP_FRAMECHANGED | ... | SWP_NOACTIVATE)` →
 /// `SW_SHOWNOACTIVATE`；样式/owner 已正确时仅执行轻量 `SetWindowPos(HWND_TOPMOST, ...)` 幂等校准。
+#[allow(dead_code)]
 #[cfg(windows)]
 pub fn apply_no_activate_tool_window<H: ComponentHandle>(handle: &H) -> bool {
-    apply_overlay_window_style(handle, false)
+    apply_overlay_window_style(handle, false, None)
 }
 
 /// 定时关机倒计时胶囊专用：在无任务栏/不激活/置顶样式基础上叠加
 /// `WS_EX_TRANSPARENT | WS_EX_LAYERED`，让鼠标悬停与点击直接穿透到下层窗口。
-/// 注意：绝不能用于 Toast（仍需悬停暂停与点击跳转）。
 #[cfg(windows)]
 pub fn apply_click_through_tool_window<H: ComponentHandle>(handle: &H) -> bool {
-    apply_overlay_window_style(handle, true)
+    apply_overlay_window_style(handle, true, None)
+}
+
+/// Toast 窗口专用：始终保持 `WS_EX_LAYERED` + `LWA_ALPHA(255)` 以支持跨进程透明穿透；
+/// 当鼠标不在卡片上时追加 `WS_EX_TRANSPARENT`，让整个透明空白区域真正点击穿透下层软件；
+/// 鼠标移到卡片上时移除 `WS_EX_TRANSPARENT`，允许 Slint 正常接收悬停与点击。
+#[cfg(windows)]
+pub fn apply_toast_overlay_window<H: ComponentHandle>(handle: &H, mouse_transparent: bool) -> bool {
+    apply_overlay_window_style(handle, false, Some(mouse_transparent))
 }
 
 /// 关机倒计时气泡专用窗口子类：所有命中测试返回 HTTRANSPARENT（-1），
-/// 让鼠标悬停/点击直接落到下层窗口的按钮或滚动条，同时不依赖会破坏 OpenGL 透明表面的 WS_EX_LAYERED。
+/// 让鼠标悬停/点击直接落到下层窗口的按钮或滚动条。
 #[cfg(windows)]
 unsafe extern "system" fn click_through_subclass_proc(
     hwnd: windows::Win32::Foundation::HWND,
@@ -743,7 +751,11 @@ unsafe extern "system" fn click_through_subclass_proc(
 }
 
 #[cfg(windows)]
-fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: bool) -> bool {
+fn apply_overlay_window_style<H: ComponentHandle>(
+    handle: &H,
+    click_through: bool,
+    toast_mouse_transparent: Option<bool>,
+) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{COLORREF, HWND};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
@@ -762,6 +774,8 @@ fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: boo
     match raw.as_raw() {
         RawWindowHandle::Win32(win) => {
             let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
+            let want_transparent = click_through || toast_mouse_transparent.unwrap_or(false);
+            let want_layered = click_through || toast_mouse_transparent.is_some();
             unsafe {
                 if click_through {
                     use windows::Win32::UI::Shell::SetWindowSubclass;
@@ -773,30 +787,29 @@ fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: boo
                     None => true,
                 };
                 let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let mut new_style = (old & !(WS_EX_APPWINDOW.0 as isize))
-                    | WS_EX_TOOLWINDOW.0 as isize
-                    | WS_EX_NOACTIVATE.0 as isize;
-                if click_through {
-                    // 跨进程穿透必须同时具备 WS_EX_LAYERED | WS_EX_TRANSPARENT；
-                    // 且设置 WS_EX_LAYERED 后必须调用 SetLayeredWindowAttributes(alpha=255)，
-                    // 否则 Slint femtovg + OpenGL 的透明窗口会整体不可见（已实机验证）。
-                    new_style |= (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+                let shape_mask = !(WS_EX_APPWINDOW.0 as isize
+                    | WS_EX_TRANSPARENT.0 as isize
+                    | WS_EX_LAYERED.0 as isize);
+                let base_style =
+                    (old & shape_mask) | WS_EX_TOOLWINDOW.0 as isize | WS_EX_NOACTIVATE.0 as isize;
+                let mut new_style = base_style;
+                if want_layered {
+                    new_style |= WS_EX_LAYERED.0 as isize;
                 }
+                if want_transparent {
+                    new_style |= WS_EX_TRANSPARENT.0 as isize;
+                }
+                let tool_ok = (old & shape_mask) == base_style;
                 let style_ok = old == new_style;
-                // 仅当 owner 或工具窗口/不激活样式缺失（含被 winit 冲掉）时才隐藏并重建任务栏归属；
-                // 已正确时走幂等轻量路径，避免重复 Hide/Show 造成闪烁。
-                if !owner_ok || !style_ok {
-                    // 1. 先隐藏，避免 Windows 在改样式/owner 前已生成任务栏按钮
+
+                if !owner_ok || !tool_ok {
+                    // 首次或样式/owner 被 winit 冲掉：隐藏重建归属/工具窗样式，避免任务栏闪现
                     let _ = ShowWindow(hwnd, SW_HIDE);
-                    // 2. 确保 COM 套间已初始化（接受 S_OK / S_FALSE / RPC_E_CHANGED_MODE）
                     let com_ok = ensure_com_initialized();
-                    // 3. 绑定隐藏 WS_POPUP owner，彻底归属到不显示任务栏的悬浮组
                     if let Some(o) = owner {
                         SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, o.0 as isize);
                     }
-                    // 4. 设置工具窗口 + 不激活扩展样式，并移除 APPWINDOW
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
-                    // 5. COM ITaskbarList 删除任务栏按钮
                     if com_ok {
                         let taskbar: windows::core::Result<ITaskbarList> =
                             CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER);
@@ -805,24 +818,48 @@ fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: boo
                             let _ = taskbar.DeleteTab(hwnd);
                         }
                     }
-                }
-                // 5.5 穿透窗口：显式设置分层窗口 alpha=255，保持 OpenGL 透明表面正常显示
-                if click_through {
-                    let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
-                }
-                // 6. 始终以 HWND_TOPMOST 置顶并让扩展样式生效（不移动、不改尺寸、不激活）
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                // 7. 仅当刚修复归属/样式时以不激活方式重新显示
-                if !owner_ok || !style_ok {
+                    if want_layered {
+                        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                    }
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                } else if !style_ok {
+                    // 仅切换 WS_EX_TRANSPARENT（鼠标进出卡片）：不隐藏窗口，避免闪烁
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
+                    if want_layered {
+                        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                    }
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                } else {
+                    if want_layered {
+                        // 显式设置分层窗口 alpha=255，确保 Slint/femtovg 透明表面可见
+                        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                    }
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
                 }
             }
             true
@@ -838,6 +875,11 @@ pub fn apply_no_activate_tool_window<H: ComponentHandle>(_handle: &H) -> bool {
 
 #[cfg(not(windows))]
 pub fn apply_click_through_tool_window<H: ComponentHandle>(_handle: &H) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn apply_toast_overlay_window<H: ComponentHandle>(_handle: &H, _mouse_transparent: bool) -> bool {
     false
 }
 

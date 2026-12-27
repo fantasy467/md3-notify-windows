@@ -4106,20 +4106,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "notif" => {
                         let source = action.source.trim();
-                        let mut focused = false;
-                        if !source.is_empty() {
-                            focused = scrcpy::focus_app_window(source);
-                        }
-                        if !focused {
-                            let lower = source.to_lowercase();
-                            if lower.contains("telegram") || lower.contains("ayu") {
-                                focused = scrcpy::focus_app_window("Telegram")
-                                    || scrcpy::focus_app_window("AyuGram");
+                        let compact: String = source
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric())
+                            .flat_map(|c| c.to_lowercase())
+                            .collect();
+                        let phone_notification = compact.contains("kdeconnect");
+                        if phone_notification {
+                            // 点击手机通知：已有投屏则唤起/置前；未投屏则自动拉起 scrcpy 并打开窗口
+                            if !scrcpy_ctrl.show_existing() {
+                                let cfg_now = poll_cfg.borrow().clone();
+                                apply_scrcpy_toggle(
+                                    &mut scrcpy_ctrl,
+                                    &mut app_tray,
+                                    &poll_toasts,
+                                    &poll_base_dir,
+                                    &cfg_now,
+                                );
+                            } else {
+                                app_tray.set_scrcpy_state(scrcpy_ctrl.tray_state());
                             }
-                        }
-                        if !focused {
-                            let _ = scrcpy_ctrl.show_existing();
-                            app_tray.set_scrcpy_state(scrcpy_ctrl.tray_state());
+                        } else {
+                            let mut focused = false;
+                            if !source.is_empty() {
+                                focused = scrcpy::focus_app_window(source);
+                            }
+                            if !focused {
+                                let lower = source.to_lowercase();
+                                if lower.contains("telegram") || lower.contains("ayu") {
+                                    focused = scrcpy::focus_app_window("Telegram")
+                                        || scrcpy::focus_app_window("AyuGram");
+                                }
+                            }
+                            if !focused {
+                                let _ = scrcpy_ctrl.show_existing();
+                                app_tray.set_scrcpy_state(scrcpy_ctrl.tray_state());
+                            }
                         }
                     }
                     _ => {}
