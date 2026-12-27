@@ -32,8 +32,8 @@ Get the latest installer from [Releases](https://github.com/fantasy467/md3-notif
 
 | Edition | Installer | Description |
 | --- | --- | --- |
-| Full | `MD3Notify-Rust-Full-Setup-v2.6.0.exe` | Bundles the latest official scrcpy portable win64 build and Syncthing windows-amd64; ready out of the box |
-| Slim | `MD3Notify-Rust-Slim-Setup-v2.6.0.exe` | No bundled third-party tools; auto-detects local scrcpy / Syncthing or lets you set paths in Settings |
+| Full | `MD3Notify-Rust-Full-Setup-v2.6.1.exe` | Bundles the latest official scrcpy portable win64 build and Syncthing windows-amd64; ready out of the box |
+| Slim | `MD3Notify-Rust-Slim-Setup-v2.6.1.exe` | No bundled third-party tools; auto-detects local scrcpy / Syncthing or lets you set paths in Settings |
 
 - Installs to `%LOCALAPPDATA%\MD3Notify` by default, no administrator rights required.
 - Both editions share the same AppId and install directory, so you can upgrade or switch in place. Installing Slim over Full removes bundled scrcpy / Syncthing.
@@ -146,7 +146,7 @@ Stored next to `md3-notify.exe` (default `%LOCALAPPDATA%\MD3Notify`):
 
 - Windows + Rust stable: `cargo build --release --locked` → `target\release\md3-notify.exe`.
 - Cross-check on other OS: `cargo check --offline --target x86_64-pc-windows-gnu` (must stay warning-free).
-- CI: `.github/workflows/build-rust.yml` builds on pushes; `.github/workflows/release-installer.yml` builds Full + Slim installers, checksums and a public GitHub Release when a `v*` tag matching `Cargo.toml` is pushed (e.g. `v2.6.0`).
+- CI: `.github/workflows/build-rust.yml` builds on pushes; `.github/workflows/release-installer.yml` builds Full + Slim installers, checksums and a public GitHub Release when a `v*` tag matching `Cargo.toml` is pushed (e.g. `v2.6.1`).
 
 ## FAQ
 

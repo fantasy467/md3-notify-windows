@@ -34,8 +34,8 @@
 
 | 版本 | 安装包文件名 | 说明 |
 | --- | --- | --- |
-| 完整版 Full | `MD3Notify-Rust-Full-Setup-v2.6.0.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
-| 精简版 Slim | `MD3Notify-Rust-Slim-Setup-v2.6.0.exe` | 不附带第三方工具；自动查找本机 scrcpy / Syncthing，也可在设置里手动指定路径 |
+| 完整版 Full | `MD3Notify-Rust-Full-Setup-v2.6.1.exe` | 集成构建时最新官方 scrcpy（win64 便携版）与 Syncthing（windows-amd64），安装即用 |
+| 精简版 Slim | `MD3Notify-Rust-Slim-Setup-v2.6.1.exe` | 不附带第三方工具；自动查找本机 scrcpy / Syncthing，也可在设置里手动指定路径 |
 
 - 默认安装到 `%LOCALAPPDATA%\MD3Notify`，无需管理员权限，简体中文安装向导。
 - 两个版本共用 AppId 与安装目录，可直接覆盖升级或互相切换；从完整版换装精简版时自动清理内置的 scrcpy 与 Syncthing。
@@ -173,7 +173,7 @@
 - 无 Windows 环境交叉检查：`cargo check --offline --target x86_64-pc-windows-gnu`（要求 0 警告）。
 - Slint 界面位于 `ui/`，主题 Token 与组件位于 `ui/theme/`、`ui/components/`；默认仅编入 femtovg 渲染器。
 - `.github/workflows/build-rust.yml`：推送 `feat/rust-rewrite` 时构建并上传 Artifact。
-- `.github/workflows/release-installer.yml`：推送与 `Cargo.toml` 版本一致的 `v*` 标签（如 `v2.6.0`）自动拉取最新 scrcpy / Syncthing，生成 Full 与 Slim 双安装包、`SHA256SUMS.txt` 与发布说明并发布公开 Release。
+- `.github/workflows/release-installer.yml`：推送与 `Cargo.toml` 版本一致的 `v*` 标签（如 `v2.6.1`）自动拉取最新 scrcpy / Syncthing，生成 Full 与 Slim 双安装包、`SHA256SUMS.txt` 与发布说明并发布公开 Release。
 - 更细的历史开发记录与早期架构笔记见 [README.rust.md](README.rust.md)。
 
 ## 常见问题
