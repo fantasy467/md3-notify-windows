@@ -745,14 +745,14 @@ unsafe extern "system" fn click_through_subclass_proc(
 #[cfg(windows)]
 fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: bool) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{COLORREF, HWND};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
-        HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
-        SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TRANSPARENT,
+        GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     let window_handle = handle.window().window_handle();
@@ -777,11 +777,10 @@ fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: boo
                     | WS_EX_TOOLWINDOW.0 as isize
                     | WS_EX_NOACTIVATE.0 as isize;
                 if click_through {
-                    // 只叠加 WS_EX_TRANSPARENT（鼠标消息穿透），绝不加 WS_EX_LAYERED：
-                    // Slint femtovg 使用 OpenGL + DWM 透明表面，追加 WS_EX_LAYERED 会让窗口整体不可见。
-                    // 实测不可见根因即为此前同时设置了 WS_EX_LAYERED；点击穿透另由 WM_NCHITTEST 返回
-                    // HTTRANSPARENT 的官方窗口子类化双保险。
-                    new_style |= WS_EX_TRANSPARENT.0 as isize;
+                    // 跨进程穿透必须同时具备 WS_EX_LAYERED | WS_EX_TRANSPARENT；
+                    // 且设置 WS_EX_LAYERED 后必须调用 SetLayeredWindowAttributes(alpha=255)，
+                    // 否则 Slint femtovg + OpenGL 的透明窗口会整体不可见（已实机验证）。
+                    new_style |= (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
                 }
                 let style_ok = old == new_style;
                 // 仅当 owner 或工具窗口/不激活样式缺失（含被 winit 冲掉）时才隐藏并重建任务栏归属；
@@ -806,6 +805,10 @@ fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: boo
                             let _ = taskbar.DeleteTab(hwnd);
                         }
                     }
+                }
+                // 5.5 穿透窗口：显式设置分层窗口 alpha=255，保持 OpenGL 透明表面正常显示
+                if click_through {
+                    let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
                 }
                 // 6. 始终以 HWND_TOPMOST 置顶并让扩展样式生效（不移动、不改尺寸、不激活）
                 let _ = SetWindowPos(
