@@ -20,6 +20,8 @@ pub struct ScrcpyWindowPosition {
 pub struct SourceNotifyRule {
     pub display_ms: u64,
     pub sound_enabled: bool,
+    /// 音效预设：default / system_notify / system_message / system_email / chime / warning / error / mute
+    pub sound_preset: String,
 }
 
 impl Default for SourceNotifyRule {
@@ -27,7 +29,36 @@ impl Default for SourceNotifyRule {
         Self {
             display_ms: 3000,
             sound_enabled: true,
+            sound_preset: "default".to_string(),
         }
+    }
+}
+
+impl SourceNotifyRule {
+    /// 有效音效 ID：静音关闭时忽略预设；旧配置只有 SoundEnabled 时启用即 default
+    pub fn sound_preset_id(&self) -> &str {
+        if !self.sound_enabled {
+            return "mute";
+        }
+        let preset = self.sound_preset.trim();
+        if preset.is_empty() || preset == "mute" {
+            "default"
+        } else {
+            preset
+        }
+    }
+}
+
+/// 归一化音效预设，保证旧布尔开关与新预设字段一致
+pub fn normalize_sound_preset(preset: Option<&str>, enabled: bool) -> String {
+    if !enabled {
+        return "mute".to_string();
+    }
+    let p = preset.unwrap_or("default").trim();
+    if p.is_empty() || p == "mute" {
+        "default".to_string()
+    } else {
+        p.to_string()
     }
 }
 
@@ -61,6 +92,10 @@ pub struct AppConfig {
     pub shadow_margin_px: i32,
     pub notif_sound_enabled: bool,
     pub clip_sound_enabled: bool,
+    /// 其它通知 / 剪贴板通知 / 文件夹通知的音效预设（None = default；兼容旧 NotifSoundEnabled/ClipSoundEnabled）
+    pub notif_sound_preset: Option<String>,
+    pub clip_sound_preset: Option<String>,
+    pub folder_sound_preset: Option<String>,
     pub notif_sound_file: String,
     /// 托盘「通知开关 ▸」实时开关（无需重启，写入配置持久化）
     pub pause_clipboard_notifications: bool,
@@ -143,14 +178,33 @@ impl AppConfig {
         SourceNotifyRule {
             display_ms: self.notif_display_ms,
             sound_enabled: self.notif_sound_enabled,
+            sound_preset: normalize_sound_preset(
+                self.notif_sound_preset.as_deref(),
+                self.notif_sound_enabled,
+            ),
         }
     }
 
-    /// 文件夹监控规则；旧配置未单独设置时继承其它通知默认规则
+    /// 剪贴板通知有效音效预设
+    pub fn clip_sound_preset_id(&self) -> String {
+        normalize_sound_preset(self.clip_sound_preset.as_deref(), self.clip_sound_enabled)
+    }
+
+    /// 文件夹监控规则；旧配置未单独设置时继承其它通知默认规则（包括音效预设）
     pub fn folder_source_notify_rule(&self) -> SourceNotifyRule {
+        let enabled = self.folder_sound_enabled.unwrap_or(self.notif_sound_enabled);
+        let preset = match self.folder_sound_preset.as_deref() {
+            Some(p) => normalize_sound_preset(Some(p), enabled),
+            None if self.folder_sound_enabled.is_none() => normalize_sound_preset(
+                self.notif_sound_preset.as_deref(),
+                enabled,
+            ),
+            None => normalize_sound_preset(Some("default"), enabled),
+        };
         SourceNotifyRule {
             display_ms: self.folder_display_ms.unwrap_or(self.notif_display_ms),
-            sound_enabled: self.folder_sound_enabled.unwrap_or(self.notif_sound_enabled),
+            sound_enabled: enabled,
+            sound_preset: preset,
         }
     }
 
@@ -185,7 +239,11 @@ impl AppConfig {
     pub fn app_source_notify_rule_by_key(&self, rule_key: &str) -> SourceNotifyRule {
         self.source_notify_rules
             .get(rule_key)
-            .cloned()
+            .map(|r| SourceNotifyRule {
+                display_ms: r.display_ms,
+                sound_enabled: r.sound_enabled,
+                sound_preset: r.sound_preset_id().to_string(),
+            })
             .unwrap_or_else(|| self.default_source_notify_rule())
     }
 }
@@ -212,6 +270,9 @@ impl Default for AppConfig {
             shadow_margin_px: 12,
             notif_sound_enabled: true,
             clip_sound_enabled: false,
+            notif_sound_preset: None,
+            clip_sound_preset: None,
+            folder_sound_preset: None,
             notif_sound_file: "pixel_warm_soft.wav".to_string(),
             pause_clipboard_notifications: false,
             pause_other_notifications: false,
@@ -330,11 +391,11 @@ mod tests {
         cfg.folder_sound_enabled = Some(false);
         cfg.source_notify_rules.insert(
             "kdeconnect".into(),
-            SourceNotifyRule { display_ms: 2200, sound_enabled: false },
+            SourceNotifyRule { display_ms: 2200, sound_enabled: false, sound_preset: "system_notify".into() },
         );
         cfg.source_notify_rules.insert(
             "telegram".into(),
-            SourceNotifyRule { display_ms: 3600, sound_enabled: true },
+            SourceNotifyRule { display_ms: 3600, sound_enabled: true, sound_preset: "chime".into() },
         );
         let kde = cfg.resolve_app_source_notify_rule("KDE Connect");
         assert_eq!((kde.display_ms, kde.sound_enabled), (2200, false));
@@ -344,5 +405,11 @@ mod tests {
         assert_eq!(ayu, cfg.default_source_notify_rule());
         let folder = cfg.folder_source_notify_rule();
         assert_eq!((folder.display_ms, folder.sound_enabled), (4200, false));
+        assert_eq!(kde.sound_preset_id(), "system_notify");
+        assert_eq!(tg.sound_preset_id(), "chime");
+        let mut legacy_mute = AppConfig::default();
+        legacy_mute.notif_sound_enabled = false;
+        legacy_mute.notif_sound_preset = Some("chime".into());
+        assert_eq!(legacy_mute.default_source_notify_rule().sound_preset_id(), "mute");
     }
 }

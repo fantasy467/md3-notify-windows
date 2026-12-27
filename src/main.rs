@@ -2844,14 +2844,58 @@ fn play_alert_sound(sound_file: &str, base_dir: &std::path::Path) {
     let _ = unsafe { MessageBeep(MB_OK) };
 }
 
+#[cfg(windows)]
+fn play_windows_media_or_beep(file_name: &str, fallback_beep: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE) {
+    use windows::core::HSTRING;
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+
+    let media_dir = std::env::var_os("WINDIR")
+        .or_else(|| std::env::var_os("SystemRoot"))
+        .map(std::path::PathBuf::from)
+        .map(|p| p.join("Media"));
+    if let Some(dir) = media_dir {
+        let path = dir.join(file_name);
+        if path.is_file() {
+            let wide = HSTRING::from(path.as_os_str().to_string_lossy().as_ref());
+            let ok = unsafe {
+                PlaySoundW(&wide, None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT)
+            };
+            if ok.as_bool() {
+                return;
+            }
+        }
+    }
+    let _ = unsafe { MessageBeep(fallback_beep) };
+}
+
+/// 按分来源音效预设播放：default=默认提示音文件；mute=静音；其余使用 Windows 内置 Media 音效（缺失回退系统蜂鸣）。
+#[cfg(windows)]
+fn play_alert_preset(preset: &str, default_file: &str, base_dir: &std::path::Path) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MB_ICONASTERISK, MB_ICONEXCLAMATION, MB_ICONHAND, MB_OK,
+    };
+    match preset {
+        "mute" => {}
+        "system_notify" => play_windows_media_or_beep("Windows Notify System Generic.wav", MB_ICONASTERISK),
+        "system_message" => play_windows_media_or_beep("Windows Notify Messaging.wav", MB_ICONASTERISK),
+        "system_email" => play_windows_media_or_beep("Windows Notify Email.wav", MB_ICONASTERISK),
+        "chime" => play_windows_media_or_beep("chimes.wav", MB_OK),
+        "warning" => play_windows_media_or_beep("Windows Exclamation.wav", MB_ICONEXCLAMATION),
+        "error" => play_windows_media_or_beep("Windows Critical Stop.wav", MB_ICONHAND),
+        _ => play_alert_sound(default_file, base_dir),
+    }
+}
+
 #[cfg(not(windows))]
-fn play_alert_sound(_sound_file: &str, _base_dir: &std::path::Path) {}
+fn play_alert_preset(_preset: &str, _default_file: &str, _base_dir: &std::path::Path) {}
 
 // ───────────────────────── 通知 / 发送动画预览（托盘与设置页统一） ─────────────────────────
 
 fn preview_other_notification(toasts: &Rc<ToastManager>, base_dir: &Path, cfg: &AppConfig) {
-    if cfg.notif_sound_enabled && !cfg.mute_notification_sounds {
-        play_alert_sound(&cfg.notif_sound_file, base_dir);
+    let rule = cfg.default_source_notify_rule();
+    if rule.sound_enabled && !cfg.mute_notification_sounds {
+        play_alert_preset(rule.sound_preset_id(), &cfg.notif_sound_file, base_dir);
     }
     toasts.show(
         "预览普通通知",
@@ -4017,11 +4061,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if suppressed {
                         continue;
                     }
-                    let (preview, sound_enabled, sound_file, display_ms, paused) = {
+                    let (preview, sound_enabled, sound_preset, sound_file, display_ms, paused) = {
                         let cfg_now = poll_cfg.borrow();
                         (
                             preview_text(&text, 120),
                             cfg_now.clip_sound_enabled && !cfg_now.mute_notification_sounds,
+                            cfg_now.clip_sound_preset_id(),
                             cfg_now.notif_sound_file.clone(),
                             cfg_now.clip_display_ms,
                             cfg_now.pause_clipboard_notifications,
@@ -4040,7 +4085,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                     refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
                     if sound_enabled {
-                        play_alert_sound(&sound_file, &poll_base_dir);
+                        play_alert_preset(&sound_preset, &sound_file, &poll_base_dir);
                     }
                     poll_toasts.show_actionable(
                         "剪贴板已更新",
@@ -4067,11 +4112,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             ev.body.clone()
                         };
-                        let (sound_enabled, sound_file, display_ms, paused) = {
+                        let (sound_enabled, sound_preset, sound_file, display_ms, paused) = {
                             let cfg_now = poll_cfg.borrow();
                             let rule = cfg_now.resolve_app_source_notify_rule(&ev.app);
                             (
                                 rule.sound_enabled && !cfg_now.mute_notification_sounds,
+                                rule.sound_preset_id().to_string(),
                                 cfg_now.notif_sound_file.clone(),
                                 rule.display_ms.max(300),
                                 cfg_now.pause_other_notifications,
@@ -4090,7 +4136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         );
                         refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
                         if sound_enabled {
-                            play_alert_sound(&sound_file, &poll_base_dir);
+                            play_alert_preset(&sound_preset, &sound_file, &poll_base_dir);
                         }
                         let body = if preview.is_empty() { &ev.app } else { &preview };
                         poll_toasts.show_actionable(
@@ -4152,13 +4198,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .to_string();
-                    let (display_ms, paused, sound_enabled, sound_file) = {
+                    let (display_ms, paused, sound_enabled, sound_preset, sound_file) = {
                         let cfg_now = poll_cfg.borrow();
                         let rule = cfg_now.folder_source_notify_rule();
                         (
                             rule.display_ms.max(300),
                             cfg_now.pause_other_notifications,
                             rule.sound_enabled && !cfg_now.mute_notification_sounds,
+                            rule.sound_preset_id().to_string(),
                             cfg_now.notif_sound_file.clone(),
                         )
                     };
@@ -4175,7 +4222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                     refresh_open_history(&poll_history_window, &poll_history, &poll_history_view);
                     if sound_enabled {
-                        play_alert_sound(&sound_file, &poll_base_dir);
+                        play_alert_preset(&sound_preset, &sound_file, &poll_base_dir);
                     }
                     let path_string = path.to_string_lossy().to_string();
                     poll_toasts.show_actionable(

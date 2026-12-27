@@ -292,15 +292,15 @@ component NotifyRuleRow inherits Rectangle {
         }
         FieldInput {
             horizontal-stretch: 0;
-            width: 104px;
+            width: 100px;
             text <=> root.duration-text;
-            placeholder: "3000";
-            suffix: "ms";
+            placeholder: "3";
+            suffix: "秒";
         }
         FieldSelect {
             horizontal-stretch: 0;
             width: 116px;
-            options: ["默认音效", "静音"];
+            options: ["默认音效", "系统通知", "消息提示", "邮件提示", "清脆提示", "警告提示", "错误提示", "静音"];
             current-index <=> root.sound-index;
         }
     }
@@ -1133,8 +1133,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> corner-radius-text: "12";
     in-out property <string> top-offset-text: "16";
     in-out property <string> edge-offset-text: "16";
-    in-out property <string> clip-display-ms-text: "1500";
-    in-out property <string> notif-display-ms-text: "3000";
+    in-out property <string> clip-display-ms-text: "1.5";
+    in-out property <string> notif-display-ms-text: "3";
     in-out property <string> max-stacked-text: "5";
     in-out property <string> toast-gap-text: "8";
     in-out property <string> history-max-items-text: "50";
@@ -1145,15 +1145,15 @@ export component SettingsWindow inherits Window {
     // 分来源通知：停留时长文本（ms）与音效索引（0=默认音效，1=静音）
     in-out property <int> notif-sound-index: 0;
     in-out property <int> clip-sound-index: 1;
-    in-out property <string> folder-display-ms-text: "3000";
+    in-out property <string> folder-display-ms-text: "3";
     in-out property <int> folder-sound-index: 0;
-    in-out property <string> kde-display-ms-text: "3000";
+    in-out property <string> kde-display-ms-text: "3";
     in-out property <int> kde-sound-index: 0;
-    in-out property <string> telegram-display-ms-text: "3000";
+    in-out property <string> telegram-display-ms-text: "3";
     in-out property <int> telegram-sound-index: 0;
-    in-out property <string> ayu-display-ms-text: "3000";
+    in-out property <string> ayu-display-ms-text: "3";
     in-out property <int> ayu-sound-index: 0;
-    in-out property <string> synctrayzor-display-ms-text: "3000";
+    in-out property <string> synctrayzor-display-ms-text: "3";
     in-out property <int> synctrayzor-sound-index: 0;
 
     // ── 应用与跳转 ─────────────────────────────────────────────────────────
@@ -1183,8 +1183,8 @@ export component SettingsWindow inherits Window {
     // ── KDE Connect ────────────────────────────────────────────────────────
     in-out property <string> device-id: "";
     in-out property <string> device-label: "My Phone";
-    in-out property <string> send-success-ms-text: "2600";
-    in-out property <string> send-failure-ms-text: "6000";
+    in-out property <string> send-success-ms-text: "2.6";
+    in-out property <string> send-failure-ms-text: "6";
     in-out property <bool> send-show-progress-card: true;
     in-out property <bool> send-pin-progress-bottom: true;
     in-out property <bool> send-sound-enabled: true;
@@ -2567,12 +2567,12 @@ export component SettingsWindow inherits Window {
                                 CompactFieldCell {
                                     title: "发送成功停留时长";
                                     subtitle: "SendSuccessMs";
-                                    FieldInput { text <=> root.send-success-ms-text; placeholder: "2600"; suffix: "ms"; }
+                                    FieldInput { text <=> root.send-success-ms-text; placeholder: "2.6"; suffix: "秒"; }
                                 }
                                 CompactFieldCell {
                                     title: "发送失败停留时长";
-                                    subtitle: "默认 6000ms";
-                                    FieldInput { text <=> root.send-failure-ms-text; placeholder: "6000"; suffix: "ms"; }
+                                    subtitle: "默认 6 秒";
+                                    FieldInput { text <=> root.send-failure-ms-text; placeholder: "6"; suffix: "秒"; }
                                 }
                             }
                             HorizontalLayout {

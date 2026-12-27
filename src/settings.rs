@@ -69,6 +69,64 @@ fn parse_i32_or(text: &str, fallback: i32, min: i32) -> i32 {
     }
 }
 
+const SOUND_MODES: [&str; 8] = [
+    "default",
+    "system_notify",
+    "system_message",
+    "system_email",
+    "chime",
+    "warning",
+    "error",
+    "mute",
+];
+
+fn sound_index_of(enabled: bool, preset: &str) -> i32 {
+    if !enabled || preset == "mute" {
+        return 7;
+    }
+    match preset {
+        "system_notify" => 1,
+        "system_message" => 2,
+        "system_email" => 3,
+        "chime" => 4,
+        "warning" => 5,
+        "error" => 6,
+        _ => 0,
+    }
+}
+
+fn sound_mode_at(index: i32) -> &'static str {
+    option_at(&SOUND_MODES, index)
+}
+
+/// 配置统一以毫秒存储；设置界面统一显示为秒（支持 2.6 这类小数，最多保留 2 位）。
+fn format_ms_as_seconds(ms: u64) -> String {
+    let mut s = format!("{:.2}", ms as f64 / 1000.0);
+    while s.ends_with('0') {
+        s.pop();
+    }
+    if s.ends_with('.') {
+        s.pop();
+    }
+    if s.is_empty() {
+        "0".to_string()
+    } else {
+        s
+    }
+}
+
+/// 设置界面输入的秒 → 配置毫秒；非法输入回退原值，低于下限钳制到下限。
+fn parse_seconds_to_ms(text: &str, fallback_ms: u64, min_ms: u64) -> u64 {
+    let normalized = text.trim().replace(',', ".");
+    match normalized.parse::<f64>() {
+        Ok(v) if v.is_finite() && v >= 0.0 => {
+            let ms = (v * 1000.0).round() as u64;
+            ms.max(min_ms)
+        }
+        _ => fallback_ms,
+    }
+}
+
 fn normalize_app_key(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -249,32 +307,42 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_corner_radius_text(cfg.corner_radius.to_string().into());
     window.set_top_offset_text(cfg.top_offset_px.to_string().into());
     window.set_edge_offset_text(cfg.edge_offset_px.to_string().into());
-    window.set_clip_display_ms_text(cfg.clip_display_ms.to_string().into());
-    window.set_notif_display_ms_text(cfg.notif_display_ms.to_string().into());
+    window.set_clip_display_ms_text(format_ms_as_seconds(cfg.clip_display_ms).into());
+    window.set_notif_display_ms_text(format_ms_as_seconds(cfg.notif_display_ms).into());
     window.set_max_stacked_text(cfg.max_stacked_toasts.clamp(1, 8).to_string().into());
     window.set_toast_gap_text(cfg.toast_gap_px.to_string().into());
     window.set_history_max_items_text(cfg.history_max_items.to_string().into());
     window.set_replace_same_key_toast(cfg.replace_same_key_toast);
     window.set_pin_sticky_toast_bottom(cfg.pin_sticky_toast_bottom);
     window.set_disable_animations(cfg.disable_animations);
-    window.set_notif_sound_index(if cfg.notif_sound_enabled { 0 } else { 1 });
-    window.set_clip_sound_index(if cfg.clip_sound_enabled { 0 } else { 1 });
+    let default_rule = cfg.default_source_notify_rule();
+    window.set_notif_sound_index(sound_index_of(
+        default_rule.sound_enabled,
+        default_rule.sound_preset_id(),
+    ));
+    window.set_clip_sound_index(sound_index_of(
+        cfg.clip_sound_enabled,
+        &cfg.clip_sound_preset_id(),
+    ));
     window.set_notif_sound_file(SharedString::from(cfg.notif_sound_file.as_str()));
     let folder_rule = cfg.folder_source_notify_rule();
-    window.set_folder_display_ms_text(folder_rule.display_ms.to_string().into());
-    window.set_folder_sound_index(if folder_rule.sound_enabled { 0 } else { 1 });
+    window.set_folder_display_ms_text(format_ms_as_seconds(folder_rule.display_ms).into());
+    window.set_folder_sound_index(sound_index_of(
+        folder_rule.sound_enabled,
+        folder_rule.sound_preset_id(),
+    ));
     let kde_rule = cfg.app_source_notify_rule_by_key("kdeconnect");
-    window.set_kde_display_ms_text(kde_rule.display_ms.to_string().into());
-    window.set_kde_sound_index(if kde_rule.sound_enabled { 0 } else { 1 });
+    window.set_kde_display_ms_text(format_ms_as_seconds(kde_rule.display_ms).into());
+    window.set_kde_sound_index(sound_index_of(kde_rule.sound_enabled, kde_rule.sound_preset_id()));
     let tg_rule = cfg.app_source_notify_rule_by_key("telegram");
-    window.set_telegram_display_ms_text(tg_rule.display_ms.to_string().into());
-    window.set_telegram_sound_index(if tg_rule.sound_enabled { 0 } else { 1 });
+    window.set_telegram_display_ms_text(format_ms_as_seconds(tg_rule.display_ms).into());
+    window.set_telegram_sound_index(sound_index_of(tg_rule.sound_enabled, tg_rule.sound_preset_id()));
     let ayu_rule = cfg.app_source_notify_rule_by_key("ayugram");
-    window.set_ayu_display_ms_text(ayu_rule.display_ms.to_string().into());
-    window.set_ayu_sound_index(if ayu_rule.sound_enabled { 0 } else { 1 });
+    window.set_ayu_display_ms_text(format_ms_as_seconds(ayu_rule.display_ms).into());
+    window.set_ayu_sound_index(sound_index_of(ayu_rule.sound_enabled, ayu_rule.sound_preset_id()));
     let sync_rule = cfg.app_source_notify_rule_by_key("synctrayzor");
-    window.set_synctrayzor_display_ms_text(sync_rule.display_ms.to_string().into());
-    window.set_synctrayzor_sound_index(if sync_rule.sound_enabled { 0 } else { 1 });
+    window.set_synctrayzor_display_ms_text(format_ms_as_seconds(sync_rule.display_ms).into());
+    window.set_synctrayzor_sound_index(sound_index_of(sync_rule.sound_enabled, sync_rule.sound_preset_id()));
 
     let kde = cfg.watched_apps.iter().any(|a| matches_known(a, &["kdeconnect"]));
     let tg = cfg.watched_apps.iter().any(|a| matches_known(a, &["telegram"]));
@@ -334,8 +402,8 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
 
     window.set_device_id(SharedString::from(cfg.device_id.as_str()));
     window.set_device_label(SharedString::from(cfg.device_label.as_str()));
-    window.set_send_success_ms_text(cfg.send_success_ms.to_string().into());
-    window.set_send_failure_ms_text(cfg.send_failure_ms.to_string().into());
+    window.set_send_success_ms_text(format_ms_as_seconds(cfg.send_success_ms).into());
+    window.set_send_failure_ms_text(format_ms_as_seconds(cfg.send_failure_ms).into());
     window.set_send_show_progress_card(cfg.send_show_progress_card);
     window.set_send_pin_progress_bottom(cfg.send_pin_progress_bottom);
     window.set_send_sound_enabled(cfg.send_sound_enabled);
@@ -482,8 +550,8 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.corner_radius = parse_i32_or(&text(window.get_corner_radius_text()), base.corner_radius, 0);
     cfg.top_offset_px = parse_i32_or(&text(window.get_top_offset_text()), base.top_offset_px, 0);
     cfg.edge_offset_px = parse_i32_or(&text(window.get_edge_offset_text()), base.edge_offset_px, 0);
-    cfg.clip_display_ms = parse_u64_or(&text(window.get_clip_display_ms_text()), base.clip_display_ms, 300);
-    cfg.notif_display_ms = parse_u64_or(&text(window.get_notif_display_ms_text()), base.notif_display_ms, 300);
+    cfg.clip_display_ms = parse_seconds_to_ms(&text(window.get_clip_display_ms_text()), base.clip_display_ms, 300);
+    cfg.notif_display_ms = parse_seconds_to_ms(&text(window.get_notif_display_ms_text()), base.notif_display_ms, 300);
     cfg.max_stacked_toasts = parse_u64_or(
         &text(window.get_max_stacked_text()),
         base.max_stacked_toasts as u64,
@@ -499,15 +567,21 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.replace_same_key_toast = window.get_replace_same_key_toast();
     cfg.pin_sticky_toast_bottom = window.get_pin_sticky_toast_bottom();
     cfg.disable_animations = window.get_disable_animations();
-    cfg.notif_sound_enabled = window.get_notif_sound_index() == 0;
-    cfg.clip_sound_enabled = window.get_clip_sound_index() == 0;
+    let notif_mode = sound_mode_at(window.get_notif_sound_index());
+    cfg.notif_sound_enabled = notif_mode != "mute";
+    cfg.notif_sound_preset = Some(notif_mode.to_string());
+    let clip_mode = sound_mode_at(window.get_clip_sound_index());
+    cfg.clip_sound_enabled = clip_mode != "mute";
+    cfg.clip_sound_preset = Some(clip_mode.to_string());
     cfg.notif_sound_file = text(window.get_notif_sound_file()).trim().to_string();
-    cfg.folder_display_ms = Some(parse_u64_or(
+    cfg.folder_display_ms = Some(parse_seconds_to_ms(
         &text(window.get_folder_display_ms_text()),
         cfg.notif_display_ms,
         300,
     ));
-    cfg.folder_sound_enabled = Some(window.get_folder_sound_index() == 0);
+    let folder_mode = sound_mode_at(window.get_folder_sound_index());
+    cfg.folder_sound_enabled = Some(folder_mode != "mute");
+    cfg.folder_sound_preset = Some(folder_mode.to_string());
     let mut rules = cfg.source_notify_rules.clone();
     let app_rules = [
         (
@@ -531,13 +605,15 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
             window.get_synctrayzor_sound_index(),
         ),
     ];
-    for (key, ms_text, sound_index) in app_rules {
+    for (key, sec_text, sound_index) in app_rules {
         let existing = rules.get(key).cloned().unwrap_or_default();
+        let mode = sound_mode_at(sound_index);
         rules.insert(
             key.to_string(),
             SourceNotifyRule {
-                display_ms: parse_u64_or(&ms_text, existing.display_ms, 300),
-                sound_enabled: sound_index == 0,
+                display_ms: parse_seconds_to_ms(&sec_text, existing.display_ms, 300),
+                sound_enabled: mode != "mute",
+                sound_preset: mode.to_string(),
             },
         );
     }
@@ -600,8 +676,8 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     } else {
         label
     };
-    cfg.send_success_ms = parse_u64_or(&text(window.get_send_success_ms_text()), base.send_success_ms, 300);
-    cfg.send_failure_ms = parse_u64_or(&text(window.get_send_failure_ms_text()), base.send_failure_ms, 300);
+    cfg.send_success_ms = parse_seconds_to_ms(&text(window.get_send_success_ms_text()), base.send_success_ms, 300);
+    cfg.send_failure_ms = parse_seconds_to_ms(&text(window.get_send_failure_ms_text()), base.send_failure_ms, 300);
     cfg.send_show_progress_card = window.get_send_show_progress_card();
     cfg.send_pin_progress_bottom = window.get_send_pin_progress_bottom();
     cfg.send_sound_enabled = window.get_send_sound_enabled();
