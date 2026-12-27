@@ -1,7 +1,7 @@
 //! 6 标签页 MD3 设置窗口的配置 ↔ Slint 字段映射。
 //! 窗口本身只在点击托盘「设置」时由 `main.rs` 按需创建，本模块不持有任何 UI 实例。
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, SourceNotifyRule};
 use crate::scrcpy::ScrcpyArgsState;
 use crate::theme_presets;
 use crate::send_to_phone;
@@ -257,9 +257,24 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_replace_same_key_toast(cfg.replace_same_key_toast);
     window.set_pin_sticky_toast_bottom(cfg.pin_sticky_toast_bottom);
     window.set_disable_animations(cfg.disable_animations);
-    window.set_notif_sound_enabled(cfg.notif_sound_enabled);
-    window.set_clip_sound_enabled(cfg.clip_sound_enabled);
+    window.set_notif_sound_index(if cfg.notif_sound_enabled { 0 } else { 1 });
+    window.set_clip_sound_index(if cfg.clip_sound_enabled { 0 } else { 1 });
     window.set_notif_sound_file(SharedString::from(cfg.notif_sound_file.as_str()));
+    let folder_rule = cfg.folder_source_notify_rule();
+    window.set_folder_display_ms_text(folder_rule.display_ms.to_string().into());
+    window.set_folder_sound_index(if folder_rule.sound_enabled { 0 } else { 1 });
+    let kde_rule = cfg.app_source_notify_rule_by_key("kdeconnect");
+    window.set_kde_display_ms_text(kde_rule.display_ms.to_string().into());
+    window.set_kde_sound_index(if kde_rule.sound_enabled { 0 } else { 1 });
+    let tg_rule = cfg.app_source_notify_rule_by_key("telegram");
+    window.set_telegram_display_ms_text(tg_rule.display_ms.to_string().into());
+    window.set_telegram_sound_index(if tg_rule.sound_enabled { 0 } else { 1 });
+    let ayu_rule = cfg.app_source_notify_rule_by_key("ayugram");
+    window.set_ayu_display_ms_text(ayu_rule.display_ms.to_string().into());
+    window.set_ayu_sound_index(if ayu_rule.sound_enabled { 0 } else { 1 });
+    let sync_rule = cfg.app_source_notify_rule_by_key("synctrayzor");
+    window.set_synctrayzor_display_ms_text(sync_rule.display_ms.to_string().into());
+    window.set_synctrayzor_sound_index(if sync_rule.sound_enabled { 0 } else { 1 });
 
     let kde = cfg.watched_apps.iter().any(|a| matches_known(a, &["kdeconnect"]));
     let tg = cfg.watched_apps.iter().any(|a| matches_known(a, &["telegram"]));
@@ -484,9 +499,49 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.replace_same_key_toast = window.get_replace_same_key_toast();
     cfg.pin_sticky_toast_bottom = window.get_pin_sticky_toast_bottom();
     cfg.disable_animations = window.get_disable_animations();
-    cfg.notif_sound_enabled = window.get_notif_sound_enabled();
-    cfg.clip_sound_enabled = window.get_clip_sound_enabled();
+    cfg.notif_sound_enabled = window.get_notif_sound_index() == 0;
+    cfg.clip_sound_enabled = window.get_clip_sound_index() == 0;
     cfg.notif_sound_file = text(window.get_notif_sound_file()).trim().to_string();
+    cfg.folder_display_ms = Some(parse_u64_or(
+        &text(window.get_folder_display_ms_text()),
+        cfg.notif_display_ms,
+        300,
+    ));
+    cfg.folder_sound_enabled = Some(window.get_folder_sound_index() == 0);
+    let mut rules = cfg.source_notify_rules.clone();
+    let app_rules = [
+        (
+            "kdeconnect",
+            text(window.get_kde_display_ms_text()),
+            window.get_kde_sound_index(),
+        ),
+        (
+            "telegram",
+            text(window.get_telegram_display_ms_text()),
+            window.get_telegram_sound_index(),
+        ),
+        (
+            "ayugram",
+            text(window.get_ayu_display_ms_text()),
+            window.get_ayu_sound_index(),
+        ),
+        (
+            "synctrayzor",
+            text(window.get_synctrayzor_display_ms_text()),
+            window.get_synctrayzor_sound_index(),
+        ),
+    ];
+    for (key, ms_text, sound_index) in app_rules {
+        let existing = rules.get(key).cloned().unwrap_or_default();
+        rules.insert(
+            key.to_string(),
+            SourceNotifyRule {
+                display_ms: parse_u64_or(&ms_text, existing.display_ms, 300),
+                sound_enabled: sound_index == 0,
+            },
+        );
+    }
+    cfg.source_notify_rules = rules;
 
     let mut watched: Vec<String> = Vec::new();
     if window.get_watch_app_kde() {

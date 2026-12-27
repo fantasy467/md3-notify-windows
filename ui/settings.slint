@@ -253,6 +253,59 @@ component CompactFieldCell inherits Rectangle {
     }
 }
 
+// 分来源通知规则行：项目名称 + 停留时长（ms）+ 音效模式（默认音效 / 静音）。
+component NotifyRuleRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <bool> outer-tl: false;
+    in property <bool> outer-tr: false;
+    in property <bool> outer-bl: false;
+    in property <bool> outer-br: false;
+    in-out property <string> duration-text: "3000";
+    in-out property <int> sound-index: 0;
+
+    horizontal-stretch: 1;
+    height: 44px;
+    background: Theme.card-bg;
+    border-top-left-radius: root.outer-tl ? 12px : 4px;
+    border-top-right-radius: root.outer-tr ? 12px : 4px;
+    border-bottom-left-radius: root.outer-bl ? 12px : 4px;
+    border-bottom-right-radius: root.outer-br ? 12px : 4px;
+    border-width: 0px;
+    clip: true;
+
+    HorizontalLayout {
+        x: 0px; y: 0px;
+        width: root.width;
+        height: root.height;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0px;
+            alignment: center;
+            LabelText { text: root.title; }
+            if root.subtitle != "" : SubText { text: root.subtitle; }
+        }
+        FieldInput {
+            horizontal-stretch: 0;
+            width: 104px;
+            text <=> root.duration-text;
+            placeholder: "3000";
+            suffix: "ms";
+        }
+        FieldSelect {
+            horizontal-stretch: 0;
+            width: 116px;
+            options: ["默认音效", "静音"];
+            current-index <=> root.sound-index;
+        }
+    }
+}
+
 component PathRow inherits Rectangle {
     in property <string> title;
     in property <string> subtitle: "";
@@ -1088,9 +1141,20 @@ export component SettingsWindow inherits Window {
     in-out property <bool> replace-same-key-toast: true;
     in-out property <bool> pin-sticky-toast-bottom: true;
     in-out property <bool> disable-animations: false;
-    in-out property <bool> notif-sound-enabled: true;
-    in-out property <bool> clip-sound-enabled: false;
     in-out property <string> notif-sound-file: "";
+    // 分来源通知：停留时长文本（ms）与音效索引（0=默认音效，1=静音）
+    in-out property <int> notif-sound-index: 0;
+    in-out property <int> clip-sound-index: 1;
+    in-out property <string> folder-display-ms-text: "3000";
+    in-out property <int> folder-sound-index: 0;
+    in-out property <string> kde-display-ms-text: "3000";
+    in-out property <int> kde-sound-index: 0;
+    in-out property <string> telegram-display-ms-text: "3000";
+    in-out property <int> telegram-sound-index: 0;
+    in-out property <string> ayu-display-ms-text: "3000";
+    in-out property <int> ayu-sound-index: 0;
+    in-out property <string> synctrayzor-display-ms-text: "3000";
+    in-out property <int> synctrayzor-sound-index: 0;
 
     // ── 应用与跳转 ─────────────────────────────────────────────────────────
     // 外观与主题：深浅模式 0=跟随系统 / 1=浅色 / 2=深色；主题色 0..12 对应13套内置预设
@@ -2179,37 +2243,72 @@ export component SettingsWindow inherits Window {
 
                     SettingGroup {
                         spacing: 2px;
-                        title: "停留时长与历史";
+                        title: "分来源通知（时长与音效）";
                         GroupBox {
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                CompactFieldCell { outer-tl: true; label-width: 120px;
-                                    title: "普通通知停留时长";
-                                    subtitle: "NotifDisplayMs";
-                                    FieldInput { text <=> root.notif-display-ms-text; placeholder: "3000"; suffix: "ms"; }
-                                }
-                                CompactFieldCell { outer-tr: true; label-width: 120px;
-                                    title: "剪贴板通知停留时长";
-                                    subtitle: "ClipDisplayMs";
-                                    FieldInput { text <=> root.clip-display-ms-text; placeholder: "1500"; suffix: "ms"; }
-                                }
-                            }
                             FieldRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "默认提示音文件";
+                                subtitle: "留空用系统提示音";
+                                FieldInput { text <=> root.notif-sound-file; placeholder: "pixel_warm_soft.wav"; }
+                            }
+                            NotifyRuleRow {
+                                title: "手机通知（KDE Connect）";
+                                subtitle: "KDE Connect 推送的手机通知";
+                                duration-text <=> root.kde-display-ms-text;
+                                sound-index <=> root.kde-sound-index;
+                            }
+                            NotifyRuleRow {
+                                title: "Telegram";
+                                subtitle: "WatchedApps · Telegram";
+                                duration-text <=> root.telegram-display-ms-text;
+                                sound-index <=> root.telegram-sound-index;
+                            }
+                            NotifyRuleRow {
+                                title: "AyuGram";
+                                subtitle: "WatchedApps · AyuGram";
+                                duration-text <=> root.ayu-display-ms-text;
+                                sound-index <=> root.ayu-sound-index;
+                            }
+                            NotifyRuleRow {
+                                title: "SyncTrayzor";
+                                subtitle: "WatchedApps · SyncTrayzor";
+                                duration-text <=> root.synctrayzor-display-ms-text;
+                                sound-index <=> root.synctrayzor-sound-index;
+                            }
+                            NotifyRuleRow {
+                                title: "剪贴板";
+                                subtitle: "ClipDisplayMs · 不复用其它通知";
+                                duration-text <=> root.clip-display-ms-text;
+                                sound-index <=> root.clip-sound-index;
+                            }
+                            NotifyRuleRow {
+                                title: "文件夹监控";
+                                subtitle: "WatchFolders 新增文件通知";
+                                duration-text <=> root.folder-display-ms-text;
+                                sound-index <=> root.folder-sound-index;
+                            }
+                            NotifyRuleRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "其它应用通知（默认）";
+                                subtitle: "未单独列出的 WatchedApps 通知";
+                                duration-text <=> root.notif-display-ms-text;
+                                sound-index <=> root.notif-sound-index;
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        spacing: 2px;
+                        title: "历史与快捷操作";
+                        GroupBox {
+                            FieldRow {
+                                outer-tl: true;
+                                outer-tr: true;
                                 title: "通知历史最大条数";
                                 subtitle: "HistoryMaxItems，默认 50";
                                 FieldInput { text <=> root.history-max-items-text; placeholder: "50"; suffix: "条"; }
-                            }
-                            FieldRow {
-                                title: "提示音文件";
-                                subtitle: "留空用系统默认提示音";
-                                FieldInput { text <=> root.notif-sound-file; placeholder: "pixel_warm_soft.wav"; }
-                            }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                SwitchCell { title: "其它通知播放提示音"; subtitle: "受全局静音约束"; checked <=> root.notif-sound-enabled; }
-                                SwitchCell { title: "剪贴板更新提示音"; subtitle: "受全局静音约束"; checked <=> root.clip-sound-enabled; }
                             }
                             ActionRow {
                                 outer-bl: true;

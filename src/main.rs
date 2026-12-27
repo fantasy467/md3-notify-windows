@@ -4069,10 +4069,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         };
                         let (sound_enabled, sound_file, display_ms, paused) = {
                             let cfg_now = poll_cfg.borrow();
+                            let rule = cfg_now.resolve_app_source_notify_rule(&ev.app);
                             (
-                                cfg_now.notif_sound_enabled && !cfg_now.mute_notification_sounds,
+                                rule.sound_enabled && !cfg_now.mute_notification_sounds,
                                 cfg_now.notif_sound_file.clone(),
-                                cfg_now.notif_display_ms,
+                                rule.display_ms.max(300),
                                 cfg_now.pause_other_notifications,
                             )
                         };
@@ -4153,10 +4154,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .to_string();
                     let (display_ms, paused, sound_enabled, sound_file) = {
                         let cfg_now = poll_cfg.borrow();
+                        let rule = cfg_now.folder_source_notify_rule();
                         (
-                            cfg_now.notif_display_ms,
+                            rule.display_ms.max(300),
                             cfg_now.pause_other_notifications,
-                            cfg_now.notif_sound_enabled && !cfg_now.mute_notification_sounds,
+                            rule.sound_enabled && !cfg_now.mute_notification_sounds,
                             cfg_now.notif_sound_file.clone(),
                         )
                     };

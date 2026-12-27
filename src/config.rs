@@ -14,6 +14,23 @@ pub struct ScrcpyWindowPosition {
     pub y: i32,
 }
 
+/// 单个应用的通知规则（用于 WatchedApps 内的具体软件；缺省时回退到全局 NotifDisplayMs / NotifSoundEnabled）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct SourceNotifyRule {
+    pub display_ms: u64,
+    pub sound_enabled: bool,
+}
+
+impl Default for SourceNotifyRule {
+    fn default() -> Self {
+        Self {
+            display_ms: 3000,
+            sound_enabled: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct AppConfig {
@@ -22,6 +39,12 @@ pub struct AppConfig {
     pub edge_offset_px: i32,
     pub clip_display_ms: u64,
     pub notif_display_ms: u64,
+    /// 文件夹监控通知停留时长（None = 继承 NotifDisplayMs，兼容旧配置）
+    pub folder_display_ms: Option<u64>,
+    /// 文件夹监控提示音开关（None = 继承 NotifSoundEnabled，兼容旧配置）
+    pub folder_sound_enabled: Option<bool>,
+    /// 分软件通知规则：键为 kdeconnect / telegram / ayugram / synctrayzor（缺失时继承其它通知默认规则）
+    pub source_notify_rules: BTreeMap<String, SourceNotifyRule>,
     pub send_success_ms: u64,
     /// 发送失败卡片停留时长（ms）
     pub send_failure_ms: u64,
@@ -114,6 +137,59 @@ pub struct AppConfig {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl AppConfig {
+    /// 其它应用通知（默认）规则，兼容旧字段 NotifDisplayMs / NotifSoundEnabled
+    pub fn default_source_notify_rule(&self) -> SourceNotifyRule {
+        SourceNotifyRule {
+            display_ms: self.notif_display_ms,
+            sound_enabled: self.notif_sound_enabled,
+        }
+    }
+
+    /// 文件夹监控规则；旧配置未单独设置时继承其它通知默认规则
+    pub fn folder_source_notify_rule(&self) -> SourceNotifyRule {
+        SourceNotifyRule {
+            display_ms: self.folder_display_ms.unwrap_or(self.notif_display_ms),
+            sound_enabled: self.folder_sound_enabled.unwrap_or(self.notif_sound_enabled),
+        }
+    }
+
+    /// 归一化应用名后解析分软件规则：kdeconnect / telegram / ayugram / synctrayzor，
+    /// 其余应用回退到其它通知默认规则。未知键也支持直接从 Map 精确匹配。
+    pub fn resolve_app_source_notify_rule(&self, app_name: &str) -> SourceNotifyRule {
+        let key: String = app_name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .flat_map(|c| c.to_lowercase())
+            .collect();
+        let rule_key = if key.contains("kdeconnect") {
+            "kdeconnect"
+        } else if key.contains("telegram") {
+            "telegram"
+        } else if key.contains("ayu") {
+            "ayugram"
+        } else if key.contains("synctrayzor") || key.contains("syncthing") {
+            "synctrayzor"
+        } else {
+            ""
+        };
+        if !rule_key.is_empty() {
+            if let Some(rule) = self.source_notify_rules.get(rule_key) {
+                return rule.clone();
+            }
+        }
+        self.default_source_notify_rule()
+    }
+
+    /// 按配置键读取具体软件规则（设置页加载用，缺失时回退其它通知默认规则）
+    pub fn app_source_notify_rule_by_key(&self, rule_key: &str) -> SourceNotifyRule {
+        self.source_notify_rules
+            .get(rule_key)
+            .cloned()
+            .unwrap_or_else(|| self.default_source_notify_rule())
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -122,6 +198,9 @@ impl Default for AppConfig {
             edge_offset_px: 16,
             clip_display_ms: 1500,
             notif_display_ms: 3000,
+            folder_display_ms: None,
+            folder_sound_enabled: None,
+            source_notify_rules: BTreeMap::new(),
             send_success_ms: 2600,
             send_failure_ms: 6000,
             send_show_progress_card: true,
@@ -218,5 +297,52 @@ impl AppConfig {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         fs::write(path, json)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_notification_fields_apply_to_folder_and_apps() {
+        let cfg: AppConfig = serde_json::from_str(
+            r#"{"NotifDisplayMs":5000,"NotifSoundEnabled":false,"ClipDisplayMs":1800,"ClipSoundEnabled":true}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.clip_display_ms, 1800);
+        let folder = cfg.folder_source_notify_rule();
+        assert_eq!(folder.display_ms, 5000);
+        assert!(!folder.sound_enabled);
+        let kde = cfg.resolve_app_source_notify_rule("KDE Connect");
+        assert_eq!(kde.display_ms, 5000);
+        assert!(!kde.sound_enabled);
+        let other = cfg.resolve_app_source_notify_rule("Some Custom App");
+        assert_eq!(other.display_ms, 5000);
+        assert!(!other.sound_enabled);
+    }
+
+    #[test]
+    fn source_rules_override_per_software_and_folder() {
+        let mut cfg = AppConfig::default();
+        cfg.folder_display_ms = Some(4200);
+        cfg.folder_sound_enabled = Some(false);
+        cfg.source_notify_rules.insert(
+            "kdeconnect".into(),
+            SourceNotifyRule { display_ms: 2200, sound_enabled: false },
+        );
+        cfg.source_notify_rules.insert(
+            "telegram".into(),
+            SourceNotifyRule { display_ms: 3600, sound_enabled: true },
+        );
+        let kde = cfg.resolve_app_source_notify_rule("KDE Connect");
+        assert_eq!((kde.display_ms, kde.sound_enabled), (2200, false));
+        let tg = cfg.resolve_app_source_notify_rule("TelegramMessengerLLP.TelegramDesktop");
+        assert_eq!((tg.display_ms, tg.sound_enabled), (3600, true));
+        let ayu = cfg.resolve_app_source_notify_rule("AyuGram");
+        assert_eq!(ayu, cfg.default_source_notify_rule());
+        let folder = cfg.folder_source_notify_rule();
+        assert_eq!((folder.display_ms, folder.sound_enabled), (4200, false));
     }
 }
