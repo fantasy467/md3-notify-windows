@@ -722,6 +722,26 @@ pub fn apply_click_through_tool_window<H: ComponentHandle>(handle: &H) -> bool {
     apply_overlay_window_style(handle, true)
 }
 
+/// 关机倒计时气泡专用窗口子类：所有命中测试返回 HTTRANSPARENT（-1），
+/// 让鼠标悬停/点击直接落到下层窗口的按钮或滚动条，同时不依赖会破坏 OpenGL 透明表面的 WS_EX_LAYERED。
+#[cfg(windows)]
+unsafe extern "system" fn click_through_subclass_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    umsg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _uidsubclass: usize,
+    _dwrefdata: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::Shell::DefSubclassProc;
+    use windows::Win32::UI::WindowsAndMessaging::WM_NCHITTEST;
+    if umsg == WM_NCHITTEST {
+        return LRESULT(-1);
+    }
+    unsafe { DefSubclassProc(hwnd, umsg, wparam, lparam) }
+}
+
 #[cfg(windows)]
 fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: bool) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -731,7 +751,7 @@ fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: boo
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE,
         HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
-        SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         WS_EX_TRANSPARENT,
     };
 
@@ -743,6 +763,10 @@ fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: boo
         RawWindowHandle::Win32(win) => {
             let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
             unsafe {
+                if click_through {
+                    use windows::Win32::UI::Shell::SetWindowSubclass;
+                    let _ = SetWindowSubclass(hwnd, Some(click_through_subclass_proc), 0x4D44, 0);
+                }
                 let owner = overlay_owner_hwnd();
                 let owner_ok = match owner {
                     Some(o) => GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) == o.0 as isize,
@@ -753,7 +777,11 @@ fn apply_overlay_window_style<H: ComponentHandle>(handle: &H, click_through: boo
                     | WS_EX_TOOLWINDOW.0 as isize
                     | WS_EX_NOACTIVATE.0 as isize;
                 if click_through {
-                    new_style |= (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+                    // 只叠加 WS_EX_TRANSPARENT（鼠标消息穿透），绝不加 WS_EX_LAYERED：
+                    // Slint femtovg 使用 OpenGL + DWM 透明表面，追加 WS_EX_LAYERED 会让窗口整体不可见。
+                    // 实测不可见根因即为此前同时设置了 WS_EX_LAYERED；点击穿透另由 WM_NCHITTEST 返回
+                    // HTTRANSPARENT 的官方窗口子类化双保险。
+                    new_style |= WS_EX_TRANSPARENT.0 as isize;
                 }
                 let style_ok = old == new_style;
                 // 仅当 owner 或工具窗口/不激活样式缺失（含被 winit 冲掉）时才隐藏并重建任务栏归属；

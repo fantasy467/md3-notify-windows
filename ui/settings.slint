@@ -72,11 +72,6 @@ component FieldArea inherits MdTextArea {
     horizontal-stretch: 1;
 }
 
-component MiniField inherits MdTextField {
-    width: 76px;
-    input-height: 30px;
-}
-
 component SmallBtn inherits MdBarButton {
     variant: 1;
     button-height: 32px;
@@ -342,47 +337,6 @@ component SwitchCell inherits Rectangle {
             checked <=> root.checked;
             enabled: root.enabled;
             toggled(v) => { root.toggled(v); }
-        }
-    }
-}
-
-component HeightCell inherits Rectangle {
-    in-out property <string> value: "";
-    in property <bool> outer-tl: false;
-    in property <bool> outer-tr: false;
-    in property <bool> outer-bl: false;
-    in property <bool> outer-br: false;
-
-    horizontal-stretch: 1;
-    height: 44px;
-    background: Theme.card-bg;
-    border-top-left-radius: root.outer-tl ? 12px : 4px;
-    border-top-right-radius: root.outer-tr ? 12px : 4px;
-    border-bottom-left-radius: root.outer-bl ? 12px : 4px;
-    border-bottom-right-radius: root.outer-br ? 12px : 4px;
-    border-width: 0px;
-    clip: true;
-
-    HorizontalLayout {
-        x: 0px; y: 0px;
-        width: root.width;
-        height: root.height;
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 6px;
-        cross-axis-alignment: center;
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-                    spacing: 0px;
-            alignment: center;
-            LabelText { text: "投屏窗口高度"; }
-            SubText { text: "--window-height"; }
-        }
-        MiniField {
-            text <=> root.value;
-            placeholder: "1080";
-            suffix: "px";
         }
     }
 }
@@ -1558,18 +1512,18 @@ export component SettingsWindow inherits Window {
                                     checked <=> root.window-borderless;
                                 }
                             }
-                            HeightCell {
-                                value <=> root.window-height-text;
-                            }
-                            FieldRow {
-                                outer-bl: true;
-                                outer-br: true;
-                                title: "投屏时保持亮屏";
-                                subtitle: "--screen-off-timeout（秒）";
-                                FieldInput {
-                                    text <=> root.screen-off-timeout-text;
-                                    placeholder: "留空跟随手机原超时，例如 1800";
-                                    suffix: "秒";
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-bl: true;
+                                    title: "投屏窗口高度";
+                                    subtitle: "--window-height";
+                                    FieldInput { text <=> root.window-height-text; placeholder: "例如 1000"; suffix: "px"; }
+                                }
+                                CompactFieldCell { outer-br: true;
+                                    title: "投屏时保持亮屏";
+                                    subtitle: "--screen-off-timeout";
+                                    FieldInput { text <=> root.screen-off-timeout-text; placeholder: "例如 1800"; suffix: "秒"; }
                                 }
                             }
                         }
@@ -1675,35 +1629,47 @@ export component SettingsWindow inherits Window {
                                     FieldSelect { options: root.capture-orientation-options; current-index <=> root.capture-orientation-index; }
                                 }
                             }
-                            FieldRow {
-                                title: "最小尺寸对齐";
-                                subtitle: "--min-size-alignment";
-                                FieldSelect { options: root.min-size-alignment-options; current-index <=> root.min-size-alignment-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "最小尺寸对齐";
+                                    subtitle: "--min-size-alignment";
+                                    FieldSelect { options: root.min-size-alignment-options; current-index <=> root.min-size-alignment-index; }
+                                }
+                                CompactFieldCell {
+                                    title: "视频缓冲";
+                                    subtitle: "--video-buffer";
+                                    FieldInput { text <=> root.video-buffer-text; placeholder: "0"; suffix: "ms"; }
+                                }
                             }
-                            FieldRow {
-                                title: "视频缓冲";
-                                subtitle: "--video-buffer";
-                                FieldInput { text <=> root.video-buffer-text; placeholder: "0"; suffix: "ms"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "画面裁剪";
+                                    subtitle: "--crop";
+                                    FieldInput { text <=> root.crop-text; placeholder: "1080:1920:0:0"; }
+                                }
+                                CompactFieldCell {
+                                    title: "旋转角度";
+                                    subtitle: "--angle";
+                                    FieldInput { text <=> root.angle-text; placeholder: "例如 90"; suffix: "°"; }
+                                }
                             }
-                            FieldRow {
-                                title: "画面裁剪";
-                                subtitle: "--crop=宽:高:x:y";
-                                FieldInput { text <=> root.crop-text; placeholder: "例如 1080:1920:0:0"; }
-                            }
-                            FieldRow {
-                                title: "旋转角度";
-                                subtitle: "--angle · 顺时针";
-                                FieldInput { text <=> root.angle-text; placeholder: "例如 90"; suffix: "°"; }
-                            }
-                            FieldRow {
-                                title: "显示 ID";
-                                subtitle: "--display-id · 0 为主屏";
-                                FieldInput { text <=> root.display-id-text; placeholder: "例如 0"; }
-                            }
-                            FieldRow {
-                                title: "输入法策略";
-                                subtitle: "--display-ime-policy";
-                                FieldSelect { options: root.display-ime-policy-options; current-index <=> root.display-ime-policy-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "显示 ID";
+                                    subtitle: "--display-id";
+                                    FieldInput { text <=> root.display-id-text; placeholder: "例如 0"; }
+                                }
+                                CompactFieldCell {
+                                    title: "输入法策略";
+                                    subtitle: "--display-ime-policy";
+                                    FieldSelect { options: root.display-ime-policy-options; current-index <=> root.display-ime-policy-index; }
+                                }
                             }
                             FieldRow { outer-bl: true; outer-br: true;
                                 title: "背景色";
@@ -1716,20 +1682,33 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "音频进阶";
                         GroupBox {
-                            FieldRow { outer-tl: true; outer-tr: true;
-                                title: "音频来源";
-                                subtitle: "--audio-source";
-                                FieldSelect { options: root.audio-source-options; current-index <=> root.audio-source-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-tl: true;
+                                    title: "音频来源";
+                                    subtitle: "--audio-source";
+                                    FieldSelect { options: root.audio-source-options; current-index <=> root.audio-source-index; }
+                                }
+                                CompactFieldCell { outer-tr: true;
+                                    title: "音频编码";
+                                    subtitle: "--audio-codec";
+                                    FieldSelect { options: root.audio-codec-options; current-index <=> root.audio-codec-index; }
+                                }
                             }
-                            FieldRow {
-                                title: "音频编码";
-                                subtitle: "--audio-codec";
-                                FieldSelect { options: root.audio-codec-options; current-index <=> root.audio-codec-index; }
-                            }
-                            FieldRow {
-                                title: "音频码率";
-                                subtitle: "--audio-bit-rate";
-                                FieldInput { text <=> root.audio-bit-rate-text; placeholder: "128K / 192K / 256K"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "音频码率";
+                                    subtitle: "--audio-bit-rate";
+                                    FieldInput { text <=> root.audio-bit-rate-text; placeholder: "128K / 192K / 256K"; }
+                                }
+                                CompactFieldCell {
+                                    title: "音频缓冲";
+                                    subtitle: "--audio-buffer";
+                                    FieldInput { text <=> root.audio-buffer-text; placeholder: "0"; suffix: "ms"; }
+                                }
                             }
                             FieldRow {
                                 title: "音频编码器";
@@ -1740,11 +1719,6 @@ export component SettingsWindow inherits Window {
                                 title: "音频编码参数";
                                 subtitle: "--audio-codec-options";
                                 FieldInput { text <=> root.audio-codec-options-text; placeholder: "key[:type]=value,..."; }
-                            }
-                            FieldRow {
-                                title: "音频缓冲";
-                                subtitle: "--audio-buffer";
-                                FieldInput { text <=> root.audio-buffer-text; placeholder: "0"; suffix: "ms"; }
                             }
                             FieldRow { outer-bl: true; outer-br: true;
                                 title: "音频输出缓冲";
@@ -1762,33 +1736,37 @@ export component SettingsWindow inherits Window {
                                 subtitle: "--window-title";
                                 FieldInput { text <=> root.window-title-text; placeholder: "留空使用 scrcpy 默认标题"; }
                             }
-                            FieldRow {
-                                title: "窗口宽度";
-                                subtitle: "--window-width";
-                                FieldInput { text <=> root.window-width-text; placeholder: "例如 480"; suffix: "px"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "窗口宽度";
+                                    subtitle: "--window-width";
+                                    FieldInput { text <=> root.window-width-text; placeholder: "例如 480"; suffix: "px"; }
+                                }
+                                SwitchCell {
+                                    title: "全屏显示";
+                                    subtitle: "--fullscreen";
+                                    checked <=> root.fullscreen;
+                                }
                             }
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
-                                SwitchCell { title: "全屏显示"; subtitle: "--fullscreen"; checked <=> root.fullscreen; }
                                 SwitchCell { title: "禁用屏幕保护"; subtitle: "--disable-screensaver"; checked <=> root.disable-screensaver; }
-                            }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
                                 SwitchCell { title: "显示触摸点"; subtitle: "--show-touches"; checked <=> root.show-touches; }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
                                 SwitchCell { title: "禁用 mipmaps"; subtitle: "--no-mipmaps"; checked <=> root.no-mipmaps; }
-                            }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
                                 SwitchCell { title: "解除宽高比锁定"; subtitle: "--no-window-aspect-ratio-lock"; checked <=> root.no-window-aspect-ratio-lock; }
-                                SwitchCell { title: "打印 FPS"; subtitle: "--print-fps"; checked <=> root.print-fps; }
                             }
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
-                                SwitchCell { outer-bl: true; outer-br: true; title: "禁用终端标题更新"; subtitle: "--no-terminal-title"; checked <=> root.no-terminal-title; }
+                                SwitchCell { outer-bl: true; title: "打印 FPS"; subtitle: "--print-fps"; checked <=> root.print-fps; }
+                                SwitchCell { outer-br: true; title: "禁用终端标题更新"; subtitle: "--no-terminal-title"; checked <=> root.no-terminal-title; }
                             }
                         }
                     }
@@ -1873,30 +1851,61 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "输入与方向";
                         GroupBox {
-                            FieldRow { outer-tl: true; outer-tr: true;
-                                title: "画面旋转";
-                                subtitle: "--display-orientation";
-                                FieldSelect { options: root.orientation-options; current-index <=> root.orientation-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-tl: true;
+                                    title: "画面旋转";
+                                    subtitle: "--display-orientation";
+                                    FieldSelect { options: root.orientation-options; current-index <=> root.orientation-index; }
+                                }
+                                CompactFieldCell { outer-tr: true;
+                                    title: "键盘模式";
+                                    subtitle: "--keyboard";
+                                    FieldSelect { options: root.input-mode-options; current-index <=> root.keyboard-mode-index; }
+                                }
                             }
-                            FieldRow {
-                                title: "键盘模式";
-                                subtitle: "--keyboard";
-                                FieldSelect { options: root.input-mode-options; current-index <=> root.keyboard-mode-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "鼠标模式";
+                                    subtitle: "--mouse";
+                                    FieldSelect { options: root.input-mode-options; current-index <=> root.mouse-mode-index; }
+                                }
+                                CompactFieldCell {
+                                    title: "手柄模式";
+                                    subtitle: "--gamepad";
+                                    FieldSelect { options: root.gamepad-mode-options; current-index <=> root.gamepad-mode-index; }
+                                }
                             }
-                            FieldRow {
-                                title: "鼠标模式";
-                                subtitle: "--mouse";
-                                FieldSelect { options: root.input-mode-options; current-index <=> root.mouse-mode-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "快捷键修饰键";
+                                    subtitle: "--shortcut-mod";
+                                    FieldSelect { options: root.shortcut-mod-options; current-index <=> root.shortcut-mod-index; }
+                                }
+                                CompactFieldCell {
+                                    title: "暂停退出";
+                                    subtitle: "--pause-on-exit";
+                                    FieldSelect { options: root.pause-on-exit-options; current-index <=> root.pause-on-exit-index; }
+                                }
                             }
-                            FieldRow {
-                                title: "手柄模式";
-                                subtitle: "--gamepad";
-                                FieldSelect { options: root.gamepad-mode-options; current-index <=> root.gamepad-mode-index; }
-                            }
-                            FieldRow {
-                                title: "快捷键修饰键";
-                                subtitle: "--shortcut-mod";
-                                FieldSelect { options: root.shortcut-mod-options; current-index <=> root.shortcut-mod-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "日志级别";
+                                    subtitle: "--verbosity";
+                                    FieldSelect { options: root.verbosity-options; current-index <=> root.verbosity-index; }
+                                }
+                                CompactFieldCell {
+                                    title: "时长限制";
+                                    subtitle: "--time-limit";
+                                    FieldInput { text <=> root.time-limit-text; placeholder: "例如 3600"; suffix: "秒"; }
+                                }
                             }
                             FieldRow {
                                 title: "鼠标绑定";
@@ -1918,35 +1927,24 @@ export component SettingsWindow inherits Window {
                                 subtitle: "--tcpip · auto / IP[:端口]";
                                 FieldInput { text <=> root.tcpip-text; placeholder: "auto 或 192.168.1.10:5555"; }
                             }
-                            FieldRow {
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "隧道主机";
+                                    subtitle: "--tunnel-host";
+                                    FieldInput { text <=> root.tunnel-host-text; placeholder: "localhost"; }
+                                }
+                                CompactFieldCell {
+                                    title: "隧道端口";
+                                    subtitle: "--tunnel-port";
+                                    FieldInput { text <=> root.tunnel-port-text; placeholder: "例如 27183"; }
+                                }
+                            }
+                            FieldRow { outer-bl: true; outer-br: true;
                                 title: "监听端口";
                                 subtitle: "--port";
                                 FieldInput { text <=> root.port-text; placeholder: "例如 27183:27199"; }
-                            }
-                            FieldRow {
-                                title: "隧道主机";
-                                subtitle: "--tunnel-host";
-                                FieldInput { text <=> root.tunnel-host-text; placeholder: "localhost"; }
-                            }
-                            FieldRow {
-                                title: "隧道端口";
-                                subtitle: "--tunnel-port";
-                                FieldInput { text <=> root.tunnel-port-text; placeholder: "例如 27183"; }
-                            }
-                            FieldRow {
-                                title: "日志级别";
-                                subtitle: "--verbosity";
-                                FieldSelect { options: root.verbosity-options; current-index <=> root.verbosity-index; }
-                            }
-                            FieldRow {
-                                title: "暂停退出";
-                                subtitle: "--pause-on-exit";
-                                FieldSelect { options: root.pause-on-exit-options; current-index <=> root.pause-on-exit-index; }
-                            }
-                            FieldRow { outer-bl: true; outer-br: true;
-                                title: "时长限制";
-                                subtitle: "--time-limit · 留空不限时";
-                                FieldInput { text <=> root.time-limit-text; placeholder: "例如 3600"; suffix: "秒"; }
                             }
                         }
                     }
@@ -1992,15 +1990,19 @@ export component SettingsWindow inherits Window {
                                 subtitle: "--record · 路径含空格自动加引号";
                                 FieldInput { text <=> root.record-path-text; placeholder: "例如 D:\\capture.mp4"; }
                             }
-                            FieldRow {
-                                title: "录制格式";
-                                subtitle: "--record-format";
-                                FieldSelect { options: root.record-format-options; current-index <=> root.record-format-index; }
-                            }
-                            FieldRow { outer-bl: true; outer-br: true;
-                                title: "录制方向";
-                                subtitle: "--record-orientation";
-                                FieldSelect { options: root.record-orientation-options; current-index <=> root.record-orientation-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-bl: true;
+                                    title: "录制格式";
+                                    subtitle: "--record-format";
+                                    FieldSelect { options: root.record-format-options; current-index <=> root.record-format-index; }
+                                }
+                                CompactFieldCell { outer-br: true;
+                                    title: "录制方向";
+                                    subtitle: "--record-orientation";
+                                    FieldSelect { options: root.record-orientation-options; current-index <=> root.record-orientation-index; }
+                                }
                             }
                         }
                     }
@@ -2008,35 +2010,47 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "相机模式（进阶）";
                         GroupBox {
-                            FieldRow { outer-tl: true; outer-tr: true;
-                                title: "相机 ID";
-                                subtitle: "--camera-id · 留空自动";
-                                FieldInput { text <=> root.camera-id-text; placeholder: "例如 0"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-tl: true;
+                                    title: "相机 ID";
+                                    subtitle: "--camera-id";
+                                    FieldInput { text <=> root.camera-id-text; placeholder: "例如 0"; }
+                                }
+                                CompactFieldCell { outer-tr: true;
+                                    title: "相机朝向";
+                                    subtitle: "--camera-facing";
+                                    FieldSelect { options: root.camera-facing-options; current-index <=> root.camera-facing-index; }
+                                }
                             }
-                            FieldRow {
-                                title: "相机朝向";
-                                subtitle: "--camera-facing";
-                                FieldSelect { options: root.camera-facing-options; current-index <=> root.camera-facing-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "相机分辨率";
+                                    subtitle: "--camera-size";
+                                    FieldInput { text <=> root.camera-size-text; placeholder: "1920x1080"; }
+                                }
+                                CompactFieldCell {
+                                    title: "相机帧率";
+                                    subtitle: "--camera-fps";
+                                    FieldInput { text <=> root.camera-fps-text; placeholder: "30"; suffix: "fps"; }
+                                }
                             }
-                            FieldRow {
-                                title: "相机分辨率";
-                                subtitle: "--camera-size";
-                                FieldInput { text <=> root.camera-size-text; placeholder: "例如 1920x1080"; }
-                            }
-                            FieldRow {
-                                title: "相机帧率";
-                                subtitle: "--camera-fps";
-                                FieldInput { text <=> root.camera-fps-text; placeholder: "例如 30"; suffix: "fps"; }
-                            }
-                            FieldRow {
-                                title: "相机宽高比";
-                                subtitle: "--camera-ar";
-                                FieldInput { text <=> root.camera-ar-text; placeholder: "sensor / 4:3 / 16:9"; }
-                            }
-                            FieldRow {
-                                title: "相机缩放";
-                                subtitle: "--camera-zoom";
-                                FieldInput { text <=> root.camera-zoom-text; placeholder: "例如 1.0"; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell {
+                                    title: "相机宽高比";
+                                    subtitle: "--camera-ar";
+                                    FieldInput { text <=> root.camera-ar-text; placeholder: "4:3 / 16:9"; }
+                                }
+                                CompactFieldCell {
+                                    title: "相机缩放";
+                                    subtitle: "--camera-zoom";
+                                    FieldInput { text <=> root.camera-zoom-text; placeholder: "例如 1.0"; }
+                                }
                             }
                             HorizontalLayout {
                                 spacing: 2px;
@@ -2316,19 +2330,19 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "点击卡片默认行为";
                         GroupBox {
-                            FieldRow {
-                                outer-tl: true;
-                                outer-tr: true;
-                                title: "文件 / 截图通知";
-                                subtitle: "点击文件卡片";
-                                FieldSelect { options: root.click-folder-options; current-index <=> root.folder-click-index; }
-                            }
-                            FieldRow {
-                                outer-bl: true;
-                                outer-br: true;
-                                title: "剪贴板通知";
-                                subtitle: "点击剪贴板卡片";
-                                FieldSelect { options: root.click-clip-options; current-index <=> root.clip-click-index; }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                CompactFieldCell { outer-tl: true; outer-bl: true; label-width: 94px;
+                                    title: "文件 / 截图通知";
+                                    subtitle: "点击文件卡片";
+                                    FieldSelect { options: root.click-folder-options; current-index <=> root.folder-click-index; }
+                                }
+                                CompactFieldCell { outer-tr: true; outer-br: true; label-width: 94px;
+                                    title: "剪贴板通知";
+                                    subtitle: "点击剪贴板卡片";
+                                    FieldSelect { options: root.click-clip-options; current-index <=> root.clip-click-index; }
+                                }
                             }
                         }
                     }
