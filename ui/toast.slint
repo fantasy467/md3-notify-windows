@@ -12,7 +12,8 @@ import { MdExpressiveLoader } from "components/loading_indicator.slint";
 //   current_opacity <= 0.02 后回收槽位；全部槽位收敛后立即停止 8ms 动画定时器；
 // - 窗口尺寸按最大堆叠高度固定，动画期间不移动/缩放 Win32 窗口；空区域透明点击穿透；
 // - 卡片内部阴影 / 内容两态切换 / 加载动画仍保留轻量 Slint 原生过渡；
-// - 纯白/深色无边框 + 极轻单层阴影（hover 150ms 过渡），同一 replace_key 内容淡出 110ms 后切换淡入。
+// - 主题背景色（Theme.page-bg）无边框 + 极轻单层阴影（hover 150ms 过渡），同一 replace_key 内容淡出 110ms 后切换淡入；
+// - 手机/系统通知（long-body）最多 12 行正文、标题 2 行，尽量完整展示。
 export struct ToastSlotInfo {
     id: int,
     active: bool,
@@ -25,10 +26,11 @@ export struct ToastSlotInfo {
     loading: bool,
     content-visible: bool,
     hovered: bool,
+    long-body: bool,
 }
 
 component ToastSlotCard inherits Rectangle {
-    in property <ToastSlotInfo> info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false };
+    in property <ToastSlotInfo> info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, long-body: false };
     in property <bool> animations-enabled: true;
     in property <float> current-y: 0.0;
     in property <float> current-opacity: 0.0;
@@ -59,7 +61,7 @@ component ToastSlotCard inherits Rectangle {
         border-radius: root.card-radius;
         background: root.info.tone == 1 ? Theme.success-container
             : root.info.tone == 2 ? Theme.error-container
-            : Theme.floating-bg;
+            : Theme.page-bg;
         border-width: 0px;
 
         animate background {
@@ -188,7 +190,8 @@ component ToastSlotCard inherits Rectangle {
                             : root.info.tone == 2 ? Theme.on-error-container
                             : Theme.on-surface;
                         overflow: elide;
-                        wrap: no-wrap;
+                        wrap: word-wrap;
+                        max-lines: root.info.long-body ? 2 : 1;
                     }
 
                     if root.info.body != "" : MdText {
@@ -204,7 +207,7 @@ component ToastSlotCard inherits Rectangle {
                             : Theme.on-surface-variant;
                         overflow: elide;
                         wrap: word-wrap;
-                        max-lines: 2;
+                        max-lines: root.info.long-body ? 12 : 2;
                     }
                 }
             }

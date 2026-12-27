@@ -306,8 +306,8 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_record_orientation_index(index_of(&RECORD_ORIENTATIONS, &st.record_orientation));
     window.set_camera_facing_index(index_of(&CAMERA_FACINGS, &st.camera_facing));
 
-    window.set_pause_clipboard_notifications(cfg.pause_clipboard_notifications);
-    window.set_pause_other_notifications(cfg.pause_other_notifications);
+    window.set_clip_notifications_enabled(!cfg.pause_clipboard_notifications);
+    window.set_other_notifications_enabled(!cfg.pause_other_notifications);
     window.set_mute_notification_sounds(cfg.mute_notification_sounds);
     window.set_autostart_enabled(autostart);
     window.set_follow_system_font(cfg.follow_system_font);
@@ -418,7 +418,11 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_send_failure_ms_text(format_ms_as_seconds(cfg.send_failure_ms).into());
     window.set_send_show_progress_card(cfg.send_show_progress_card);
     window.set_send_pin_progress_bottom(cfg.send_pin_progress_bottom);
-    window.set_send_sound_enabled(cfg.send_sound_enabled);
+    window.set_send_notify_enabled(cfg.send_notify_enabled);
+    window.set_send_sound_index(sound_index_of(
+        cfg.send_sound_enabled,
+        &cfg.send_sound_preset_id(),
+    ));
     window.set_kdeconnect_cli_path(SharedString::from(cfg.kdeconnect_cli_path.as_str()));
 
     window.set_kde_device_labels(slint::ModelRc::new(slint::VecModel::from(Vec::<SharedString>::new())));
@@ -554,8 +558,8 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
         cfg.scrcpy_args = st.to_args();
     }
 
-    cfg.pause_clipboard_notifications = window.get_pause_clipboard_notifications();
-    cfg.pause_other_notifications = window.get_pause_other_notifications();
+    cfg.pause_clipboard_notifications = !window.get_clip_notifications_enabled();
+    cfg.pause_other_notifications = !window.get_other_notifications_enabled();
     cfg.mute_notification_sounds = window.get_mute_notification_sounds();
     cfg.card_position = option_at(&CARD_POSITIONS, window.get_card_position_index()).to_string();
     cfg.card_width_px = parse_i32_or(&text(window.get_card_width_text()), base.card_width_px, 280).clamp(280, 640);
@@ -692,7 +696,10 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.send_failure_ms = parse_seconds_to_ms(&text(window.get_send_failure_ms_text()), base.send_failure_ms, 300);
     cfg.send_show_progress_card = window.get_send_show_progress_card();
     cfg.send_pin_progress_bottom = window.get_send_pin_progress_bottom();
-    cfg.send_sound_enabled = window.get_send_sound_enabled();
+    cfg.send_notify_enabled = window.get_send_notify_enabled();
+    let send_mode = sound_mode_at(window.get_send_sound_index());
+    cfg.send_sound_enabled = send_mode != "mute";
+    cfg.send_sound_preset = Some(send_mode.to_string());
     cfg.kdeconnect_cli_path = text(window.get_kdeconnect_cli_path()).trim().to_string();
 
     cfg

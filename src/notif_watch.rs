@@ -161,7 +161,7 @@ fn normalize_body(raw: &str) -> String {
         result.push_str(trimmed);
         newline_run = 0;
     }
-    truncate_chars(result.trim(), 360)
+    truncate_chars(result.trim(), 1200)
 }
 
 fn compact_key(text: &str) -> String {
@@ -179,7 +179,8 @@ fn app_matches(app_names: &[String], watched_apps: &[String]) -> bool {
         .filter(|s| !s.is_empty())
         .collect();
     if wanted.is_empty() {
-        return true;
+        // 设置页把所有来源开关都关闭时 watched_apps 为空：此时不应放行所有通知
+        return false;
     }
     let names: Vec<(String, String)> = app_names
         .iter()

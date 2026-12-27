@@ -23,7 +23,8 @@ const TICK_MS: u64 = 8;
 const HOUSE_MS: u64 = 80;
 const SWAP_MS: u64 = 110;
 const SLOT_COUNT: usize = 8;
-const MAX_CARD_HEIGHT_LOGICAL: f32 = 100.0;
+/// 预留单张卡片高度的逻辑像素上限（窗口高度按最大堆叠数固定，长手机通知不再局限 2 行）。
+const MAX_CARD_HEIGHT_LOGICAL: f32 = 220.0;
 /// 新卡入场上滑距离 = 底部阴影安全边距 16px：卡片最终位置保持尽可能低（距工作区底边 16px），
 /// 起步位置正好落在窗口底边，完整卡片不被裁切，同时保留清晰的自下而上滑入 + 淡入动画。
 const ENTER_OFFSET: f32 = MARGIN;
@@ -375,7 +376,11 @@ impl ToastManager {
         st.next_seq += 1;
         let id = st.next_id;
         let seq = st.next_seq;
-        let height = estimate_card_height(body, settings.visual_width_px);
+        let height = estimate_card_height(
+            body,
+            settings.visual_width_px,
+            opts.payload.kind == "notif",
+        );
         let duration = if opts.loading { 0.0 } else { duration_ms.max(600) as f64 };
         st.items.push(ToastItem {
             id,
@@ -606,6 +611,7 @@ fn empty_slot_info() -> ToastSlotInfo {
         loading: false,
         content_visible: true,
         hovered: false,
+        long_body: false,
     }
 }
 
@@ -622,6 +628,7 @@ fn slot_info_from_item(item: &ToastItem) -> ToastSlotInfo {
         loading: item.loading,
         content_visible: item.content_visible,
         hovered: item.hovered,
+        long_body: item.payload.kind == "notif",
     }
 }
 
@@ -710,27 +717,29 @@ fn write_slot_info_only(st: &StackState, item_idx: usize) {
     }
 }
 
-fn estimate_card_height(body: &str, visual_w: f32) -> f32 {
+fn estimate_card_height(body: &str, visual_w: f32, long_body: bool) -> f32 {
+    let max_lines = if long_body { 12usize } else { 2usize };
     let text_width = (visual_w.clamp(280.0, 640.0) - 104.0).max(60.0);
     let mut lines = 1usize;
     let mut width = 0.0f32;
     for ch in body.chars() {
         if ch == '\n' {
-            if lines < 2 {
+            if lines < max_lines {
                 lines += 1;
                 width = 0.0;
             }
             continue;
         }
         let char_w = if ch.is_ascii() { 6.8 } else { 12.2 };
-        if width + char_w > text_width && lines < 2 {
+        if width + char_w > text_width && lines < max_lines {
             lines += 1;
             width = char_w;
         } else {
             width += char_w;
         }
     }
-    let text_h = 20.0 + if body.trim().is_empty() { 0.0 } else { 4.0 + lines as f32 * 16.0 };
+    let text_h = (if long_body { 32.0 } else { 20.0 })
+        + if body.trim().is_empty() { 0.0 } else { 4.0 + lines as f32 * 16.0 };
     let content_h = text_h.max(36.0);
     (24.0 + content_h).max(68.0)
 }
@@ -979,7 +988,11 @@ fn apply_pending_content_if_due(st: &mut StackState, settings: &ToastSettings, n
             item.tone = p.tone;
             item.loading = p.loading;
             item.show_progress = p.show_progress;
-            item.height_log = estimate_card_height(&item.body, settings.visual_width_px);
+            item.height_log = estimate_card_height(
+                &item.body,
+                settings.visual_width_px,
+                item.payload.kind == "notif",
+            );
         }
         st.items[idx].content_visible = true;
         st.items[idx].swap_due = None;
@@ -1367,10 +1380,12 @@ mod tests {
 
     #[test]
     fn estimate_height_grows_for_two_lines() {
-        let one = estimate_card_height("short", 360.0);
-        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0);
+        let one = estimate_card_height("short", 360.0, false);
+        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0, false);
+        let long = estimate_card_height("第一行\n第二行\n第三行\n第四行\n第五行", 360.0, true);
         assert!(one >= 68.0);
         assert!(two >= one);
+        assert!(long > two);
     }
 
     #[test]

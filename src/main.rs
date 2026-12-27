@@ -2994,7 +2994,8 @@ fn preview_send_animation(toasts: &Rc<ToastManager>, base_dir: &Path, cfg: &AppC
     let toasts2 = Rc::clone(toasts);
     let base2 = base_dir.to_path_buf();
     let success = cfg.send_success_ms.max(800);
-    let sound_enabled = cfg.send_sound_enabled && !cfg.mute_notification_sounds;
+    let send_sound_preset = cfg.send_sound_preset_id();
+    let sound_enabled = send_sound_preset != "mute" && !cfg.mute_notification_sounds;
     let sound_file = cfg.notif_sound_file.clone();
     Timer::single_shot(Duration::from_millis(1800), move || {
         toasts2.finish_by_key(
@@ -3006,7 +3007,7 @@ fn preview_send_animation(toasts: &Rc<ToastManager>, base_dir: &Path, cfg: &AppC
             success,
         );
         if sound_enabled {
-            play_alert_sound(&sound_file, &base2);
+            play_alert_preset(&send_sound_preset, &sound_file, &base2);
         }
     });
 }
@@ -3046,6 +3047,26 @@ fn run_send_cli_mode(
     cfg: AppConfig,
     files: Vec<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if !cfg.send_notify_enabled {
+        // 文件传送通知关闭：静默发送，不创建 Toast 窗口与事件循环
+        return match send_to_phone::send_files_with(
+            &files,
+            &cfg.device_id,
+            &cfg.device_label,
+            &cfg.kdeconnect_cli_path,
+        ) {
+            Ok(report) => {
+                if let Some((id, name)) = report.auto_device {
+                    let mut updated = AppConfig::load_or_default(base_dir);
+                    updated.device_id = id;
+                    updated.device_label = name;
+                    let _ = updated.save(base_dir);
+                }
+                Ok(())
+            }
+            Err(err) => Err(err.into()),
+        };
+    }
     let toasts = Rc::new(ToastManager::new(settings::toast_settings_from_config(&cfg)));
     let label = if cfg.device_label.trim().is_empty() {
         "手机".to_string()
@@ -3079,7 +3100,8 @@ fn run_send_cli_mode(
     let base_dir = base_dir.to_path_buf();
     let success_ms = cfg.send_success_ms.max(800);
     let failure_ms = cfg.send_failure_ms.max(800);
-    let sound_enabled = cfg.send_sound_enabled && !cfg.mute_notification_sounds;
+    let send_sound_preset = cfg.send_sound_preset_id();
+    let sound_enabled = send_sound_preset != "mute" && !cfg.mute_notification_sounds;
     let sound_file = cfg.notif_sound_file.clone();
     let label_poll = label.clone();
     let key_poll = key.clone();
@@ -3145,7 +3167,7 @@ fn run_send_cli_mode(
                         success_ms,
                     );
                     if sound_enabled {
-                        play_alert_sound(&sound_file, &base_poll);
+                        play_alert_preset(&send_sound_preset, &sound_file, &base_poll);
                     }
                     success_ms + 350
                 }
@@ -4169,12 +4191,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for msg in poll_notif_handle.drain() {
                 match msg {
                     NotifMsg::Event(ev) => {
-                        let preview = preview_text(&ev.body, 200);
+                        // 手机/系统通知卡片不再压成 200 字或 2 行，尽量完整展示正文
+                        let preview = preview_text(&ev.body, 2000);
                         let full_text = if ev.body.trim().is_empty() {
                             ev.title.clone()
                         } else {
                             ev.body.clone()
                         };
+                        let known_source = AppConfig::source_rule_key(&ev.app).is_some();
                         let (sound_enabled, sound_preset, sound_file, display_ms, paused) = {
                             let cfg_now = poll_cfg.borrow();
                             let rule = cfg_now.resolve_app_source_notify_rule(&ev.app);
@@ -4183,7 +4207,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 rule.sound_preset_id().to_string(),
                                 cfg_now.notif_sound_file.clone(),
                                 rule.display_ms.max(300),
-                                cfg_now.pause_other_notifications,
+                                if known_source {
+                                    false
+                                } else {
+                                    cfg_now.pause_other_notifications
+                                },
                             )
                         };
                         if paused {
@@ -4266,7 +4294,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let rule = cfg_now.folder_source_notify_rule();
                         (
                             rule.display_ms.max(300),
-                            cfg_now.pause_other_notifications,
+                            !cfg_now.watch_folders_enabled,
                             rule.sound_enabled && !cfg_now.mute_notification_sounds,
                             rule.sound_preset_id().to_string(),
                             cfg_now.notif_sound_file.clone(),

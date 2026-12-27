@@ -131,7 +131,7 @@ pub fn build_tray(cfg: &AppConfig) -> Result<AppTray, Box<dyn std::error::Error>
         None,
     );
     let pause_other = CheckMenuItem::new(
-        "暂停其它通知",
+        "暂停其它应用通知",
         true,
         cfg.pause_other_notifications,
         None,

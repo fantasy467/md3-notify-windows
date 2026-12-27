@@ -261,6 +261,7 @@ component NotifyRuleRow inherits Rectangle {
     in property <bool> outer-tr: false;
     in property <bool> outer-bl: false;
     in property <bool> outer-br: false;
+    in-out property <bool> enabled: true;
     in-out property <string> duration-text: "3000";
     in-out property <int> sound-index: 0;
     callback sound-preview(int);
@@ -284,6 +285,9 @@ component NotifyRuleRow inherits Rectangle {
         spacing: 8px;
         cross-axis-alignment: center;
 
+        MdSwitch {
+            checked <=> root.enabled;
+        }
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 0px;
@@ -293,14 +297,16 @@ component NotifyRuleRow inherits Rectangle {
         }
         FieldInput {
             horizontal-stretch: 0;
-            width: 100px;
+            width: 92px;
+            enabled: root.enabled;
             text <=> root.duration-text;
             placeholder: "3";
             suffix: "秒";
         }
         FieldSelect {
             horizontal-stretch: 0;
-            width: 124px;
+            width: 120px;
+            enabled: root.enabled;
             options: ["默认音效", "系统通知", "消息提示", "邮件提示", "清脆提示", "警告提示", "错误提示", "单音·叮", "单音·咚", "单音·嘀", "单音·嗒", "单音·嘟", "单音·啵", "单音·铃", "单音·晶", "单音·木", "单音·云", "双音·清亮", "双音·柔和", "双音·明快", "双音·沉稳", "双音·水韵", "双音·星辉", "静音"];
             current-index <=> root.sound-index;
             selected(idx) => { root.sound-preview(idx); }
@@ -1126,8 +1132,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> camera-zoom-text: "";
 
     // ── 通知卡片 ───────────────────────────────────────────────────────────
-    in-out property <bool> pause-clipboard-notifications: false;
-    in-out property <bool> pause-other-notifications: false;
+    in-out property <bool> clip-notifications-enabled: true;
+    in-out property <bool> other-notifications-enabled: true;
     in-out property <bool> mute-notification-sounds: false;
     in-out property <bool> autostart-enabled: false;
     in-out property <int> card-position-index: 0;
@@ -1189,7 +1195,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> send-failure-ms-text: "6";
     in-out property <bool> send-show-progress-card: true;
     in-out property <bool> send-pin-progress-bottom: true;
-    in-out property <bool> send-sound-enabled: true;
+    in-out property <bool> send-notify-enabled: true;
+    in-out property <int> send-sound-index: 0;
     in-out property <string> kdeconnect-cli-path: "";
     in property <string> kde-cli-status: "自动检测 kdeconnect-cli";
     in property <[string]> kde-device-labels: [];
@@ -2148,25 +2155,6 @@ export component SettingsWindow inherits Window {
 
                     SettingGroup {
                         spacing: 2px;
-                        title: "开关与启动";
-                        GroupBox {
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                SwitchCell { outer-tl: true; title: "暂停剪贴板通知"; subtitle: "立即生效"; checked <=> root.pause-clipboard-notifications; }
-                                SwitchCell { outer-tr: true; title: "暂停其它通知"; subtitle: "截图 / 应用，立即生效"; checked <=> root.pause-other-notifications; }
-                            }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                SwitchCell { outer-bl: true; title: "静音所有提示音"; subtitle: "优先于单独开关"; checked <=> root.mute-notification-sounds; }
-                                SwitchCell { outer-br: true; title: "开机自启动"; subtitle: "写入 HKCU Run"; checked <=> root.autostart-enabled; }
-                            }
-                        }
-                    }
-
-                    SettingGroup {
-                        spacing: 2px;
                         title: "位置、堆叠与动效";
                         GroupBox {
                             HorizontalLayout {
@@ -2246,7 +2234,7 @@ export component SettingsWindow inherits Window {
 
                     SettingGroup {
                         spacing: 2px;
-                        title: "分来源通知（时长与音效）";
+                        title: "通知开关、时长与音效";
                         GroupBox {
                             FieldRow {
                                 outer-tl: true;
@@ -2255,7 +2243,13 @@ export component SettingsWindow inherits Window {
                                 subtitle: "留空用系统提示音";
                                 FieldInput { text <=> root.notif-sound-file; placeholder: "pixel_warm_soft.wav"; }
                             }
+                            SwitchCell {
+                                title: "静音所有提示音";
+                                subtitle: "全局静音，优先于各行音效";
+                                checked <=> root.mute-notification-sounds;
+                            }
                             NotifyRuleRow {
+                                enabled <=> root.watch-app-kde;
                                 title: "手机通知（KDE Connect）";
                                 subtitle: "KDE Connect 推送的手机通知";
                                 duration-text <=> root.kde-display-ms-text;
@@ -2263,6 +2257,7 @@ export component SettingsWindow inherits Window {
                                 sound-index <=> root.kde-sound-index;
                             }
                             NotifyRuleRow {
+                                enabled <=> root.watch-app-telegram;
                                 title: "Telegram";
                                 subtitle: "WatchedApps · Telegram";
                                 duration-text <=> root.telegram-display-ms-text;
@@ -2270,6 +2265,7 @@ export component SettingsWindow inherits Window {
                                 sound-index <=> root.telegram-sound-index;
                             }
                             NotifyRuleRow {
+                                enabled <=> root.watch-app-ayu;
                                 title: "AyuGram";
                                 subtitle: "WatchedApps · AyuGram";
                                 duration-text <=> root.ayu-display-ms-text;
@@ -2277,6 +2273,7 @@ export component SettingsWindow inherits Window {
                                 sound-index <=> root.ayu-sound-index;
                             }
                             NotifyRuleRow {
+                                enabled <=> root.watch-app-syncthing;
                                 title: "SyncTrayzor";
                                 subtitle: "WatchedApps · SyncTrayzor";
                                 duration-text <=> root.synctrayzor-display-ms-text;
@@ -2284,6 +2281,7 @@ export component SettingsWindow inherits Window {
                                 sound-index <=> root.synctrayzor-sound-index;
                             }
                             NotifyRuleRow {
+                                enabled <=> root.clip-notifications-enabled;
                                 title: "剪贴板";
                                 subtitle: "ClipDisplayMs · 不复用其它通知";
                                 duration-text <=> root.clip-display-ms-text;
@@ -2291,6 +2289,7 @@ export component SettingsWindow inherits Window {
                                 sound-index <=> root.clip-sound-index;
                             }
                             NotifyRuleRow {
+                                enabled <=> root.watch-folders-enabled;
                                 title: "文件夹监控";
                                 subtitle: "WatchFolders 新增文件通知";
                                 duration-text <=> root.folder-display-ms-text;
@@ -2298,8 +2297,23 @@ export component SettingsWindow inherits Window {
                                 sound-index <=> root.folder-sound-index;
                             }
                             NotifyRuleRow {
+                                enabled <=> root.send-notify-enabled;
+                                title: "文件传送（发送到手机）";
+                                subtitle: "发送进度、成功与失败卡片";
+                                duration-text <=> root.send-success-ms-text;
+                                sound-preview(idx) => { root.preview-notify-sound(idx); }
+                                sound-index <=> root.send-sound-index;
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                height: 44px;
+                                SwitchCell { title: "发送前立即显示进度卡片"; subtitle: "关闭则仅完成后弹最终卡片"; checked <=> root.send-show-progress-card; }
+                                SwitchCell { title: "发送中卡片固定置底"; subtitle: "底部常驻区"; checked <=> root.send-pin-progress-bottom; }
+                            }
+                            NotifyRuleRow {
                                 outer-bl: true;
                                 outer-br: true;
+                                enabled <=> root.other-notifications-enabled;
                                 title: "其它应用通知（默认）";
                                 subtitle: "未单独列出的 WatchedApps 通知";
                                 duration-text <=> root.notif-display-ms-text;
@@ -2336,6 +2350,18 @@ export component SettingsWindow inherits Window {
                 if root.current-tab == 3 : VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 10px;
+
+                    SettingGroup {
+                        title: "启动";
+                        GroupBox {
+                            SwitchCell {
+                                outer-tl: true; outer-tr: true; outer-bl: true; outer-br: true;
+                                title: "开机自启动";
+                                subtitle: "写入 HKCU Run";
+                                checked <=> root.autostart-enabled;
+                            }
+                        }
+                    }
 
                     SettingGroup {
                         title: "外观与主题";
@@ -2383,11 +2409,12 @@ export component SettingsWindow inherits Window {
                     SettingGroup {
                         title: "监视文件夹（WatchFolders）";
                         GroupBox {
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                SwitchCell { outer-tl: true; title: "启用文件夹监控"; subtitle: "新增文件弹通知"; checked <=> root.watch-folders-enabled; }
-                                SwitchCell { outer-tr: true; title: "包含子文件夹"; subtitle: "WatchFoldersIncludeSubdirs"; checked <=> root.watch-folders-include-subdirs; }
+                            SwitchCell {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "包含子文件夹";
+                                subtitle: "WatchFoldersIncludeSubdirs";
+                                checked <=> root.watch-folders-include-subdirs;
                             }
                             TextAreaRow {
                                 outer-bl: true;
@@ -2412,18 +2439,6 @@ export component SettingsWindow inherits Window {
                                 subtitle: root.notif-status-text;
                                 SmallBtn { width: 72px; label: "重新申请"; clicked => { root.request-notif-access(); } }
                                 SmallBtn { width: 96px; label: "打开系统设置"; clicked => { root.open-notif-settings(); } }
-                            }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                SwitchCell { title: "KDE Connect"; checked <=> root.watch-app-kde; }
-                                SwitchCell { title: "Telegram"; checked <=> root.watch-app-telegram; }
-                            }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                SwitchCell { title: "AyuGram"; checked <=> root.watch-app-ayu; }
-                                SwitchCell { title: "SyncTrayzor"; checked <=> root.watch-app-syncthing; }
                             }
                             TextAreaRow {
                                 outer-bl: true;
@@ -2563,33 +2578,16 @@ export component SettingsWindow inherits Window {
                     }
 
                     SettingGroup {
-                        title: "发送进度与反馈";
+                        title: "发送失败提示";
                         GroupBox {
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                SwitchCell { outer-tl: true; title: "发送前立即显示进度卡片"; subtitle: "0ms 弹出加载动画"; checked <=> root.send-show-progress-card; }
-                                SwitchCell { outer-tr: true; title: "发送中卡片固定置底"; subtitle: "底部常驻区"; checked <=> root.send-pin-progress-bottom; }
-                            }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                CompactFieldCell {
-                                    title: "发送成功停留时长";
-                                    subtitle: "SendSuccessMs";
-                                    FieldInput { text <=> root.send-success-ms-text; placeholder: "2.6"; suffix: "秒"; }
-                                }
-                                CompactFieldCell {
-                                    title: "发送失败停留时长";
-                                    subtitle: "默认 6 秒";
-                                    FieldInput { text <=> root.send-failure-ms-text; placeholder: "6"; suffix: "秒"; }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                SwitchCell { outer-bl: true; title: "发送完成播放提示音"; subtitle: "仍受全局静音约束"; checked <=> root.send-sound-enabled; }
-                                SwitchCell { outer-br: true; title: "接管 KDE Connect 推送的手机通知"; subtitle: "与 WatchedApps 双向同步"; checked <=> root.watch-app-kde; }
+                            FieldRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "发送失败停留时长";
+                                subtitle: "SendFailureMs，默认 6 秒";
+                                FieldInput { text <=> root.send-failure-ms-text; placeholder: "6"; suffix: "秒"; }
                             }
                         }
                     }

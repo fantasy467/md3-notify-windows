@@ -83,8 +83,12 @@ pub struct AppConfig {
     pub send_show_progress_card: bool,
     /// 发送中卡片固定底部置底
     pub send_pin_progress_bottom: bool,
-    /// 发送完成播放提示音（受全局静音约束）
+    /// 发送完成播放提示音（受全局静音约束；保留兼容旧配置）
     pub send_sound_enabled: bool,
+    /// 文件传送通知开关（发送进度/成功/失败卡片）
+    pub send_notify_enabled: bool,
+    /// 文件传送完成提示音预设（None = default；兼容旧 SendSoundEnabled）
+    pub send_sound_preset: Option<String>,
     pub corner_radius: i32,
     pub max_stacked_toasts: usize,
     pub toast_gap_px: i32,
@@ -190,6 +194,31 @@ impl AppConfig {
         normalize_sound_preset(self.clip_sound_preset.as_deref(), self.clip_sound_enabled)
     }
 
+    /// 文件传送完成音效预设（旧配置只有 SendSoundEnabled 时沿用 default / mute）
+    pub fn send_sound_preset_id(&self) -> String {
+        normalize_sound_preset(self.send_sound_preset.as_deref(), self.send_sound_enabled)
+    }
+
+    /// 归一化应用名并返回已知来源键：kdeconnect / telegram / ayugram / synctrayzor
+    pub fn source_rule_key(app_name: &str) -> Option<&'static str> {
+        let key: String = app_name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .flat_map(|c| c.to_lowercase())
+            .collect();
+        if key.contains("kdeconnect") {
+            Some("kdeconnect")
+        } else if key.contains("telegram") {
+            Some("telegram")
+        } else if key.contains("ayu") {
+            Some("ayugram")
+        } else if key.contains("synctrayzor") || key.contains("syncthing") {
+            Some("synctrayzor")
+        } else {
+            None
+        }
+    }
+
     /// 文件夹监控规则；旧配置未单独设置时继承其它通知默认规则（包括音效预设）
     pub fn folder_source_notify_rule(&self) -> SourceNotifyRule {
         let enabled = self.folder_sound_enabled.unwrap_or(self.notif_sound_enabled);
@@ -211,23 +240,7 @@ impl AppConfig {
     /// 归一化应用名后解析分软件规则：kdeconnect / telegram / ayugram / synctrayzor，
     /// 其余应用回退到其它通知默认规则。未知键也支持直接从 Map 精确匹配。
     pub fn resolve_app_source_notify_rule(&self, app_name: &str) -> SourceNotifyRule {
-        let key: String = app_name
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .flat_map(|c| c.to_lowercase())
-            .collect();
-        let rule_key = if key.contains("kdeconnect") {
-            "kdeconnect"
-        } else if key.contains("telegram") {
-            "telegram"
-        } else if key.contains("ayu") {
-            "ayugram"
-        } else if key.contains("synctrayzor") || key.contains("syncthing") {
-            "synctrayzor"
-        } else {
-            ""
-        };
-        if !rule_key.is_empty() {
+        if let Some(rule_key) = Self::source_rule_key(app_name) {
             if let Some(rule) = self.source_notify_rules.get(rule_key) {
                 return rule.clone();
             }
@@ -264,6 +277,8 @@ impl Default for AppConfig {
             send_show_progress_card: true,
             send_pin_progress_bottom: true,
             send_sound_enabled: true,
+            send_notify_enabled: true,
+            send_sound_preset: None,
             corner_radius: 12,
             max_stacked_toasts: 5,
             toast_gap_px: 8,
