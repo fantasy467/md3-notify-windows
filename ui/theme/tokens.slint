@@ -59,6 +59,8 @@ export global Theme {
     in-out property <color> field-bg: dark ? #2B2930 : #FFFFFF;
     in-out property <color> on-surface: dark ? #E8E6EC : #1D1B20;
     in-out property <color> on-surface-variant: dark ? #B9B5C0 : #524F56;
+    // 占位文字与设置说明统一使用的更浅前景色（与已填写文本形成明显区分）
+    in-out property <color> on-surface-subtle: on-surface-variant.with-alpha(0.62);
     in-out property <color> outline: dark ? #929299 : #78787D;
     in-out property <color> outline-variant: dark ? #4A4B52 : #C2C4C9;
     out property <color> shadow: #000000;

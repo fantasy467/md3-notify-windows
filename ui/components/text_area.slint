@@ -76,7 +76,7 @@ export component MdTextArea inherits VerticalLayout {
             }
         }
 
-        if root.text == "" && root.placeholder != "" && !input.has-focus : MdText {
+        if root.text == "" && root.placeholder != "" : MdText {
             x: 10px; y: 10px;
             width: parent.width - 20px;
             text: root.placeholder;
@@ -86,7 +86,7 @@ export component MdTextArea inherits VerticalLayout {
             type-emph-weight: Theme.type-body-medium-emph-weight;
             type-letter-spacing: Theme.type-body-medium-letter-spacing;
             type-emph-letter-spacing: Theme.type-body-medium-emph-letter-spacing;
-            color: root.enabled ? Theme.on-surface-variant : Theme.on-surface.with-alpha(Theme.disabled-content);
+            color: root.enabled ? Theme.on-surface-subtle : Theme.on-surface.with-alpha(Theme.disabled-content);
             wrap: word-wrap;
         }
 

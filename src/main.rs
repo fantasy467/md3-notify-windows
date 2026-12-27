@@ -393,6 +393,7 @@ fn open_history_window(
         let self_copied = Rc::clone(self_copied);
         let toasts = Rc::clone(toasts);
         let editor_request = Rc::clone(editor_request);
+        let cfg_ref = Rc::clone(cfg);
         window.on_item_clicked(move |index| {
             let Some((_orig, kind, full_text, target_path)) =
                 resolve_history_index(&view_ref, &history_ref, index)
@@ -408,7 +409,14 @@ fn open_history_window(
                 return;
             }
             if kind == "clip" {
-                *editor_request.borrow_mut() = Some(full_text);
+                let action = cfg_ref.borrow().clip_click_action.clone();
+                if action.eq_ignore_ascii_case("copy") {
+                    copy_history_text(&full_text, "已复制到剪贴板", &self_copied, &toasts);
+                } else if action.eq_ignore_ascii_case("txt") {
+                    open_clipboard_as_txt(&full_text, &toasts);
+                } else {
+                    *editor_request.borrow_mut() = Some(full_text);
+                }
                 return;
             }
             copy_history_text(&full_text, "已复制到剪贴板", &self_copied, &toasts);
@@ -1435,12 +1443,12 @@ fn pick_save_txt_dialog(_default_name: &str) -> Option<String> {
 
 /// 用系统默认程序打开文件（无控制台黑框）
 #[cfg(windows)]
-fn open_path_with_default(path: &str) {
+fn open_path_with_default(path: &str) -> bool {
     use windows::core::HSTRING;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = HSTRING::from(path);
-    unsafe {
+    let result = unsafe {
         ShellExecuteW(
             None,
             windows::core::w!("open"),
@@ -1448,12 +1456,58 @@ fn open_path_with_default(path: &str) {
             None,
             None,
             SW_SHOWNORMAL,
-        );
-    }
+        )
+    };
+    (result.0 as isize) > 32
 }
 
 #[cfg(not(windows))]
-fn open_path_with_default(_path: &str) {}
+fn open_path_with_default(_path: &str) -> bool {
+    false
+}
+
+/// 把剪贴板文本写成带 UTF-8 BOM 的临时 TXT，并交给系统默认 .txt 程序打开。
+fn open_clipboard_as_txt(text: &str, toasts: &Rc<ToastManager>) {
+    let dir = std::env::temp_dir().join("md3-notify-clipboard");
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        toasts.show_toned(
+            "打开 TXT 失败",
+            &format!("无法创建临时目录：{err}"),
+            "error",
+            4200,
+            2,
+        );
+        return;
+    }
+    let now = chrono::Local::now();
+    let path = dir.join(format!(
+        "剪贴板_{}_{}.txt",
+        now.format("%Y%m%d_%H%M%S"),
+        now.timestamp_subsec_millis()
+    ));
+    let mut body = String::with_capacity(text.len() + 3);
+    body.push('\u{feff}');
+    body.push_str(text);
+    if let Err(err) = std::fs::write(&path, body.as_bytes()) {
+        toasts.show_toned(
+            "打开 TXT 失败",
+            &format!("写入临时 TXT 失败：{err}"),
+            "error",
+            4200,
+            2,
+        );
+        return;
+    }
+    if !open_path_with_default(&path.to_string_lossy()) {
+        toasts.show_toned(
+            "打开 TXT 失败",
+            "系统没有可用的 .txt 默认程序，请先在 Windows 设置中关联记事本",
+            "error",
+            4600,
+            2,
+        );
+    }
+}
 
 #[cfg(windows)]
 fn open_notification_settings() {
@@ -4033,18 +4087,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "clip" => {
-                        let only_copy = poll_cfg
-                            .borrow()
-                            .clip_click_action
-                            .eq_ignore_ascii_case("copy");
+                        let clip_action = poll_cfg.borrow().clip_click_action.clone();
                         if let Some(full) = action.full_text.as_deref() {
-                            if only_copy {
+                            if clip_action.eq_ignore_ascii_case("copy") {
                                 copy_history_text(
                                     full,
                                     "已复制到剪贴板",
                                     &poll_self_copied,
                                     &poll_toasts,
                                 );
+                            } else if clip_action.eq_ignore_ascii_case("txt") {
+                                open_clipboard_as_txt(full, &poll_toasts);
                             } else {
                                 // 点击剪贴板通知卡片：打开独立编辑窗口（保存并复制）
                                 *poll_editor_request.borrow_mut() = Some(full.to_string());

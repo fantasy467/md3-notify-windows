@@ -412,7 +412,13 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_syncthing_new_device_name(SharedString::from(""));
     window.set_syncthing_confirm_open(false);
     window.set_folder_click_index(if cfg.folder_click_action.eq_ignore_ascii_case("open") { 1 } else { 0 });
-    window.set_clip_click_index(if cfg.clip_click_action.eq_ignore_ascii_case("copy") { 1 } else { 0 });
+    window.set_clip_click_index(if cfg.clip_click_action.eq_ignore_ascii_case("copy") {
+        1
+    } else if cfg.clip_click_action.eq_ignore_ascii_case("txt") {
+        2
+    } else {
+        0
+    });
 
     window.set_device_id(SharedString::from(cfg.device_id.as_str()));
     window.set_device_label(SharedString::from(cfg.device_label.as_str()));
@@ -688,7 +694,12 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.syncthing_api_key = text(window.get_syncthing_api_key()).trim().to_string();
     cfg.auto_start_syncthing = window.get_auto_start_syncthing();
     cfg.folder_click_action = if window.get_folder_click_index() == 1 { "open" } else { "reveal" }.to_string();
-    cfg.clip_click_action = if window.get_clip_click_index() == 1 { "copy" } else { "editor" }.to_string();
+    cfg.clip_click_action = match window.get_clip_click_index() {
+        1 => "copy",
+        2 => "txt",
+        _ => "editor",
+    }
+    .to_string();
 
     cfg.device_id = text(window.get_device_id()).trim().to_string();
     let label = text(window.get_device_label()).trim().to_string();

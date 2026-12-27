@@ -97,9 +97,9 @@ component SettingsNavHeading inherits Rectangle {
     background: transparent;
 
     MdText {
-        x: 12px;
+        x: 10px;
         y: 0px;
-        width: parent.width - 12px;
+        width: parent.width - 10px;
         height: parent.height;
         text: root.label;
         vertical-alignment: center;
@@ -113,6 +113,32 @@ component SettingsNavHeading inherits Rectangle {
         color: Theme.on-surface-variant;
         overflow: elide;
         wrap: no-wrap;
+    }
+}
+
+component SettingsNavCard inherits Rectangle {
+    in property <string> title;
+    horizontal-stretch: 1;
+    height: nav-body.preferred-height;
+    background: Theme.card-bg;
+    border-radius: 12px;
+    border-width: 0px;
+    clip: true;
+
+    nav-body := VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 2px;
+        alignment: start;
+
+        SettingsNavHeading { label: root.title; }
+        @children
     }
 }
 
@@ -132,9 +158,9 @@ component SettingsNavItem inherits Rectangle {
     animate background { duration: 140ms; easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0); }
 
     MdText {
-        x: 14px;
+        x: 12px;
         y: 0px;
-        width: parent.width - 24px;
+        width: parent.width - 20px;
         height: parent.height;
         text: root.label;
         vertical-alignment: center;
@@ -200,7 +226,7 @@ component SubText inherits MdText {
     type-emph-weight: Theme.type-body-small-emph-weight;
     type-letter-spacing: Theme.type-body-small-letter-spacing;
     type-emph-letter-spacing: Theme.type-body-small-letter-spacing;
-    color: Theme.on-surface-variant;
+    color: Theme.on-surface-subtle;
     horizontal-alignment: left;
     vertical-alignment: center;
     wrap: no-wrap;
@@ -1438,8 +1464,9 @@ export component SettingsWindow inherits Window {
         "直接打开文件",
     ];
     private property <[string]> click-clip-options: [
-        "打开编辑器",
+        "内置编辑器",
         "仅复制到剪贴板",
+        "默认 TXT 打开",
     ];
 
     // 点击窗口空白处退出键盘焦点模式
@@ -1475,27 +1502,26 @@ export component SettingsWindow inherits Window {
                     height: parent.height;
                     padding-left: 8px;
                     padding-right: 8px;
-                    padding-top: 12px;
+                    padding-top: 10px;
                     padding-bottom: 8px;
-                    spacing: 2px;
+                    spacing: 8px;
                     alignment: start;
 
-                    SettingsNavHeading { label: "投屏与画面"; }
-                    SettingsNavItem { label: "投屏"; selected: root.current-tab == 0; clicked => { root.current-tab = 0; root.tab-changed(0); } }
-                    SettingsNavItem { label: "画质与音频"; selected: root.current-tab == 1; clicked => { root.current-tab = 1; root.tab-changed(1); } }
-                    SettingsNavItem { label: "窗口与控制"; selected: root.current-tab == 2; clicked => { root.current-tab = 2; root.tab-changed(2); } }
+                    SettingsNavCard { title: "投屏与画面";
+                        SettingsNavItem { label: "投屏"; selected: root.current-tab == 0; clicked => { root.current-tab = 0; root.tab-changed(0); } }
+                        SettingsNavItem { label: "画质与音频"; selected: root.current-tab == 1; clicked => { root.current-tab = 1; root.tab-changed(1); } }
+                        SettingsNavItem { label: "窗口与控制"; selected: root.current-tab == 2; clicked => { root.current-tab = 2; root.tab-changed(2); } }
+                    }
 
-                    Rectangle { height: 6px; background: transparent; }
+                    SettingsNavCard { title: "通知与系统";
+                        SettingsNavItem { label: "通知卡片"; selected: root.current-tab == 3; clicked => { root.current-tab = 3; root.tab-changed(3); } }
+                        SettingsNavItem { label: "系统与外观"; selected: root.current-tab == 4; clicked => { root.current-tab = 4; root.tab-changed(4); } }
+                    }
 
-                    SettingsNavHeading { label: "通知与系统"; }
-                    SettingsNavItem { label: "通知卡片"; selected: root.current-tab == 3; clicked => { root.current-tab = 3; root.tab-changed(3); } }
-                    SettingsNavItem { label: "系统与外观"; selected: root.current-tab == 4; clicked => { root.current-tab = 4; root.tab-changed(4); } }
-
-                    Rectangle { height: 6px; background: transparent; }
-
-                    SettingsNavHeading { label: "扩展服务"; }
-                    SettingsNavItem { label: "KDE Connect"; selected: root.current-tab == 5; clicked => { root.current-tab = 5; root.tab-changed(5); } }
-                    SettingsNavItem { label: "Syncthing"; selected: root.current-tab == 6; clicked => { root.current-tab = 6; root.tab-changed(6); } }
+                    SettingsNavCard { title: "扩展服务";
+                        SettingsNavItem { label: "KDE Connect"; selected: root.current-tab == 5; clicked => { root.current-tab = 5; root.tab-changed(5); } }
+                        SettingsNavItem { label: "Syncthing"; selected: root.current-tab == 6; clicked => { root.current-tab = 6; root.tab-changed(6); } }
+                    }
                 }
             }
 
