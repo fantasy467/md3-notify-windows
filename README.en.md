@@ -116,7 +116,7 @@ Download the latest installer from [Releases](https://github.com/fantasy467/md3-
 ### Shutdown timer and countdown pill
 
 - Tray **定时关机 (Shutdown timer)** submenu: 1 / 5 / 15 / 30 minutes, 1 / 2 hours, Shut down now (with confirmation), Cancel shutdown.
-- Shows a frameless topmost draggable countdown pill with live time and Cancel button; tray menu title stays in sync; a reminder toast appears during the last 60 seconds.
+- Shows a frameless topmost pill at the bottom-right of the primary work area with theme page background, click-through input, a single-line stopwatch icon and monospaced countdown (icon turns error color under 5 minutes); no close button, cancel via tray "Shutdown → Cancel"; tray menu title stays in sync and a reminder toast appears during the last 60 seconds.
 - The timer is managed by the app and calls `shutdown.exe /s /t 0` with `CREATE_NO_WINDOW` at zero; exiting/restarting/cancelling cleans up timers and UI and leaves no scheduled shutdown behind.
 
 ### Settings window
