@@ -2869,7 +2869,31 @@ fn play_windows_media_or_beep(file_name: &str, fallback_beep: windows::Win32::UI
     let _ = unsafe { MessageBeep(fallback_beep) };
 }
 
-/// 按分来源音效预设播放：default=默认提示音文件；mute=静音；其余使用 Windows 内置 Media 音效（缺失回退系统蜂鸣）。
+/// 内嵌单音节提示音 WAV（避免安装包额外释放文件；SND_MEMORY + SND_ASYNC 直接播放静态字节）。
+const TONE_DING_WAV: &[u8] = include_bytes!("../assets/sounds/tone_ding.wav");
+const TONE_DONG_WAV: &[u8] = include_bytes!("../assets/sounds/tone_dong.wav");
+const TONE_DI_WAV: &[u8] = include_bytes!("../assets/sounds/tone_di.wav");
+const TONE_DA_WAV: &[u8] = include_bytes!("../assets/sounds/tone_da.wav");
+const TONE_DU_WAV: &[u8] = include_bytes!("../assets/sounds/tone_du.wav");
+const TONE_BO_WAV: &[u8] = include_bytes!("../assets/sounds/tone_bo.wav");
+
+#[cfg(windows)]
+fn play_embedded_tone_or_beep(
+    wav: &'static [u8],
+    fallback_beep: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
+) {
+    use windows::core::PCWSTR;
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+    let ptr = PCWSTR(wav.as_ptr() as *const u16);
+    let ok = unsafe { PlaySoundW(ptr, None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+    if !ok.as_bool() {
+        let _ = unsafe { MessageBeep(fallback_beep) };
+    }
+}
+
+/// 按分来源音效预设播放：default=默认提示音文件；mute=静音；其余使用 Windows 内置 Media 音效、
+/// 内嵌单音节提示音（叮/咚/嘀/嗒/嘟/啵），缺失时回退系统蜂鸣。
 #[cfg(windows)]
 fn play_alert_preset(preset: &str, default_file: &str, base_dir: &std::path::Path) {
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -2883,6 +2907,12 @@ fn play_alert_preset(preset: &str, default_file: &str, base_dir: &std::path::Pat
         "chime" => play_windows_media_or_beep("chimes.wav", MB_OK),
         "warning" => play_windows_media_or_beep("Windows Exclamation.wav", MB_ICONEXCLAMATION),
         "error" => play_windows_media_or_beep("Windows Critical Stop.wav", MB_ICONHAND),
+        "tone_ding" => play_embedded_tone_or_beep(TONE_DING_WAV, MB_ICONASTERISK),
+        "tone_dong" => play_embedded_tone_or_beep(TONE_DONG_WAV, MB_OK),
+        "tone_di" => play_embedded_tone_or_beep(TONE_DI_WAV, MB_ICONASTERISK),
+        "tone_da" => play_embedded_tone_or_beep(TONE_DA_WAV, MB_OK),
+        "tone_du" => play_embedded_tone_or_beep(TONE_DU_WAV, MB_OK),
+        "tone_bo" => play_embedded_tone_or_beep(TONE_BO_WAV, MB_ICONASTERISK),
         _ => play_alert_sound(default_file, base_dir),
     }
 }

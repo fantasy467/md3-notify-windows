@@ -69,7 +69,7 @@ fn parse_i32_or(text: &str, fallback: i32, min: i32) -> i32 {
     }
 }
 
-const SOUND_MODES: [&str; 8] = [
+const SOUND_MODES: [&str; 14] = [
     "default",
     "system_notify",
     "system_message",
@@ -77,12 +77,18 @@ const SOUND_MODES: [&str; 8] = [
     "chime",
     "warning",
     "error",
+    "tone_ding",
+    "tone_dong",
+    "tone_di",
+    "tone_da",
+    "tone_du",
+    "tone_bo",
     "mute",
 ];
 
 fn sound_index_of(enabled: bool, preset: &str) -> i32 {
     if !enabled || preset == "mute" {
-        return 7;
+        return 13;
     }
     match preset {
         "system_notify" => 1,
@@ -91,6 +97,12 @@ fn sound_index_of(enabled: bool, preset: &str) -> i32 {
         "chime" => 4,
         "warning" => 5,
         "error" => 6,
+        "tone_ding" => 7,
+        "tone_dong" => 8,
+        "tone_di" => 9,
+        "tone_da" => 10,
+        "tone_du" => 11,
+        "tone_bo" => 12,
         _ => 0,
     }
 }
