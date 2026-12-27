@@ -263,6 +263,7 @@ component NotifyRuleRow inherits Rectangle {
     in property <bool> outer-br: false;
     in-out property <string> duration-text: "3000";
     in-out property <int> sound-index: 0;
+    callback sound-preview(int);
 
     horizontal-stretch: 1;
     height: 44px;
@@ -302,6 +303,7 @@ component NotifyRuleRow inherits Rectangle {
             width: 124px;
             options: ["默认音效", "系统通知", "消息提示", "邮件提示", "清脆提示", "警告提示", "错误提示", "单音·叮", "单音·咚", "单音·嘀", "单音·嗒", "单音·嘟", "单音·啵", "静音"];
             current-index <=> root.sound-index;
+            selected(idx) => { root.sound-preview(idx); }
         }
     }
 }
@@ -1249,6 +1251,7 @@ export component SettingsWindow inherits Window {
     callback open-kde-connect();
     callback preview-notification();
     callback preview-send-progress();
+    callback preview-notify-sound(int);
     callback follow-system-font-toggled(bool);
     callback theme-mode-changed(int);
     callback theme-preset-changed(int);
@@ -2256,36 +2259,42 @@ export component SettingsWindow inherits Window {
                                 title: "手机通知（KDE Connect）";
                                 subtitle: "KDE Connect 推送的手机通知";
                                 duration-text <=> root.kde-display-ms-text;
+                                sound-preview(idx) => { root.preview-notify-sound(idx); }
                                 sound-index <=> root.kde-sound-index;
                             }
                             NotifyRuleRow {
                                 title: "Telegram";
                                 subtitle: "WatchedApps · Telegram";
                                 duration-text <=> root.telegram-display-ms-text;
+                                sound-preview(idx) => { root.preview-notify-sound(idx); }
                                 sound-index <=> root.telegram-sound-index;
                             }
                             NotifyRuleRow {
                                 title: "AyuGram";
                                 subtitle: "WatchedApps · AyuGram";
                                 duration-text <=> root.ayu-display-ms-text;
+                                sound-preview(idx) => { root.preview-notify-sound(idx); }
                                 sound-index <=> root.ayu-sound-index;
                             }
                             NotifyRuleRow {
                                 title: "SyncTrayzor";
                                 subtitle: "WatchedApps · SyncTrayzor";
                                 duration-text <=> root.synctrayzor-display-ms-text;
+                                sound-preview(idx) => { root.preview-notify-sound(idx); }
                                 sound-index <=> root.synctrayzor-sound-index;
                             }
                             NotifyRuleRow {
                                 title: "剪贴板";
                                 subtitle: "ClipDisplayMs · 不复用其它通知";
                                 duration-text <=> root.clip-display-ms-text;
+                                sound-preview(idx) => { root.preview-notify-sound(idx); }
                                 sound-index <=> root.clip-sound-index;
                             }
                             NotifyRuleRow {
                                 title: "文件夹监控";
                                 subtitle: "WatchFolders 新增文件通知";
                                 duration-text <=> root.folder-display-ms-text;
+                                sound-preview(idx) => { root.preview-notify-sound(idx); }
                                 sound-index <=> root.folder-sound-index;
                             }
                             NotifyRuleRow {
@@ -2294,6 +2303,7 @@ export component SettingsWindow inherits Window {
                                 title: "其它应用通知（默认）";
                                 subtitle: "未单独列出的 WatchedApps 通知";
                                 duration-text <=> root.notif-display-ms-text;
+                                sound-preview(idx) => { root.preview-notify-sound(idx); }
                                 sound-index <=> root.notif-sound-index;
                             }
                         }

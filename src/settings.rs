@@ -107,7 +107,7 @@ fn sound_index_of(enabled: bool, preset: &str) -> i32 {
     }
 }
 
-fn sound_mode_at(index: i32) -> &'static str {
+pub(crate) fn sound_mode_at(index: i32) -> &'static str {
     option_at(&SOUND_MODES, index)
 }
 

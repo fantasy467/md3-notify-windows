@@ -1922,6 +1922,19 @@ fn open_settings_window(
             preview_send_animation(&toasts, &base_dir, &snap);
         });
     }
+    {
+        let base_dir = base_dir.to_path_buf();
+        let weak = weak.clone();
+        window.on_preview_notify_sound(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let preset = settings::sound_mode_at(idx);
+            if preset == "mute" {
+                return;
+            }
+            let default_file = win.get_notif_sound_file().to_string();
+            play_alert_preset(preset, &default_file, &base_dir);
+        });
+    }
 
     // ── Syncthing 独立设置页回调（所有 REST 调用均投递后台线程） ─────────────
     {
