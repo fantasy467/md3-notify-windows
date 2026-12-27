@@ -2882,13 +2882,23 @@ fn play_windows_media_or_beep(file_name: &str, fallback_beep: windows::Win32::UI
     let _ = unsafe { MessageBeep(fallback_beep) };
 }
 
-/// 内嵌单音节提示音 WAV（避免安装包额外释放文件；SND_MEMORY + SND_ASYNC 直接播放静态字节）。
+/// 内嵌单/双音节提示音 WAV（避免安装包额外释放文件；SND_MEMORY + SND_ASYNC 直接播放静态字节）。
 const TONE_DING_WAV: &[u8] = include_bytes!("../assets/sounds/tone_ding.wav");
 const TONE_DONG_WAV: &[u8] = include_bytes!("../assets/sounds/tone_dong.wav");
 const TONE_DI_WAV: &[u8] = include_bytes!("../assets/sounds/tone_di.wav");
 const TONE_DA_WAV: &[u8] = include_bytes!("../assets/sounds/tone_da.wav");
 const TONE_DU_WAV: &[u8] = include_bytes!("../assets/sounds/tone_du.wav");
 const TONE_BO_WAV: &[u8] = include_bytes!("../assets/sounds/tone_bo.wav");
+const TONE_LING_WAV: &[u8] = include_bytes!("../assets/sounds/tone_ling.wav");
+const TONE_JING_WAV: &[u8] = include_bytes!("../assets/sounds/tone_jing.wav");
+const TONE_MU_WAV: &[u8] = include_bytes!("../assets/sounds/tone_mu.wav");
+const TONE_YUN_WAV: &[u8] = include_bytes!("../assets/sounds/tone_yun.wav");
+const TONE_CLEAR_WAV: &[u8] = include_bytes!("../assets/sounds/tone_clear.wav");
+const TONE_SOFT_WAV: &[u8] = include_bytes!("../assets/sounds/tone_soft.wav");
+const TONE_BRIGHT_WAV: &[u8] = include_bytes!("../assets/sounds/tone_bright.wav");
+const TONE_CALM_WAV: &[u8] = include_bytes!("../assets/sounds/tone_calm.wav");
+const TONE_WATER_WAV: &[u8] = include_bytes!("../assets/sounds/tone_water.wav");
+const TONE_STAR_WAV: &[u8] = include_bytes!("../assets/sounds/tone_star.wav");
 
 #[cfg(windows)]
 fn play_embedded_tone_or_beep(
@@ -2906,7 +2916,7 @@ fn play_embedded_tone_or_beep(
 }
 
 /// 按分来源音效预设播放：default=默认提示音文件；mute=静音；其余使用 Windows 内置 Media 音效、
-/// 内嵌单音节提示音（叮/咚/嘀/嗒/嘟/啵），缺失时回退系统蜂鸣。
+/// 内嵌单/双音节提示音（带自然尾音），缺失时回退系统蜂鸣。
 #[cfg(windows)]
 fn play_alert_preset(preset: &str, default_file: &str, base_dir: &std::path::Path) {
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -2926,6 +2936,16 @@ fn play_alert_preset(preset: &str, default_file: &str, base_dir: &std::path::Pat
         "tone_da" => play_embedded_tone_or_beep(TONE_DA_WAV, MB_OK),
         "tone_du" => play_embedded_tone_or_beep(TONE_DU_WAV, MB_OK),
         "tone_bo" => play_embedded_tone_or_beep(TONE_BO_WAV, MB_ICONASTERISK),
+        "tone_ling" => play_embedded_tone_or_beep(TONE_LING_WAV, MB_ICONASTERISK),
+        "tone_jing" => play_embedded_tone_or_beep(TONE_JING_WAV, MB_ICONASTERISK),
+        "tone_mu" => play_embedded_tone_or_beep(TONE_MU_WAV, MB_OK),
+        "tone_yun" => play_embedded_tone_or_beep(TONE_YUN_WAV, MB_OK),
+        "tone_clear" => play_embedded_tone_or_beep(TONE_CLEAR_WAV, MB_ICONASTERISK),
+        "tone_soft" => play_embedded_tone_or_beep(TONE_SOFT_WAV, MB_OK),
+        "tone_bright" => play_embedded_tone_or_beep(TONE_BRIGHT_WAV, MB_ICONASTERISK),
+        "tone_calm" => play_embedded_tone_or_beep(TONE_CALM_WAV, MB_OK),
+        "tone_water" => play_embedded_tone_or_beep(TONE_WATER_WAV, MB_ICONASTERISK),
+        "tone_star" => play_embedded_tone_or_beep(TONE_STAR_WAV, MB_ICONASTERISK),
         _ => play_alert_sound(default_file, base_dir),
     }
 }

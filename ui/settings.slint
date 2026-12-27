@@ -301,7 +301,7 @@ component NotifyRuleRow inherits Rectangle {
         FieldSelect {
             horizontal-stretch: 0;
             width: 124px;
-            options: ["默认音效", "系统通知", "消息提示", "邮件提示", "清脆提示", "警告提示", "错误提示", "单音·叮", "单音·咚", "单音·嘀", "单音·嗒", "单音·嘟", "单音·啵", "静音"];
+            options: ["默认音效", "系统通知", "消息提示", "邮件提示", "清脆提示", "警告提示", "错误提示", "单音·叮", "单音·咚", "单音·嘀", "单音·嗒", "单音·嘟", "单音·啵", "单音·铃", "单音·晶", "单音·木", "单音·云", "双音·清亮", "双音·柔和", "双音·明快", "双音·沉稳", "双音·水韵", "双音·星辉", "静音"];
             current-index <=> root.sound-index;
             selected(idx) => { root.sound-preview(idx); }
         }

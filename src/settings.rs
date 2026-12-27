@@ -69,7 +69,7 @@ fn parse_i32_or(text: &str, fallback: i32, min: i32) -> i32 {
     }
 }
 
-const SOUND_MODES: [&str; 14] = [
+const SOUND_MODES: [&str; 24] = [
     "default",
     "system_notify",
     "system_message",
@@ -83,28 +83,28 @@ const SOUND_MODES: [&str; 14] = [
     "tone_da",
     "tone_du",
     "tone_bo",
+    "tone_ling",
+    "tone_jing",
+    "tone_mu",
+    "tone_yun",
+    "tone_clear",
+    "tone_soft",
+    "tone_bright",
+    "tone_calm",
+    "tone_water",
+    "tone_star",
     "mute",
 ];
 
 fn sound_index_of(enabled: bool, preset: &str) -> i32 {
     if !enabled || preset == "mute" {
-        return 13;
+        return 23;
     }
-    match preset {
-        "system_notify" => 1,
-        "system_message" => 2,
-        "system_email" => 3,
-        "chime" => 4,
-        "warning" => 5,
-        "error" => 6,
-        "tone_ding" => 7,
-        "tone_dong" => 8,
-        "tone_di" => 9,
-        "tone_da" => 10,
-        "tone_du" => 11,
-        "tone_bo" => 12,
-        _ => 0,
-    }
+    SOUND_MODES
+        .iter()
+        .position(|p| *p == preset)
+        .map(|i| i as i32)
+        .unwrap_or(0)
 }
 
 pub(crate) fn sound_mode_at(index: i32) -> &'static str {
