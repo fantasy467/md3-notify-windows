@@ -1441,6 +1441,463 @@ fn pick_save_txt_dialog(_default_name: &str) -> Option<String> {
     None
 }
 
+// ───────────────────────── TXT 编辑器 / Windows 默认 .txt 关联 ─────────────────────────
+
+const TXT_EDITOR_APP_NAME: &str = "MD3 Notify";
+const TXT_EDITOR_PROG_ID: &str = "MD3Notify.Text";
+
+fn parse_txt_editor_arg(args: &[String]) -> Option<PathBuf> {
+    let first = args.first()?;
+    if first == "--edit-txt" {
+        return args
+            .get(1)
+            .map(|s| PathBuf::from(s.trim_matches('"')))
+            .filter(|p| !p.as_os_str().is_empty());
+    }
+    if let Some(rest) = first.strip_prefix("--edit-txt=") {
+        let rest = rest.trim().trim_matches('"');
+        if !rest.is_empty() {
+            return Some(PathBuf::from(rest));
+        }
+    }
+    // 直接通过「打开方式」或拖拽 exe 调用：仅一个文件路径参数
+    if args.len() == 1 && !first.starts_with('-') {
+        let s = first.trim_matches('"');
+        if !s.is_empty() {
+            return Some(PathBuf::from(s));
+        }
+    }
+    None
+}
+
+fn decode_text_bytes(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(&bytes[3..]).into_owned();
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::{
+            MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
+        };
+        unsafe {
+            let len = MultiByteToWideChar(
+                CP_ACP,
+                MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0),
+                bytes,
+                None,
+            );
+            if len > 0 {
+                let mut buf = vec![0u16; len as usize];
+                let n = MultiByteToWideChar(
+                    CP_ACP,
+                    MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0),
+                    bytes,
+                    Some(&mut buf),
+                );
+                if n > 0 {
+                    return String::from_utf16_lossy(&buf[..n as usize]);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// TXT 统一以 UTF-8 with BOM 保存，兼容记事本及常见中文编辑器。
+fn encode_txt_bytes(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() + 3);
+    out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    out.extend_from_slice(text.as_bytes());
+    out
+}
+
+#[cfg(windows)]
+fn show_error_message(title: &str, message: &str) {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text = HSTRING::from(message);
+    let caption = HSTRING::from(title);
+    unsafe {
+        let _ = MessageBoxW(None, &text, &caption, MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(not(windows))]
+fn show_error_message(title: &str, message: &str) {
+    eprintln!("{title}: {message}");
+}
+
+/// 独立 TXT 编辑模式：供 Windows 文件关联 / Open With 调用；不启动托盘、监听与通知服务。
+fn run_txt_editor_cli_mode(
+    cfg: &AppConfig,
+    path: PathBuf,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            show_error_message(
+                "无法打开 TXT 文件",
+                &format!("读取 {} 失败：{err}", path.display()),
+            );
+            return Ok(());
+        }
+    };
+    let text = decode_text_bytes(&bytes);
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+    let close_flag = Rc::new(Cell::new(false));
+    let action = Rc::new(Cell::new(EditorAction::None));
+    let window = build_editor_window(&close_flag, &action)?;
+    window.set_file_mode(true);
+    window.set_file_name(SharedString::from(file_name));
+    window.set_edit_text(SharedString::from(text.as_str()));
+    apply_editor_geometry(&window, cfg);
+    if let Err(err) = window.show() {
+        show_error_message("无法打开文本编辑器", &format!("{err}"));
+        return Ok(());
+    }
+    apply_editor_geometry(&window, cfg);
+    let req = window.get_focus_request().wrapping_add(1);
+    window.set_focus_request(req);
+    theme::apply_dwm_round_corners(&window);
+    theme::bring_window_to_front(&window);
+    theme::apply_default_window_icon(&window);
+    {
+        let weak = window.as_weak();
+        Timer::single_shot(Duration::from_millis(120), move || {
+            if let Some(win) = weak.upgrade() {
+                theme::bring_window_to_front(&win);
+                let req = win.get_focus_request().wrapping_add(1);
+                win.set_focus_request(req);
+                theme::apply_default_window_icon(&win);
+            }
+        });
+    }
+
+    let poll = Timer::default();
+    let poll_window = window.as_weak();
+    let poll_action = Rc::clone(&action);
+    let poll_close = Rc::clone(&close_flag);
+    let poll_path = path.clone();
+    poll.start(
+        TimerMode::Repeated,
+        Duration::from_millis(40),
+        move || {
+            if poll_close.replace(false) {
+                let _ = slint::quit_event_loop();
+                return;
+            }
+            match poll_action.replace(EditorAction::None) {
+                EditorAction::Cancel => {
+                    let _ = slint::quit_event_loop();
+                }
+                EditorAction::SaveAndCopy => {
+                    let Some(win) = poll_window.upgrade() else {
+                        return;
+                    };
+                    let text = win.get_edit_text().to_string();
+                    match std::fs::write(&poll_path, encode_txt_bytes(&text)) {
+                        Ok(()) => {
+                            win.set_status_text(SharedString::from(format!(
+                                "已保存：{}",
+                                chrono::Local::now().format("%H:%M:%S")
+                            )));
+                        }
+                        Err(err) => show_error_message(
+                            "保存 TXT 失败",
+                            &format!("写入 {} 失败：{err}", poll_path.display()),
+                        ),
+                    }
+                }
+                EditorAction::SaveTxt => {
+                    let Some(win) = poll_window.upgrade() else {
+                        return;
+                    };
+                    let text = win.get_edit_text().to_string();
+                    let default_name = poll_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "文本文档.txt".to_string());
+                    if let Some(save_path) = pick_save_txt_dialog(&default_name) {
+                        match std::fs::write(&save_path, encode_txt_bytes(&text)) {
+                            Ok(()) => {
+                                let _ = slint::quit_event_loop();
+                            }
+                            Err(err) => show_error_message(
+                                "另存为 TXT 失败",
+                                &format!("写入 {save_path} 失败：{err}"),
+                            ),
+                        }
+                    }
+                }
+                EditorAction::None => {}
+            }
+        },
+    );
+    let _ = slint::run_event_loop_until_quit();
+    poll.stop();
+    Ok(())
+}
+
+#[cfg(windows)]
+fn reg_write_bytes(
+    subkey: &str,
+    name: &str,
+    data: Option<&[u8]>,
+    kind: windows::Win32::System::Registry::REG_VALUE_TYPE,
+) -> Result<(), String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+    };
+    unsafe {
+        let mut hkey = HKEY::default();
+        let sub_w = HSTRING::from(subkey);
+        let err = RegCreateKeyW(HKEY_CURRENT_USER, &sub_w, &mut hkey);
+        if err.0 != 0 {
+            return Err(format!("写入注册表失败（{subkey}）：错误码 {}", err.0));
+        }
+        let name_w = HSTRING::from(name);
+        let name_ptr = if name.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(name_w.as_ptr())
+        };
+        let err = RegSetValueExW(hkey, name_ptr, None, kind, data);
+        let _ = RegCloseKey(hkey);
+        if err.0 != 0 {
+            return Err(format!(
+                "写入注册表失败（{subkey}\\{name}）：错误码 {}",
+                err.0
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn reg_write_sz(subkey: &str, name: &str, value: &str) -> Result<(), String> {
+    use windows::Win32::System::Registry::REG_SZ;
+    let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = unsafe {
+        std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * std::mem::size_of::<u16>())
+    };
+    reg_write_bytes(subkey, name, Some(bytes), REG_SZ)
+}
+
+/// 在 HKCU 注册 MD3 Notify 文本编辑器（不篡改受保护的 UserChoice）。
+#[cfg(windows)]
+fn register_txt_editor_association() -> Result<(), String> {
+    use windows::Win32::System::Registry::REG_NONE;
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("获取程序路径失败：{e}"))?
+        .to_string_lossy()
+        .to_string();
+    let command = format!("\"{exe}\" --edit-txt \"%1\"");
+    let icon = format!("\"{exe}\",0");
+    reg_write_sz(r"Software\Classes\MD3Notify.Text", "", "TXT 文本文件")?;
+    reg_write_sz(r"Software\Classes\MD3Notify.Text", "FriendlyTypeName", "TXT 文本文件")?;
+    reg_write_sz(r"Software\Classes\MD3Notify.Text", "Application", "md3-notify.exe")?;
+    reg_write_sz(r"Software\Classes\MD3Notify.Text\DefaultIcon", "", &icon)?;
+    reg_write_sz(r"Software\Classes\MD3Notify.Text\shell\open\command", "", &command)?;
+    reg_write_bytes(
+        r"Software\Classes\.txt\OpenWithProgids",
+        TXT_EDITOR_PROG_ID,
+        None,
+        REG_NONE,
+    )?;
+    reg_write_sz(
+        r"Software\Classes\Applications\md3-notify.exe",
+        "FriendlyAppName",
+        "MD3 Notify 文本编辑器",
+    )?;
+    reg_write_sz(
+        r"Software\Classes\Applications\md3-notify.exe\shell\open\command",
+        "",
+        &command,
+    )?;
+    reg_write_sz(
+        r"Software\Classes\Applications\md3-notify.exe\SupportedTypes",
+        ".txt",
+        "",
+    )?;
+    reg_write_sz(
+        r"Software\MD3Notify\Capabilities",
+        "ApplicationName",
+        TXT_EDITOR_APP_NAME,
+    )?;
+    reg_write_sz(
+        r"Software\MD3Notify\Capabilities",
+        "ApplicationDescription",
+        "MD3 Notify 文本查看器与编辑器",
+    )?;
+    reg_write_sz(
+        r"Software\MD3Notify\Capabilities\FileAssociations",
+        ".txt",
+        TXT_EDITOR_PROG_ID,
+    )?;
+    reg_write_sz(
+        r"Software\RegisteredApplications",
+        TXT_EDITOR_APP_NAME,
+        r"Software\MD3Notify\Capabilities",
+    )?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn register_txt_editor_association() -> Result<(), String> {
+    Err("仅 Windows 支持 TXT 文件关联".to_string())
+}
+
+/// 查询当前 Windows .txt 默认程序可执行文件路径。
+#[cfg(windows)]
+fn query_default_txt_exe() -> Option<String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::UI::Shell::{
+        AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE,
+    };
+    unsafe {
+        let mut len = 0u32;
+        let _ = AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            windows::core::w!(".txt"),
+            PCWSTR::null(),
+            None,
+            &mut len,
+        );
+        if len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize + 1];
+        let mut out_len = buf.len() as u32;
+        let hr = AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            windows::core::w!(".txt"),
+            PCWSTR::null(),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut out_len,
+        );
+        if hr.0 >= 0 && out_len > 0 {
+            let take = (out_len as usize).saturating_sub(1);
+            let value = String::from_utf16_lossy(&buf[..take]);
+            if !value.trim().is_empty() {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn query_default_txt_exe() -> Option<String> {
+    None
+}
+
+pub fn txt_association_status() -> String {
+    let Some(exe) = query_default_txt_exe() else {
+        return "尚未设置默认 TXT 程序；点击「设为默认」注册后按系统提示选择".to_string();
+    };
+    let name = Path::new(&exe)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| exe.clone());
+    if name.to_ascii_lowercase().contains("md3-notify") {
+        "当前已关联：MD3 Notify 文本编辑器".to_string()
+    } else {
+        format!("当前默认：{name}；点击「设为默认」后按系统提示切换")
+    }
+}
+
+#[cfg(windows)]
+fn open_txt_default_settings_impl() -> Result<(), String> {
+    use windows::core::w;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("ms-settings:defaultapps"),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result.0 as isize) > 32 {
+        Ok(())
+    } else {
+        Err("无法打开 Windows 默认应用设置".to_string())
+    }
+}
+
+#[cfg(windows)]
+fn open_txt_association_ui_impl() -> Result<(), String> {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        ApplicationAssociationRegistrationUI, IApplicationAssociationRegistrationUI,
+    };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let ui: IApplicationAssociationRegistrationUI =
+            CoCreateInstance(&ApplicationAssociationRegistrationUI, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| format!("无法打开系统默认程序界面：{e}"))?;
+        ui.LaunchAdvancedAssociationUI(windows::core::w!("MD3 Notify"))
+            .map_err(|e| format!("Windows 默认程序界面调用失败：{e}"))?;
+    }
+    Ok(())
+}
+
+pub fn set_default_txt_editor() -> Result<(), String> {
+    register_txt_editor_association()?;
+    #[cfg(windows)]
+    {
+        if open_txt_association_ui_impl().is_ok() {
+            return Ok(());
+        }
+        return open_txt_default_settings_impl().map_err(|e| {
+            format!("已注册，但无法自动打开系统默认程序界面：{e}")
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
+pub fn open_txt_default_apps_settings() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        open_txt_default_settings_impl()
+    }
+    #[cfg(not(windows))]
+    {
+        Err("仅 Windows 支持默认应用设置".to_string())
+    }
+}
+
 /// 用系统默认程序打开文件（无控制台黑框）
 #[cfg(windows)]
 fn open_path_with_default(path: &str) -> bool {
@@ -1650,6 +2107,7 @@ fn open_settings_window(
     theme::apply_to_settings(&window, &theme::snapshot());
     let startup_cfg = cfg.borrow().clone();
     settings::populate_window(&window, &startup_cfg, tray::autostart_enabled());
+    window.set_txt_association_status(SharedString::from(txt_association_status()));
     settings::apply_runtime_status(&window, &startup_cfg, &notif_handle.status_text(), notif_handle.status_code());
     reset_kde_state(kde_state);
     reset_syncthing_page_state(syncthing_page);
@@ -1950,6 +2408,39 @@ fn open_settings_window(
         window.on_open_kde_connect(move || match send_to_phone::open_kde_connect() {
             Ok(()) => {}
             Err(err) => toasts.show_toned("打开 KDE Connect 失败", &err, "error", 3600, 2),
+        });
+    }
+
+    {
+        let weak = weak.clone();
+        window.on_set_default_txt_editor(move || {
+            let result = set_default_txt_editor();
+            if let Some(win) = weak.upgrade() {
+                match result {
+                    Ok(()) => win.set_txt_association_status(SharedString::from(
+                        "已注册，请在系统界面选择「MD3 Notify」作为 .txt 默认程序",
+                    )),
+                    Err(err) => win.set_txt_association_status(SharedString::from(format!(
+                        "设置失败：{err}"
+                    ))),
+                }
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        window.on_open_txt_default_settings(move || {
+            let result = open_txt_default_apps_settings();
+            if let Some(win) = weak.upgrade() {
+                match result {
+                    Ok(()) => win.set_txt_association_status(SharedString::from(
+                        txt_association_status(),
+                    )),
+                    Err(err) => win.set_txt_association_status(SharedString::from(format!(
+                        "打开默认应用设置失败：{err}"
+                    ))),
+                }
+            }
         });
     }
 
@@ -3274,6 +3765,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(files) = parse_send_mode_args(&cli_args) {
         return run_send_cli_mode(&base_dir, initial_cfg, files);
+    }
+    if let Some(txt_path) = parse_txt_editor_arg(&cli_args) {
+        return run_txt_editor_cli_mode(&initial_cfg, txt_path);
     }
 
     // 开机自启默认开启：启动时以配置的 AutoStart 为准同步 HKCU Run（exe 移动后自动修正旧路径）

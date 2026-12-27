@@ -184,6 +184,7 @@ pub fn apply_runtime_status(
     let (ok, text) = send_to_phone::query_sendto_shortcut();
     window.set_sendto_status_ok(ok);
     window.set_sendto_status_text(SharedString::from(text));
+    window.set_txt_association_status(SharedString::from(crate::txt_association_status()));
 }
 
 /// 打开设置窗口时把当前配置灌入 Slint 属性（一次性、按需）。

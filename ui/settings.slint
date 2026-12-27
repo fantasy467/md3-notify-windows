@@ -1287,6 +1287,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> auto-start-syncthing: false;
     in-out property <int> folder-click-index: 0;
     in-out property <int> clip-click-index: 0;
+    in property <string> txt-association-status: "正在检查 .txt 默认程序…";
 
     // ── KDE Connect ────────────────────────────────────────────────────────
     in-out property <string> device-id: "";
@@ -1356,6 +1357,8 @@ export component SettingsWindow inherits Window {
     callback open-notif-settings();
     callback create-sendto-shortcut();
     callback open-kde-connect();
+    callback set-default-txt-editor();
+    callback open-txt-default-settings();
     callback preview-notification();
     callback preview-send-progress();
     callback preview-notify-sound(int);
@@ -2556,21 +2559,29 @@ export component SettingsWindow inherits Window {
                     }
 
                     SettingGroup {
-                        title: "通知点击行为";
+                        title: "剪贴板与 TXT 文件";
                         GroupBox {
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
-                                CompactFieldCell { outer-tl: true; outer-bl: true; label-width: 94px;
+                                CompactFieldCell { outer-tl: true; label-width: 94px;
                                     title: "文件 / 截图通知";
                                     subtitle: "点击文件卡片";
                                     FieldSelect { options: root.click-folder-options; current-index <=> root.folder-click-index; }
                                 }
-                                CompactFieldCell { outer-tr: true; outer-br: true; label-width: 94px;
+                                CompactFieldCell { outer-tr: true; label-width: 94px;
                                     title: "剪贴板通知";
-                                    subtitle: "点击剪贴板卡片";
+                                    subtitle: "点击卡片或历史条目";
                                     FieldSelect { options: root.click-clip-options; current-index <=> root.clip-click-index; }
                                 }
+                            }
+                            ActionRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "Windows 默认 TXT 编辑器";
+                                subtitle: root.txt-association-status;
+                                SmallBtn { width: 84px; label: "设为默认"; clicked => { root.set-default-txt-editor(); } }
+                                SmallBtn { width: 84px; label: "默认应用"; clicked => { root.open-txt-default-settings(); } }
                             }
                         }
                     }

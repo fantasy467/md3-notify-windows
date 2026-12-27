@@ -8,7 +8,9 @@ import { MdText } from "components/typography.slint";
 // 完整多行文本编辑；Ctrl+Enter 保存并复制 / Esc 关闭；底部「取消」「保存为 TXT」「保存并复制」
 export component EditorWindow inherits Window {
     default-font-family: Theme.font-family;
-    title: "编辑剪贴板内容";
+    title: root.file-mode
+        ? (root.file-name == "" ? "MD3 文本编辑器" : root.file-name + " — MD3 文本编辑器")
+        : "编辑剪贴板内容";
     min-width: 520px;
     min-height: 380px;
     preferred-width: 680px;
@@ -17,6 +19,9 @@ export component EditorWindow inherits Window {
 
     in-out property <string> edit-text: "";
     in-out property <int> focus-request: 0;
+    in property <bool> file-mode: false;
+    in property <string> file-name: "";
+    in-out property <string> status-text: "";
     callback cancel-clicked();
     callback save-clicked();
     callback save-txt-clicked();
@@ -65,7 +70,9 @@ export component EditorWindow inherits Window {
             spacing: 12px;
 
             MdText {
-                text: "完整文本（支持多行编辑；Ctrl+Enter 保存并复制，Esc 关闭；可另存为 TXT）";
+                text: root.file-mode
+                    ? "文件编辑（Ctrl+Enter 保存，Esc 关闭；可另存为 TXT）"
+                    : "完整文本（支持多行编辑；Ctrl+Enter 保存并复制，Esc 关闭；可另存为 TXT）";
                 type-size: Theme.type-body-small-size;
                 type-line-height-factor: Theme.type-body-small-line-height-factor;
                 type-weight: Theme.type-body-small-weight;
@@ -73,6 +80,16 @@ export component EditorWindow inherits Window {
                 type-letter-spacing: Theme.type-body-small-letter-spacing;
                 type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
                 color: Theme.on-surface-variant;
+            }
+            if root.status-text != "" : MdText {
+                text: root.status-text;
+                type-size: Theme.type-body-small-size;
+                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                type-weight: Theme.type-body-small-weight;
+                type-emph-weight: Theme.type-body-small-emph-weight;
+                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-body-small-letter-spacing;
+                color: Theme.on-surface-subtle;
             }
 
             card := Rectangle {
@@ -135,17 +152,17 @@ export component EditorWindow inherits Window {
                 cross-axis-alignment: center;
 
                 MdBarButton {
-                    label: "取消";
+                    label: root.file-mode ? "关闭" : "取消";
                     variant: 0;
                     clicked => { root.cancel-clicked(); }
                 }
                 MdBarButton {
-                    label: "保存为 TXT";
+                    label: root.file-mode ? "另存为..." : "保存为 TXT";
                     variant: 1;
                     clicked => { root.save-txt-clicked(); }
                 }
                 MdBarButton {
-                    label: "保存并复制";
+                    label: root.file-mode ? "保存" : "保存并复制";
                     variant: 2;
                     clicked => { root.save-clicked(); }
                 }
