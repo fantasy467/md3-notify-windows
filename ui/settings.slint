@@ -149,11 +149,21 @@ component SettingsNavItem inherits Rectangle {
     height: 34px;
     border-radius: 17px;
     clip: true;
-    background: root.selected
-        ? Theme.secondary-container
-        : (touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent);
+    background: root.selected ? Theme.secondary-container : transparent;
 
     animate background { duration: 140ms; easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0); }
+
+    // 统一 StateLayer + Ripple：与 34px 高的 17px 药丸圆角 1:1 对齐并裁切在圆角内。
+    touch := MdStateLayer {
+        x: 0px; y: 0px;
+        width: root.width;
+        height: root.height;
+        focusable: false;
+        state-color: Theme.on-surface;
+        layer-radius: root.border-radius;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 
     MdText {
         x: 12px;
@@ -174,18 +184,6 @@ component SettingsNavItem inherits Rectangle {
         wrap: no-wrap;
     }
 
-    touch := TouchArea {
-        x: 0px; y: 0px;
-        width: parent.width;
-        height: parent.height;
-        mouse-cursor: pointer;
-        pointer-event(ev) => {
-            if (ev.kind == PointerEventKind.down) {
-                Theme.keyboard-focus-mode = false;
-            }
-        }
-        clicked => { root.clicked(); }
-    }
 }
 
 component GroupTitle inherits MdText {
@@ -635,11 +633,14 @@ component ThemeSwatch inherits Rectangle {
         icon-color: Theme.on-primary;
         z: 3;
     }
-    touch := TouchArea {
-        x: 0px;
+    touch := MdStateLayer {
+        x: (root.width - 28px) / 2;
         y: 0px;
-        width: root.width;
+        width: 28px;
         height: 28px;
+        focusable: false;
+        state-color: Theme.on-surface;
+        layer-radius: 14px;
         mouse-cursor: pointer;
         clicked => { root.picked(); }
     }

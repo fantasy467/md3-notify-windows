@@ -3,7 +3,8 @@ import { MdFocusRing } from "focus_ring.slint";
 
 // MD3E 桌面紧凑 Switch：轨道 42x24 radius 12；关=surface-container-highest 轨道 + 2px outline；开=primary
 // knob-x：5 <-> 21（按住 2 / 19）；knob-size：14 <-> 18（按住 20）
-// 几何 220ms 弹性 + 轨道/滑块色彩 180ms 独立过渡
+// 几何 220ms 弹性 + 轨道/滑块色彩 180ms 独立过渡；
+// 三段弹簧状态（关/按住/开）下 x/width/height 与轨道/滑块颜色同步过渡，无矩形背景漏边。
 export component MdSwitch inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
@@ -31,6 +32,10 @@ export component MdSwitch inherits Rectangle {
         duration: 180ms;
         easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
     }
+    animate border-width {
+        duration: 220ms;
+        easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+    }
 
     // 固定 34x34 圆形 StateLayer，圆心跟随滑块中心
     Rectangle {
@@ -39,6 +44,7 @@ export component MdSwitch inherits Rectangle {
         width: 34px;
         height: 34px;
         border-radius: Theme.shape-full;
+        clip: true;
         background: root.checked ? Theme.primary : Theme.on-surface;
         opacity: !root.enabled ? 0.0
             : touch.pressed ? Theme.state-pressed

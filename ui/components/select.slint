@@ -124,6 +124,7 @@ export component MdSelect inherits Rectangle {
             transform-scale-y: menu-bg.shown ? 100% : 100% * Theme.menu-open-scale;
             background: Theme.floating-bg;
             border-radius: Theme.menu-radius;
+            clip: true;
             drop-shadow-color: Theme.enable-shadows ? Theme.floating-shadow-color : transparent;
             drop-shadow-blur: Theme.enable-shadows ? Theme.floating-shadow-blur : 0px;
             drop-shadow-offset-y: Theme.enable-shadows ? Theme.floating-shadow-y : 0px;
@@ -235,7 +236,10 @@ export component MdSelect inherits Rectangle {
                             enabled: !root.closing;
                             focusable: false;
                             state-color: opt-row.is-selected ? Theme.on-tertiary-container : Theme.on-surface;
-                            layer-radius: 0px;
+                            layer-tl-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-first ? Theme.card-radius : Theme.shape-xs);
+                            layer-tr-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-first ? Theme.card-radius : Theme.shape-xs);
+                            layer-bl-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-last ? Theme.card-radius : Theme.shape-xs);
+                            layer-br-radius: opt-row.is-selected ? Theme.card-radius : (opt-row.is-last ? Theme.card-radius : Theme.shape-xs);
                             clicked => {
                                 if (root.closing) { return; }
                                 root.current-index = idx;

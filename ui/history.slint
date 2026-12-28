@@ -140,7 +140,7 @@ export component HistoryWindow inherits Window {
             }
 
             // 占位符仅作视觉展示，不拦截点击；独立 TouchArea 点击转发聚焦
-            if root.search-text == "" && !search-input.has-focus : Rectangle {
+            if root.search-text == "" : Rectangle {
                 z: 2;
                 x: 44px;
                 y: 0px;
@@ -269,7 +269,10 @@ export component HistoryWindow inherits Window {
                     // 条目主体：鼠标点击 / Space / Return 触发主体动作；FocusRing 内缩 -5px、radius = 12 - 2
                     item-state := MdStateLayer {
                         state-color: Theme.on-surface;
-                        layer-radius: 0px;
+                        layer-tl-radius: row.r-top;
+                        layer-tr-radius: row.r-top;
+                        layer-bl-radius: row.r-bottom;
+                        layer-br-radius: row.r-bottom;
                         clicked => { search-input.clear-focus(); root.item-clicked(idx); }
                     }
 

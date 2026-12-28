@@ -3,6 +3,7 @@ export { Theme }
 import { MdIcon } from "components/icon.slint";
 import { MdText } from "components/typography.slint";
 import { MdExpressiveLoader } from "components/loading_indicator.slint";
+import { MdStateLayer } from "components/state_layer.slint";
 
 // 单个透明无框 ToastStackWindow，固定 8 个常驻槽位（禁止 for / VecModel 动态增删与节点重排）：
 // - 每个槽位直接绑定 Rust 写入的 current-y / current-opacity（无任何 Slint 隐式 animate y / opacity，
@@ -229,33 +230,39 @@ component ToastSlotCard inherits Rectangle {
             clicked => { root.card-clicked(root.info.id); }
         }
 
-        // 右上角 ×：悬停时 120ms 渐显；仅关闭卡片不触发主体动作
-        close-touch := TouchArea {
+        // 右上角 ×：悬停时 120ms 渐显；仅关闭卡片不触发主体动作。
+        // MdStateLayer 与 24px 圆按钮 1:1 圆角（12px）并裁切 Ripple，不出现尖角遮罩。
+        close-touch := MdStateLayer {
             x: shell.width - 16px - 24px;
             y: 8px;
             width: 24px;
             height: 24px;
             enabled: root.info.hovered && !root.info.exiting;
+            focusable: false;
             opacity: root.info.hovered ? 1.0 : 0.0;
+            state-color: root.info.tone == 1 ? Theme.on-success-container
+                : root.info.tone == 2 ? Theme.on-error-container
+                : Theme.on-surface-variant;
+            layer-radius: 12px;
             mouse-cursor: pointer;
             animate opacity {
                 duration: root.animations-enabled ? 120ms : 0ms;
                 easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
             }
             clicked => { root.card-dismissed(root.info.id); }
-            Rectangle {
-                width: parent.width; height: parent.height;
-                border-radius: Theme.shape-full;
-                background: close-touch.has-hover ? Theme.on-surface.with-alpha(Theme.state-hover) : transparent;
-                MdIcon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    name: "close";
-                    icon-size: 16px;
-                    icon-color: root.info.tone == 1 ? Theme.on-success-container
-                        : root.info.tone == 2 ? Theme.on-error-container
-                        : Theme.on-surface-variant;
-                }
+        }
+        MdIcon {
+            x: close-touch.x + (close-touch.width - self.width) / 2;
+            y: close-touch.y + (close-touch.height - self.height) / 2;
+            name: "close";
+            icon-size: 16px;
+            opacity: root.info.hovered ? 1.0 : 0.0;
+            icon-color: root.info.tone == 1 ? Theme.on-success-container
+                : root.info.tone == 2 ? Theme.on-error-container
+                : Theme.on-surface-variant;
+            animate opacity {
+                duration: root.animations-enabled ? 120ms : 0ms;
+                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
             }
         }
     }

@@ -1,33 +1,137 @@
 import { Theme } from "../theme/tokens.slint";
 
-// 统一 StateLayer + FocusScope：dragged > pressed > focused > hovered > none
+// 统一 StateLayer + FocusScope：hover/focus 过渡层 + 指针坐标起点 Ripple。
+// Ripple / ButtonGroup 按压反馈算法参考 Guang233/CirrusMusic（MIT License，Copyright (c) 2026 guang233）：
+// - Ripple 懒创建（首次按下才实例化）；扩散 225ms ease-out，淡入 75ms 到 state-pressed(0.10)，松开 150ms 淡出；
+// - 覆盖层与 Ripple 统一放进与宿主同圆角的 clip 容器，四角半径可分别传入，杜绝圆角外矩形/尖角漏边。
 // 鼠标/触控按下时退出 keyboard-focus-mode，Tab 导航进入时开启 keyboard-focus-mode。
 export component MdStateLayer inherits TouchArea {
     in property <bool> focusable: true;
     in property <color> state-color: Theme.on-surface;
     in property <length> layer-radius: 0px;
+    in property <length> layer-tl-radius: root.layer-radius;
+    in property <length> layer-tr-radius: root.layer-radius;
+    in property <length> layer-bl-radius: root.layer-radius;
+    in property <length> layer-br-radius: root.layer-radius;
+    in property <bool> ripple-enabled: true;
     out property <bool> has-focus <=> focus-scope.has-focus;
+    callback press-changed(bool);
+
+    // 懒创建 Ripple：首次 pointer down 后才实例化，之后复用同一节点避免每帧创建对象。
+    property <bool> ripple-created: false;
+    property <bool> ripple-grow: false;
+    property <bool> ripple-pending: false;
+    property <length> ripple-origin-x: 0px;
+    property <length> ripple-origin-y: 0px;
+    property <length> ripple-far: 0px;
+    property <length> ripple-start-diameter: Math.max(root.width, root.height) * 0.30;
+    property <length> ripple-diameter: root.ripple-grow
+        ? root.ripple-far * 2 + 20px
+        : root.ripple-start-diameter;
+    property <float> ripple-opacity: root.pressed && root.ripple-grow ? Theme.state-pressed : 0.0;
+    property <float> overlay-opacity: !root.enabled ? 0.0
+        : root.pressed && !root.ripple-enabled ? Theme.state-dragged
+        : focus-scope.has-focus ? Theme.state-focus
+        : root.has-hover ? Theme.state-hover
+        : 0.0;
 
     forward-focus: focus-scope;
+
+    // 按下位置来自 TouchArea.pressed-x/y（相对本组件的逻辑像素坐标）；用计算右上/左下/右下四角的最远距离作为扩散终点半径。
+    changed pressed => {
+        root.press-changed(self.pressed);
+        if (self.pressed) {
+            if (root.ripple-enabled) {
+                let px = self.pressed-x / 1px;
+                let py = self.pressed-y / 1px;
+                let dx0 = Math.max(0.0, px);
+                let dx1 = Math.max(0.0, self.width / 1px - px);
+                let dy0 = Math.max(0.0, py);
+                let dy1 = Math.max(0.0, self.height / 1px - py);
+                let d0 = Math.sqrt(dx0 * dx0 + dy0 * dy0);
+                let d1 = Math.sqrt(dx1 * dx1 + dy0 * dy0);
+                let d2 = Math.sqrt(dx0 * dx0 + dy1 * dy1);
+                let d3 = Math.sqrt(dx1 * dx1 + dy1 * dy1);
+                root.ripple-created = true;
+                root.ripple-grow = false;
+                root.ripple-pending = false;
+                root.ripple-origin-x = px * 1px;
+                root.ripple-origin-y = py * 1px;
+                root.ripple-far = Math.max(Math.max(d0, d1), Math.max(d2, d3)) * 1px;
+                // 下一 tick 改走目标值，让 diameter / opacity 从起始态开始真实插值（首帧不跳到终态）。
+                root.ripple-pending = true;
+            }
+        }
+    }
+
+    ripple-timer := Timer {
+        interval: 16ms;
+        running: root.ripple-pending;
+        triggered => {
+            root.ripple-grow = true;
+            root.ripple-pending = false;
+        }
+    }
 
     pointer-event(ev) => {
         if (ev.kind == PointerEventKind.down) {
             Theme.keyboard-focus-mode = false;
         }
+        if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+            if (root.ripple-pending) {
+                root.ripple-pending = false;
+            }
+        }
     }
 
-    Rectangle {
+    // 与宿主 1:1 同圆角的裁剪容器：StateLayer 与 Ripple 均被裁在圆角内，不会漏出尖角矩形。
+    overlay-clip := Rectangle {
+        x: 0px;
+        y: 0px;
         width: root.width;
         height: root.height;
-        border-radius: root.layer-radius;
-        background: !root.enabled ? transparent
-            : root.pressed ? root.state-color.with-alpha(Theme.state-dragged)
-            : focus-scope.has-focus ? root.state-color.with-alpha(Theme.state-focus)
-            : root.has-hover ? root.state-color.with-alpha(Theme.state-hover)
-            : transparent;
-        animate background {
-            duration: root.pressed ? 80ms : 100ms;
-            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+        border-top-left-radius: root.layer-tl-radius;
+        border-top-right-radius: root.layer-tr-radius;
+        border-bottom-left-radius: root.layer-bl-radius;
+        border-bottom-right-radius: root.layer-br-radius;
+        clip: true;
+        background: transparent;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            border-top-left-radius: root.layer-tl-radius;
+            border-top-right-radius: root.layer-tr-radius;
+            border-bottom-left-radius: root.layer-bl-radius;
+            border-bottom-right-radius: root.layer-br-radius;
+            background: root.state-color;
+            opacity: root.overlay-opacity;
+
+            animate opacity {
+                duration: root.pressed && !root.ripple-enabled ? 80ms : 100ms;
+                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+            }
+        }
+
+        if root.ripple-created && root.ripple-enabled : ripple-circle := Rectangle {
+            x: root.ripple-origin-x - self.width / 2;
+            y: root.ripple-origin-y - self.height / 2;
+            width: root.ripple-diameter;
+            height: root.ripple-diameter;
+            border-radius: root.ripple-diameter / 2;
+            background: root.state-color;
+            opacity: root.ripple-opacity;
+
+            animate width, height, border-radius {
+                duration: root.ripple-grow ? 225ms : 0ms;
+                easing: Easing.cubic-bezier(0.0, 0.0, 0.2, 1.0);
+            }
+            animate opacity {
+                duration: root.pressed ? 75ms : 150ms;
+                easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
+            }
         }
     }
 

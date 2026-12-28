@@ -2,6 +2,7 @@ import { Theme } from "../theme/tokens.slint";
 import { MdText } from "typography.slint";
 import { MdIcon } from "icon.slint";
 import { MdFocusRing } from "focus_ring.slint";
+import { MdStateLayer } from "state_layer.slint";
 
 // MD3E Tabs：桌面紧凑高 40；13px/500；选中 primary / 未选中 on-surface-variant；指示条 2.5px
 // 图标可选（icons 为空/缺省时纯文字等宽居中，无额外 icon 占位，适配设置页 6 个标签页）
@@ -99,65 +100,22 @@ export component MdTabBar inherits Rectangle {
                 }
             }
 
-            // StateLayer overlay（透明/半透明，100ms 过渡）
-            Rectangle {
-                x: 0; y: 0;
+            // 统一 MdStateLayer：与 Tab 矩形 1:1 圆角（0px）+ clip 容器 + Ripple；键盘 Space/Return 由 FocusScope 处理。
+            tab-touch := MdStateLayer {
+                x: 0px; y: 0px;
                 width: tab.width;
                 height: 40px;
-                border-radius: 0px;
-                background: tab.fg;
-                opacity: !tab-touch.enabled ? 0.0
-                    : tab-touch.pressed ? Theme.state-pressed
-                    : tab-focus.has-focus ? Theme.state-focus
-                    : tab-touch.has-hover ? Theme.state-hover
-                    : 0.0;
-                animate opacity {
-                    duration: Theme.motion-fast-effects;
-                    easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-                }
-            }
-
-            tab-touch := TouchArea {
-                x: 0; y: 0;
-                width: tab.width;
-                height: 40px;
-                pointer-event(ev) => {
-                    if (ev.kind == PointerEventKind.down) {
-                        Theme.keyboard-focus-mode = false;
-                    }
-                }
+                state-color: tab.fg;
+                layer-radius: 0px;
+                mouse-cursor: pointer;
                 clicked => {
                     root.current = idx;
                     root.selected(idx);
                 }
             }
 
-            tab-focus := FocusScope {
-                x: 0; y: 0;
-                width: 0px; height: 0px;
-                focus-on-tab-navigation: true;
-                focus-gained(reason) => {
-                    if (reason == FocusReason.tab-navigation) {
-                        Theme.keyboard-focus-mode = true;
-                    } else if (reason == FocusReason.pointer-click) {
-                        Theme.keyboard-focus-mode = false;
-                    }
-                }
-                key-pressed(event) => {
-                    if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
-                        Theme.keyboard-focus-mode = true;
-                    }
-                    if (event.text == Key.Space || event.text == Key.Return) {
-                        root.current = idx;
-                        root.selected(idx);
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-
             MdFocusRing {
-                active: tab-focus.has-focus;
+                active: tab-touch.has-focus;
                 ring-radius: 0px;
                 ring-offset: Theme.focus-ring-control-offset;
                 target-width: tab.width;

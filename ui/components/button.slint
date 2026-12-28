@@ -1,4 +1,6 @@
 import { Theme } from "../theme/tokens.slint";
+// MdButtonGroup 的按压微扩 / 邻项让宽算法参考 Guang233/CirrusMusic（MIT License，Copyright (c) 2026 guang233），
+// 在 Slint 层等价实现：按下项最多扩展自然宽度 0.15，相邻项等额让出内边距（每侧至少保留 4px），内角 8 -> 4 -> h/2。
 import { MdText } from "typography.slint";
 import { MdIcon } from "icon.slint";
 import { MdStateLayer } from "state_layer.slint";
@@ -156,7 +158,7 @@ export component MdIconButton inherits Rectangle {
     touch := MdStateLayer {
         enabled: root.enabled;
         state-color: root.content-color;
-        layer-radius: Theme.shape-full;
+        layer-radius: root.press-radius;
         clicked => { root.clicked(); }
     }
 
@@ -169,30 +171,60 @@ export component MdIconButton inherits Rectangle {
     }
 }
 
-// MD3E Connected ButtonGroup：间距 2px、外角 h/2、内角未选 8 / 按下 4 / 选中 h/2
+// MD3E Connected ButtonGroup：间距 2px、外角 h/2、内角未选 8 / 按下 4 / 选中 h/2；
+// 按下微扩（expanded-ratio 0.15）+ 相邻项等额让宽（每侧保留 >= 4px 内边距）。
 export component MdButtonGroup inherits Rectangle {
     in property <[string]> items: [];
     in-out property <int> selected: 0;
     in property <bool> enabled: true;
     callback selected-changed(int);
 
+    property <int> count: root.items.length;
+    property <length> gap: Theme.space-xxs;
+    property <length> base-w: root.count > 0
+        ? (root.width - root.gap * Math.max(0, root.count - 1)) / root.count
+        : 0px;
+    property <int> pressed-index: -1;
+    property <int> pressed-neighbors: root.pressed-index > 0 && root.pressed-index < root.count - 1
+        ? 2
+        : (root.count > 1 ? 1 : 0);
+    property <length> grow-amount: root.base-w * 0.15;
+    property <length> neighbor-shrink-limit: 8px;
+    property <length> neighbor-give: Math.min(
+        root.grow-amount / Math.max(1, root.pressed-neighbors),
+        root.neighbor-shrink-limit
+    );
+
     height: 40px;
     background: transparent;
 
     HorizontalLayout {
-        spacing: Theme.space-xxs;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        spacing: root.gap;
+        alignment: start;
 
         for item[idx] in root.items : seg := Rectangle {
             property <int> last: root.items.length - 1;
             property <bool> is-first: idx == 0;
             property <bool> is-last: idx == seg.last;
             property <bool> is-selected: idx == root.selected;
+            property <bool> is-pressed: idx == root.pressed-index;
+            property <bool> is-neighbor: root.pressed-index >= 0
+                && (idx == root.pressed-index - 1 || idx == root.pressed-index + 1);
             property <length> outer-r: 20px;
-            property <length> inner-r: segment-touch.pressed ? 4px : seg.is-selected ? 20px : 8px;
+            property <length> inner-r: seg.is-pressed ? 4px : seg.is-selected ? 20px : 8px;
+            property <length> seg-width: seg.is-pressed
+                ? root.base-w + root.neighbor-give * root.pressed-neighbors
+                : seg.is-neighbor
+                    ? root.base-w - root.neighbor-give
+                    : root.base-w;
             property <color> fg: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-content)
                 : seg.is-selected ? Theme.on-secondary-container : Theme.on-surface;
 
-            horizontal-stretch: 1;
+            width: seg.seg-width;
             height: 40px;
             background: !root.enabled ? Theme.on-surface.with-alpha(Theme.disabled-container)
                 : seg.is-selected ? Theme.secondary-container
@@ -205,12 +237,20 @@ export component MdButtonGroup inherits Rectangle {
             border-bottom-left-radius: seg.is-first ? seg.outer-r : seg.inner-r;
             border-bottom-right-radius: seg.is-last ? seg.outer-r : seg.inner-r;
 
+            animate width {
+                duration: Theme.motion-fast-spatial;
+                easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+            }
             animate border-top-left-radius, border-top-right-radius, border-bottom-left-radius, border-bottom-right-radius, background {
                 duration: Theme.motion-fast-spatial;
                 easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
             }
 
             MdText {
+                x: 4px;
+                y: 0px;
+                width: parent.width - 8px;
+                height: parent.height;
                 text: item;
                 type-size: Theme.type-label-large-size;
                 type-line-height-factor: Theme.type-label-large-line-height-factor;
@@ -221,14 +261,24 @@ export component MdButtonGroup inherits Rectangle {
                 color: seg.fg;
                 horizontal-alignment: center;
                 vertical-alignment: center;
-                width: parent.width;
-                height: parent.height;
+                overflow: elide;
+                wrap: no-wrap;
             }
 
             segment-touch := MdStateLayer {
                 enabled: root.enabled;
                 state-color: seg.fg;
-                layer-radius: 0px;
+                layer-tl-radius: seg.is-first ? seg.outer-r : seg.inner-r;
+                layer-tr-radius: seg.is-last ? seg.outer-r : seg.inner-r;
+                layer-bl-radius: seg.is-first ? seg.outer-r : seg.inner-r;
+                layer-br-radius: seg.is-last ? seg.outer-r : seg.inner-r;
+                press-changed(down) => {
+                    if (down) {
+                        root.pressed-index = idx;
+                    } else if (root.pressed-index == idx) {
+                        root.pressed-index = -1;
+                    }
+                }
                 clicked => {
                     root.selected = idx;
                     root.selected-changed(idx);
@@ -237,7 +287,9 @@ export component MdButtonGroup inherits Rectangle {
 
             MdFocusRing {
                 active: segment-touch.has-focus;
-                ring-radius: (seg.is-first || seg.is-last ? 25px : 13px);
+                ring-radius: seg.is-first || seg.is-last
+                    ? seg.outer-r + Theme.focus-ring-control-radius-add
+                    : seg.inner-r + Theme.focus-ring-control-radius-add;
                 ring-offset: Theme.focus-ring-control-offset;
                 target-width: seg.width;
                 target-height: seg.height;
