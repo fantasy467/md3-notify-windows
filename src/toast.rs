@@ -383,6 +383,7 @@ impl ToastManager {
             settings.visual_width_px,
             opts.payload.kind == "notif",
             settings.notif_font_size_px,
+            opts.replace_key.as_deref().is_some_and(|k| !k.is_empty()),
         );
         let duration = if opts.loading { 0.0 } else { duration_ms.max(600) as f64 };
         st.items.push(ToastItem {
@@ -617,6 +618,7 @@ fn empty_slot_info() -> ToastSlotInfo {
         content_visible: true,
         hovered: false,
         long_body: false,
+        keyed: false,
     }
 }
 
@@ -634,6 +636,7 @@ fn slot_info_from_item(item: &ToastItem) -> ToastSlotInfo {
         content_visible: item.content_visible,
         hovered: item.hovered,
         long_body: item.payload.kind == "notif",
+        keyed: item.replace_key.is_some(),
     }
 }
 
@@ -727,10 +730,21 @@ fn estimate_card_height(
     visual_w: f32,
     long_body: bool,
     font_px: i32,
+    keyed: bool,
 ) -> f32 {
     let scale = font_px.clamp(10, 24) as f32 / 12.0;
+    // 与 ui/toast.slint 的实测布局高度一致：
+    // 单行标题 + 单行正文 = 29 + 52*scale；每多一行正文 +23*scale。
+    // 两态 replace_key 卡片固定占「标题 1 行 + 正文最多 2 行」高度，加载/结果切换矩形不变。
+    if keyed {
+        return (29.0 + 75.0 * scale).ceil();
+    }
+    if body.trim().is_empty() {
+        return (29.0 + 30.0 * scale).ceil().max(68.0);
+    }
     let max_lines = if long_body { 12usize } else { 2usize };
-    let text_width = (visual_w.clamp(280.0, 640.0) - 104.0).max(60.0);
+    // 实际正文可用宽度 = 卡片宽 - 左右 padding(32) - 图标(36) - 间距(12) = 卡片宽 - 80。
+    let text_width = (visual_w.clamp(280.0, 640.0) - 80.0).max(60.0);
     let mut lines = 1usize;
     let mut width = 0.0f32;
     for ch in body.chars() {
@@ -749,11 +763,11 @@ fn estimate_card_height(
             width += char_w;
         }
     }
-    let title_h = if long_body { 2.7 * (font_px.clamp(10, 24) + 2) as f32 } else { 1.6 * (font_px.clamp(10, 24) + 2) as f32 };
-    let text_h = title_h
-        + if body.trim().is_empty() { 0.0 } else { 4.0 + lines as f32 * 16.0 * scale };
-    let content_h = text_h.max(36.0 * scale);
-    (24.0 + content_h).max(68.0)
+    let extra_lines = lines.saturating_sub(1) as f32;
+    let extra_title_lines = if long_body { 1.0 } else { 0.0 };
+    (29.0 + 52.0 * scale + extra_lines * 23.0 * scale + extra_title_lines * 20.0 * scale)
+        .ceil()
+        .max(68.0)
 }
 
 fn icon_for_badge(badge: &str) -> &'static str {
@@ -1012,6 +1026,7 @@ fn apply_pending_content_if_due(st: &mut StackState, settings: &ToastSettings, n
                 settings.visual_width_px,
                 item.payload.kind == "notif",
                 settings.notif_font_size_px,
+                item.replace_key.is_some(),
             );
         }
         st.items[idx].content_visible = true;
@@ -1404,12 +1419,17 @@ mod tests {
 
     #[test]
     fn estimate_height_grows_for_two_lines() {
-        let one = estimate_card_height("short", 360.0, false, 12);
-        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0, false, 12);
-        let long = estimate_card_height("第一行\n第二行\n第三行\n第四行\n第五行", 360.0, true, 12);
+        let one = estimate_card_height("short", 360.0, false, 12, false);
+        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0, false, 12, false);
+        let long = estimate_card_height("第一行\n第二行\n第三行\n第四行\n第五行", 360.0, true, 12, false);
         assert!(one >= 68.0);
         assert!(two >= one);
         assert!(long > two);
+        // 两态卡片加载/成功/失败/长文案统一固定高度（12px 字号下 104px），位置不随内容变化。
+        assert_eq!(estimate_card_height("正在发送…", 360.0, false, 12, true), 104.0);
+        assert_eq!(estimate_card_height("已发送成功", 360.0, false, 12, true), 104.0);
+        assert_eq!(estimate_card_height("失败：设备不可达 / 长错误文案", 360.0, false, 12, true), 104.0);
+        assert_eq!(estimate_card_height("正在发送…", 360.0, false, 18, true), 142.0);
     }
 
     #[test]
