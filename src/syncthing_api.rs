@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_WEB_URL: &str = "http://127.0.0.1:8384";
@@ -61,6 +61,10 @@ pub struct SyncthingFolderInfo {
     pub devices_label: String,
     pub device_ids: Vec<String>,
     pub preset_ok: bool,
+    /// `/rest/db/status` 的 `error` 简短原因（仅异常态非空）
+    pub error_detail: String,
+    /// 错误原因包含 folder marker missing，或本地 `.stfolder` 缺失：可一键恢复标记
+    pub can_recover_marker: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -137,6 +141,7 @@ pub enum SyncthingCommand {
     IgnorePendingDevice(String),
     AcceptPendingFolder { device_id: String, folder_id: String, label: String, path: String },
     IgnorePendingFolder { device_id: String, folder_id: String },
+    RecoverFolderMarker { id: String },
 }
 
 #[derive(Debug, Clone)]
@@ -797,7 +802,103 @@ fn parse_pending_folders(
     out
 }
 
-/// 读取完整快照（连接状态 / 本机 ID / 文件夹 / 设备 / 待确认请求）。必须后台线程调用。
+fn short_status_error(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        "Syncthing 未返回具体错误原因".to_string()
+    } else {
+        truncate(&collapsed, 140)
+    }
+}
+
+fn should_offer_marker_recovery(error_text: &str, folder_path: &str) -> bool {
+    let lower = error_text.to_lowercase();
+    lower.contains("folder marker missing")
+        || (!folder_path.trim().is_empty() && !Path::new(folder_path.trim()).join(".stfolder").exists())
+}
+
+fn stfolder_path(folder_path: &Path) -> PathBuf {
+    folder_path.join(".stfolder")
+}
+
+/// 为已存在的 `<folder_path>\.stfolder` 补齐 Windows「隐藏 + 系统」属性（保留原有属性，不调用 attrib.exe）。
+/// 返回是否实际写入属性；`.stfolder` 不存在或已同时具备 `+h +s` 时返回 `Ok(false)`。
+pub fn protect_stfolder(folder_path: &Path) -> Result<bool, String> {
+    let marker = stfolder_path(folder_path);
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, FILE_FLAGS_AND_ATTRIBUTES,
+            GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
+        };
+        let wide = HSTRING::from(marker.as_os_str());
+        let attrs = unsafe { GetFileAttributesW(&wide) };
+        if attrs == INVALID_FILE_ATTRIBUTES {
+            return Ok(false);
+        }
+        let wanted = FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0;
+        if attrs & wanted == wanted {
+            return Ok(false);
+        }
+        unsafe { SetFileAttributesW(&wide, FILE_FLAGS_AND_ATTRIBUTES(attrs | wanted)) }
+            .map_err(|e| format!("设置 .stfolder 隐藏/系统属性失败：{e}"))?;
+        Ok(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = &marker;
+        Ok(false)
+    }
+}
+
+/// 确保 `<folder_path>\.stfolder` 存在并具备隐藏 + 系统属性（新建文件夹 / 接受共享 / 一键恢复标记共用）。
+pub fn ensure_stfolder(folder_path: &Path) -> Result<(), String> {
+    fs::create_dir_all(folder_path)
+        .map_err(|e| format!("创建同步文件夹 {} 失败：{e}", folder_path.display()))?;
+    let marker = stfolder_path(folder_path);
+    match fs::metadata(&marker) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(format!("{} 已存在但不是文件夹", marker.display())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&marker)
+                .map_err(|e| format!("创建 .stfolder 标记失败（{}）：{e}", marker.display()))?;
+        }
+        Err(err) => return Err(format!("检查 .stfolder 标记失败（{}）：{err}", marker.display())),
+    }
+    protect_stfolder(folder_path)?;
+    Ok(())
+}
+
+/// 配置保存/接受共享成功后的标记保护：先等待 Syncthing 自建，极短等待后仍未生成则主动创建。
+fn protect_or_create_stfolder_after_config(folder_path: &str) -> String {
+    let trimmed = folder_path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let path = Path::new(trimmed);
+    let marker = stfolder_path(path);
+    if marker.exists() {
+        return match protect_stfolder(path) {
+            Ok(_) => String::new(),
+            Err(err) => format!("，但 .stfolder 属性保护失败：{err}"),
+        };
+    }
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(80));
+        if marker.exists() {
+            return match protect_stfolder(path) {
+                Ok(_) => String::new(),
+                Err(err) => format!("，但 .stfolder 属性保护失败：{err}"),
+            };
+        }
+    }
+    match ensure_stfolder(path) {
+        Ok(()) => String::new(),
+        Err(err) => format!("，但 .stfolder 标记创建/保护失败：{err}"),
+    }
+}
+
 pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
     let endpoint = resolve_endpoint(input);
     let mut snap = SyncthingSnapshot {
@@ -960,6 +1061,14 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                     } else {
                         remote_names.join("、")
                     };
+                    // 每次刷新/加载文件夹列表时静默补齐 .stfolder 的隐藏+系统属性（已具备时内部跳过，不重复写入）
+                    if !path.trim().is_empty() {
+                        let _ = protect_stfolder(Path::new(path.trim()));
+                    }
+                    let mut error_detail = String::new();
+                    let marker_missing_local = !path.trim().is_empty()
+                        && !Path::new(path.trim()).join(".stfolder").exists();
+                    let mut can_recover_marker = false;
                     let (state_label, state_tone) = if paused {
                         ("已暂停".to_string(), 2)
                     } else {
@@ -975,6 +1084,9 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                                 } else if state.contains("scan") || state.contains("sync") {
                                     ("同步中".to_string(), 1)
                                 } else if state.contains("error") {
+                                    let reason_raw = db.get("error").and_then(Value::as_str).unwrap_or("");
+                                    error_detail = short_status_error(reason_raw);
+                                    can_recover_marker = should_offer_marker_recovery(reason_raw, &path);
                                     ("异常".to_string(), 3)
                                 } else if state.contains("pause") {
                                     ("已暂停".to_string(), 2)
@@ -984,9 +1096,16 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                                     (state, 3)
                                 }
                             }
-                            Err(_) => ("异常".to_string(), 3),
+                            Err(err) => {
+                                error_detail = format!("读取同步状态失败：{}", truncate(&err.to_string(), 120));
+                                ("异常".to_string(), 3)
+                            }
                         }
                     };
+                    // 本地 .stfolder 缺失时也提供「恢复标记」入口（即使 Syncthing 尚未进入 error 态）
+                    if !paused && marker_missing_local {
+                        can_recover_marker = true;
+                    }
                     snap.folders.push(SyncthingFolderInfo {
                         id,
                         label,
@@ -999,6 +1118,8 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                         devices_label,
                         device_ids,
                         preset_ok: folder_has_fast_preset(folder),
+                        error_detail,
+                        can_recover_marker,
                     });
                 }
             }
@@ -1233,7 +1354,8 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                     &folder,
                 )
                 .map_err(|e| e.to_string())?;
-                Ok(format!("已保存文件夹「{label}」"))
+                let marker_note = protect_or_create_stfolder_after_config(path);
+                Ok(format!("已保存文件夹「{label}」{marker_note}"))
             } else {
                 let existing = api_get_json(&endpoint, "/rest/config/folders").map_err(|e| e.to_string())?;
                 if existing
@@ -1257,7 +1379,8 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                 );
                 api_send_json(&endpoint, "POST", "/rest/config/folders", &payload)
                     .map_err(|e| e.to_string())?;
-                Ok(format!("已添加文件夹「{label}」"))
+                let marker_note = protect_or_create_stfolder_after_config(path);
+                Ok(format!("已添加文件夹「{label}」{marker_note}"))
             }
         }
         SyncthingCommand::AddDevice { device_id, name } => {
@@ -1365,7 +1488,8 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                     percent_encode(folder_id)
                 ),
             );
-            Ok(format!("已接受文件夹共享「{label}」并套用极速双向同步预设"))
+            let marker_note = protect_or_create_stfolder_after_config(path);
+            Ok(format!("已接受文件夹共享「{label}」并套用极速双向同步预设{marker_note}"))
         }
         SyncthingCommand::IgnorePendingFolder { device_id, folder_id } => {
             api_delete(
@@ -1378,6 +1502,28 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
             )
             .map_err(|e| e.to_string())?;
             Ok("已忽略待接收文件夹请求".to_string())
+        }
+        SyncthingCommand::RecoverFolderMarker { id } => {
+            let folder = api_get_json(&endpoint, &format!("/rest/config/folders/{}", percent_encode(id)))
+                .map_err(|e| e.to_string())?;
+            let path = folder.get("path").and_then(Value::as_str).unwrap_or("").trim();
+            if path.is_empty() {
+                return Err("无法读取该文件夹的本地路径，请检查 Syncthing 配置".to_string());
+            }
+            ensure_stfolder(Path::new(path))?;
+            http_call(
+                &endpoint,
+                "POST",
+                &format!("/rest/db/scan?folder={}", percent_encode(id)),
+                None,
+                30000,
+            )
+            .map_err(|e| format!(".stfolder 标记已恢复，但触发重扫失败：{e}"))?;
+            let label = folder.get("label").and_then(Value::as_str).unwrap_or("").trim();
+            Ok(format!(
+                "已恢复「{}」的 .stfolder 标记（隐藏 + 系统属性）并触发重扫",
+                if label.is_empty() { id.as_str() } else { label }
+            ))
         }
     }
 }

@@ -27,6 +27,8 @@ export struct SyncthingFolderItem {
     paused: bool,
     devices-label: string,
     preset-ok: bool,
+    error-detail: string,
+    can-recover-marker: bool,
 }
 
 export struct SyncthingDeviceItem {
@@ -836,11 +838,14 @@ component SyncthingFolderCard inherits Rectangle {
     in property <bool> paused: false;
     in property <string> devices-label: "";
     in property <bool> preset-ok: false;
+    in property <string> error-detail: "";
+    in property <bool> can-recover-marker: false;
     in property <bool> enabled: true;
     callback scan-clicked();
     callback pause-clicked();
     callback edit-clicked();
     callback remove-clicked();
+    callback recover-marker-clicked();
 
     property <color> state-color: root.state-tone == 3 ? Theme.error
         : root.state-tone == 1 ? Theme.primary
@@ -914,11 +919,44 @@ component SyncthingFolderCard inherits Rectangle {
         SubText { text: root.path; }
         SubText { text: "共享设备：" + root.devices-label; }
 
+        if root.error-detail != "" : Rectangle {
+            horizontal-stretch: 1;
+            height: error-text.preferred-height + 12px;
+            background: Theme.error-container;
+            border-radius: 6px;
+            border-width: 0px;
+            clip: true;
+
+            error-text := MdText {
+                x: 8px;
+                y: 6px;
+                width: parent.width - 16px;
+                text: root.error-detail;
+                type-size: 11.5px;
+                type-line-height-factor: 1.4;
+                type-weight: Theme.type-body-small-weight;
+                type-emph-weight: Theme.type-body-small-emph-weight;
+                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                color: Theme.on-error-container;
+                wrap: word-wrap;
+                overflow: elide;
+                max-lines: 2;
+            }
+        }
+
         HorizontalLayout {
             spacing: 6px;
             alignment: end;
             cross-axis-alignment: center;
 
+            if root.can-recover-marker : SmallBtn {
+                width: 76px;
+                variant: 1;
+                label: "恢复标记";
+                enabled: root.enabled;
+                clicked => { root.recover-marker-clicked(); }
+            }
             SmallBtn { width: 66px; label: "立即重扫"; enabled: root.enabled; clicked => { root.scan-clicked(); } }
             SmallBtn { width: 66px; label: root.paused ? "恢复同步" : "暂停同步"; enabled: root.enabled; clicked => { root.pause-clicked(); } }
             SmallBtn { width: 52px; label: "编辑"; enabled: root.enabled; clicked => { root.edit-clicked(); } }
@@ -1612,6 +1650,7 @@ export component SettingsWindow inherits Window {
     callback syncthing-folder-save();
     callback syncthing-apply-fast-preset();
     callback syncthing-folder-scan(int);
+    callback syncthing-folder-recover-marker(int);
     callback syncthing-folder-pause(int);
     callback syncthing-folder-edit(int);
     callback syncthing-confirm-accepted(int, string);
@@ -3084,8 +3123,11 @@ export component SettingsWindow inherits Window {
                                 paused: folder.paused;
                                 devices-label: folder.devices-label;
                                 preset-ok: folder.preset-ok;
+                                error-detail: folder.error-detail;
+                                can-recover-marker: folder.can-recover-marker;
                                 enabled: !root.syncthing-busy;
                                 scan-clicked => { root.syncthing-folder-scan(idx); }
+                                recover-marker-clicked => { root.syncthing-folder-recover-marker(idx); }
                                 pause-clicked => { root.syncthing-folder-pause(idx); }
                                 edit-clicked => { root.syncthing-folder-edit(idx); }
                                 remove-clicked => {

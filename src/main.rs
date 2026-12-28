@@ -851,6 +851,8 @@ fn push_syncthing_snapshot(
             paused: f.paused,
             devices_label: SharedString::from(f.devices_label.as_str()),
             preset_ok: f.preset_ok,
+            error_detail: SharedString::from(f.error_detail.as_str()),
+            can_recover_marker: f.can_recover_marker,
         })
         .collect();
     win.set_syncthing_folders(ModelRc::new(VecModel::from(folders)));
@@ -2880,6 +2882,33 @@ fn open_settings_window(
             ) {
                 win.set_syncthing_busy(true);
                 win.set_syncthing_status_message(SharedString::from("正在触发文件夹重扫…"));
+            } else {
+                toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
+            }
+        });
+    }
+    {
+        let page = Rc::clone(syncthing_page);
+        let toasts = Rc::clone(toasts);
+        let weak = weak.clone();
+        let base_dir = base_dir.to_path_buf();
+        window.on_syncthing_folder_recover_marker(move |idx| {
+            let Some(win) = weak.upgrade() else { return };
+            let target = page
+                .borrow()
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.folders.get(idx.max(0) as usize).map(|f| f.id.clone()));
+            let Some(id) = target else { return };
+            let input = syncthing_input_from_window(&win, &base_dir);
+            if start_syncthing_action(
+                &page,
+                input,
+                syncthing_api::SyncthingCommand::RecoverFolderMarker { id },
+                false,
+            ) {
+                win.set_syncthing_busy(true);
+                win.set_syncthing_status_message(SharedString::from("正在恢复 .stfolder 标记并触发重扫…"));
             } else {
                 toasts.show("Syncthing", "已有操作正在进行，请稍候", "Syncthing", 1800);
             }
