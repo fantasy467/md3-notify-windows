@@ -10,9 +10,10 @@
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
-| 完整版 Full | `MD3Notify-Rust-Full-Setup-v__VERSION__.exe` | 集成 scrcpy __SCRCPY_VERSION__（win64 便携版）+ Syncthing __SYNCTHING_VERSION__（windows-amd64），并附带 KDE Connect __KDECONNECT_VERSION__ 离线安装包（可选安装；约 600 MB 为磁盘占用，常驻仅 3 个小进程） |
+| 完整版 Full | `MD3Notify-Rust-Full-Setup-v__VERSION__.exe` | 集成 scrcpy __SCRCPY_VERSION__（win64 便携版）+ Syncthing __SYNCTHING_VERSION__（windows-amd64），并附带 KDE Connect __KDECONNECT_VERSION__ 离线安装包（可选安装；约 600 MB 为磁盘占用，常驻仅 3 个小进程；Rust 内置 KDE 协议完成后可省去该组件） |
 | 精简版 Slim | `MD3Notify-Rust-Slim-Setup-v__VERSION__.exe` | 不集成第三方工具，自动查找本机 scrcpy / Syncthing / KDE Connect，也可在设置中指定路径 |
 
+- **KDE 协议正在用 Rust 重写并内置到软件本体**：完成后不再需要随完整版附带或单独安装约 600 MB 的官方 KDE Connect 桌面端，这部分磁盘占用差不多都能省下来；手机端仍安装 KDE Connect App。当前完整版仍附带官方离线安装包作为过渡。
 - 默认安装到 `%LOCALAPPDATA%\MD3Notify`，无需管理员权限；完整版与精简版共用 AppId 与安装目录，可直接覆盖升级或互相切换。
 - 覆盖升级自动结束 `md3-notify.exe`、`scrcpy.exe`、`adb.exe`、`syncthing.exe`，保留 `md3_config.json` 与 `notify_history.json`。
 - 发布附带 `SHA256SUMS.txt`；CI 在发布前执行静默安装冒烟测试（含 KDE Connect 静默安装验收）。
