@@ -954,6 +954,7 @@ fn run_link<S: Read + Write>(
 
     let mut line_buf: Vec<u8> = Vec::new();
     let mut read_buf = [0u8; 8192];
+    let disconnect_reason;
     'outer: loop {
         loop {
             match rx.try_recv() {
@@ -962,16 +963,22 @@ fn run_link<S: Read + Write>(
                         continue;
                     };
                     if let Err(e) = write_line(&mut stream, &value) {
-                        logger.log(format!("发送数据失败：{e}"));
+                        disconnect_reason = format!("写入失败：{e}");
                         break 'outer;
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => break 'outer,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    disconnect_reason = "发送通道关闭".to_string();
+                    break 'outer;
+                }
             }
         }
         match stream.read(&mut read_buf) {
-            Ok(0) => break,
+            Ok(0) => {
+                disconnect_reason = "对端关闭连接（EOF）".to_string();
+                break;
+            }
             Ok(n) => {
                 line_buf.extend_from_slice(&read_buf[..n]);
                 while let Some(pos) = line_buf.iter().position(|b| *b == b'\n') {
@@ -984,13 +991,13 @@ fn run_link<S: Read + Write>(
                     let replies = handle_packet(line, &peer_id, peer_ip, &peer_cert_der, &shared, &logger);
                     for reply in replies {
                         if let Err(e) = write_line(&mut stream, &reply) {
-                            logger.log(format!("发送应答失败：{e}"));
+                            disconnect_reason = format!("发送应答失败：{e}");
                             break 'outer;
                         }
                     }
                 }
                 if line_buf.len() > MAX_LINE_BYTES * 2 {
-                    logger.log("收到异常长的数据包，断开连接");
+                    disconnect_reason = "收到异常长的数据包".to_string();
                     break;
                 }
             }
@@ -1002,11 +1009,14 @@ fn run_link<S: Read + Write>(
             {
                 continue;
             }
-            Err(_) => break,
+            Err(e) => {
+                disconnect_reason = format!("读取失败：{e}");
+                break;
+            }
         }
     }
     unregister_connection(&shared, &peer_id, seq);
-    logger.log(format!("设备连接已断开：{peer_id}"));
+    logger.log(format!("设备连接已断开：{peer_id}（{disconnect_reason}）"));
 }
 
 fn verify_peer_cert_id(cert_der: &[u8], peer_id: &str) -> Result<(), String> {
@@ -1356,7 +1366,15 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
             let mut last_udp_error_log: Option<Instant> = None;
             let mut buf = [0u8; 8192];
             loop {
-                if last_broadcast.elapsed() >= Duration::from_secs(3) {
+                let any_connected = shared
+                    .lock()
+                    .unwrap()
+                    .devices
+                    .values()
+                    .any(|p| p.connected);
+                // 已连接时停止周期性 UDP 广播：Android 收到广播会主动重连并替换旧 socket，
+                // 3 秒一广播会导致每 3 秒重连一次。未连接时每 8 秒广播一次即可。
+                if !any_connected && last_broadcast.elapsed() >= Duration::from_secs(8) {
                     last_broadcast = Instant::now();
                     let packet = identity_udp_packet(&identity, tcp_port);
                     if let Ok(mut bytes) = serde_json::to_vec(&packet) {
