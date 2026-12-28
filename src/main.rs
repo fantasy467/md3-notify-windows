@@ -45,6 +45,8 @@ use slint::{
     TimerMode, VecModel,
 };
 use std::cell::{Cell, RefCell};
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
@@ -3236,17 +3238,101 @@ fn open_settings_window(
 
 /// 保存配置并热应用（历史窗口保持打开；热键 / 监听列表提示下次启动生效）。
 #[allow(clippy::too_many_arguments)]
+fn kde_send_port_path(base_dir: &Path) -> PathBuf {
+    base_dir.join("kde_send.port")
+}
+
+fn start_kde_ipc_listener() -> Option<(u16, Receiver<Vec<String>>)> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+    let port = listener.local_addr().ok()?.port();
+    let (tx, rx) = mpsc::channel::<Vec<String>>();
+    std::thread::Builder::new()
+        .name("kde-send-ipc".to_string())
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(stream) = incoming else {
+                    continue;
+                };
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let Ok(read_clone) = stream.try_clone() else {
+                        return;
+                    };
+                    let mut reader = BufReader::new(read_clone);
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).is_err() {
+                        return;
+                    }
+                    let Ok(value) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+                        return;
+                    };
+                    let files: Vec<String> = value
+                        .get("files")
+                        .and_then(|f| f.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str())
+                                .map(ToString::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let ok = !files.is_empty() && tx.send(files).is_ok();
+                    let mut out = stream;
+                    let _ = writeln!(out, "{}", if ok { "{\"ok\":true}" } else { "{\"ok\":false}" });
+                    let _ = out.flush();
+                });
+            }
+        })
+        .ok()?;
+    Some((port, rx))
+}
+
+fn try_send_files_via_ipc(base_dir: &Path, files: &[String]) -> bool {
+    let Ok(port_text) = std::fs::read_to_string(kde_send_port_path(base_dir)) else {
+        return false;
+    };
+    let Ok(port) = port_text.trim().parse::<u16>() else {
+        return false;
+    };
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(800)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let request = serde_json::json!({ "cmd": "send", "files": files });
+    let Ok(line) = serde_json::to_string(&request) else {
+        return false;
+    };
+    if writeln!(stream, "{line}").is_err() || stream.flush().is_err() {
+        return false;
+    }
+    let mut reader = BufReader::new(stream);
+    let mut response = String::new();
+    if reader.read_line(&mut response).is_err() {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(response.trim())
+        .ok()
+        .and_then(|v| v.get("ok").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
+}
+
 fn restart_kde_builtin_service(
     service: &Rc<RefCell<Option<KdeService>>>,
     status: &Rc<RefCell<String>>,
     cfg: &AppConfig,
     base_dir: &Path,
     toasts: &Rc<ToastManager>,
+    ipc_port: u16,
 ) {
+    let port_path = kde_send_port_path(base_dir);
     // 先停旧服务（Drop 会置 running=false，后台线程 150~500ms 内退出并释放 1716 端口）
     if let Some(old) = service.borrow_mut().take() {
         drop(old);
     }
+    let _ = std::fs::remove_file(&port_path);
     if !cfg.kde_builtin_enabled {
         *status.borrow_mut() = "未启用".to_string();
         return;
@@ -3262,10 +3348,79 @@ fn restart_kde_builtin_service(
         Ok(svc) => {
             *status.borrow_mut() = svc.status_text();
             *service.borrow_mut() = Some(svc);
+            if ipc_port != 0 {
+                let _ = std::fs::write(&port_path, ipc_port.to_string());
+            }
         }
         Err(err) => {
             *status.borrow_mut() = format!("启动失败：{err}");
             toasts.show_toned("内置 KDE Connect 启动失败", &err, "error", 4600, 2);
+        }
+    }
+}
+
+fn handle_kde_ipc_send(
+    files: Vec<String>,
+    service: &Rc<RefCell<Option<KdeService>>>,
+    cfg: &Rc<RefCell<AppConfig>>,
+    toasts: &Rc<ToastManager>,
+) {
+    let guard = service.borrow();
+    let Some(svc) = guard.as_ref() else {
+        toasts.show_toned(
+            "内置 KDE Connect 未启用",
+            "请在 设置 → KDE Connect 开启内置服务后再使用发送到手机",
+            "error",
+            3600,
+            2,
+        );
+        return;
+    };
+    if !svc.has_connection() {
+        toasts.show_toned(
+            "手机未连接",
+            "请在手机打开 KDE Connect，确认已配对并连接后再发送",
+            "error",
+            3600,
+            2,
+        );
+        return;
+    }
+    let cfg_now = cfg.borrow().clone();
+    let label = if cfg_now.device_label.trim().is_empty() {
+        "手机".to_string()
+    } else {
+        cfg_now.device_label.trim().to_string()
+    };
+    let summary = send_to_phone::send_file_summary(&files)
+        .map(|(body, _)| body)
+        .unwrap_or_else(|_| format!("共 {} 个文件", files.len()));
+    if cfg_now.send_notify_enabled && cfg_now.send_show_progress_card {
+        toasts.show_keyed(
+            &format!("正在发送到 {label}…"),
+            &summary,
+            "send",
+            0,
+            0,
+            "kde_builtin_send",
+            cfg_now.send_pin_progress_bottom,
+            true,
+            true,
+        );
+    }
+    for file in &files {
+        if let Err(err) = svc.send_file(Path::new(file)) {
+            if cfg_now.send_notify_enabled {
+                toasts.finish_by_key(
+                    "kde_builtin_send",
+                    "发送到手机失败",
+                    &format!("{}：{err}", Path::new(file).file_name().and_then(|s| s.to_str()).unwrap_or(file)),
+                    "error",
+                    2,
+                    cfg_now.send_failure_ms.max(800),
+                );
+            }
+            break;
         }
     }
 }
@@ -3430,6 +3585,43 @@ fn pump_kde_builtin_events(
                         source: "KDE Connect".to_string(),
                     },
                 );
+            }
+            KdeEvent::FileSendResult { filename, path: _, result } => {
+                let cfg_now = cfg.borrow().clone();
+                if !cfg_now.send_notify_enabled {
+                    continue;
+                }
+                let label = if cfg_now.device_label.trim().is_empty() {
+                    "手机".to_string()
+                } else {
+                    cfg_now.device_label.trim().to_string()
+                };
+                match result {
+                    Ok(()) => {
+                        toasts.finish_by_key(
+                            "kde_builtin_send",
+                            &format!("已发送到 {label}"),
+                            &filename,
+                            "check",
+                            1,
+                            cfg_now.send_success_ms.max(800),
+                        );
+                        let sound_preset = cfg_now.send_sound_preset_id();
+                        if sound_preset != "mute" && !cfg_now.mute_notification_sounds {
+                            play_alert_preset(&sound_preset, &cfg_now.notif_sound_file, base_dir);
+                        }
+                    }
+                    Err(err) => {
+                        toasts.finish_by_key(
+                            "kde_builtin_send",
+                            "发送到手机失败",
+                            &format!("{filename}：{err}"),
+                            "error",
+                            2,
+                            cfg_now.send_failure_ms.max(800),
+                        );
+                    }
+                }
             }
             KdeEvent::PairingRequest { device_id: _, device_name } => {
                 toasts.show_toned(
@@ -3882,6 +4074,11 @@ fn run_send_cli_mode(
     cfg: AppConfig,
     files: Vec<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // 运行中的 MD3 Notify 若已启用内置 KDE Connect，则通过本机回环 IPC 交给主进程发送，
+    // 不再依赖官方 kdeconnect-cli。
+    if try_send_files_via_ipc(base_dir, &files) {
+        return Ok(());
+    }
     if !cfg.send_notify_enabled {
         // 文件传送通知关闭：静默发送，不创建 Toast 窗口与事件循环
         return match send_to_phone::send_files_with(
@@ -4089,9 +4286,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let toasts = Rc::new(ToastManager::new(settings::toast_settings_from_config(&startup)));
 
     // 内置 Rust KDE Connect（实验）：直接与手机官方 KDE Connect 通信
+    let (kde_ipc_port, kde_ipc_rx) = match start_kde_ipc_listener() {
+        Some((port, rx)) => (port, Some(rx)),
+        None => (0, None),
+    };
     let kde_builtin: Rc<RefCell<Option<KdeService>>> = Rc::new(RefCell::new(None));
     let kde_builtin_status: Rc<RefCell<String>> = Rc::new(RefCell::new("未启用".to_string()));
-    restart_kde_builtin_service(&kde_builtin, &kde_builtin_status, &startup, &base_dir, &toasts);
+    restart_kde_builtin_service(
+        &kde_builtin,
+        &kde_builtin_status,
+        &startup,
+        &base_dir,
+        &toasts,
+        kde_ipc_port,
+    );
+    let kde_send_ipc_rx: Rc<RefCell<Option<Receiver<Vec<String>>>>> = Rc::new(RefCell::new(kde_ipc_rx));
 
     let mut app_tray = tray::build_tray(&startup)?;
     app_tray.set_sunshine_state(sunshine::query_service_state());
@@ -4225,6 +4434,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let poll_kde_state = Rc::clone(&kde_state);
     let poll_kde_builtin = Rc::clone(&kde_builtin);
     let poll_kde_builtin_status = Rc::clone(&kde_builtin_status);
+    let poll_kde_send_ipc = Rc::clone(&kde_send_ipc_rx);
     let poll_settings_aux = Rc::clone(&settings_aux);
     let poll_syncthing_page = Rc::clone(&syncthing_page);
     let poll_notif_handle = Rc::clone(&notif_handle);
@@ -4326,6 +4536,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         &new_cfg,
                                         &poll_base_dir,
                                         &poll_toasts,
+                                        kde_ipc_port,
                                     );
                                     window.set_kde_builtin_status(SharedString::from(
                                         poll_kde_builtin_status.borrow().as_str(),
@@ -4497,6 +4708,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 theme::trim_working_set();
             }
 
+            // 0.12 本机 --send IPC：把发送请求交给运行中的内置 KDE Connect
+            {
+                let requests: Vec<Vec<String>> = {
+                    let guard = poll_kde_send_ipc.borrow();
+                    let mut list = Vec::new();
+                    if let Some(rx) = guard.as_ref() {
+                        while let Ok(files) = rx.try_recv() {
+                            list.push(files);
+                        }
+                    }
+                    list
+                };
+                for files in requests {
+                    handle_kde_ipc_send(files, &poll_kde_builtin, &poll_cfg, &poll_toasts);
+                }
+            }
             // 0.15 内置 Rust KDE Connect：事件分发（通知/剪贴板/文件/配对状态）
             {
                 let guard = poll_kde_builtin.borrow();
@@ -5309,5 +5536,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 主程序退出时清理定时关机倒计时 / 悬浮胶囊，并优雅关闭由本程序拉起的 syncthing.exe
     shutdown_main.borrow_mut().cleanup();
     syncthing_main.borrow_mut().shutdown();
+    let _ = std::fs::remove_file(kde_send_port_path(&base_dir));
     Ok(())
 }

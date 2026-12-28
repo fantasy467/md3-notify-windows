@@ -19,19 +19,19 @@
 | **美化通知 / 剪贴板 / TXT / 文件夹监控通知 / 定时关机** | MD3 Notify **本体自带**，装完就能用 | **自带**（完整版 / 精简版都有） | **不用装** |
 | **手机投屏到电脑操控**（`scrcpy`） | 把手机屏幕低延迟投到电脑上，直接用鼠标键盘操控手机（支持**投屏时自动熄灭手机屏幕，关投屏才点亮**） | **完整版自带**（精简版需另装） | **不用装 App**；只需在手机「开发者选项」打开 USB 调试 / 无线调试 |
 | **电脑手机双向同步文件夹**（`Syncthing`） | 自动双向同步自定义文件夹（例如手机截完图自动传到你指定的电脑盘符和目录）。*注：**SyncTrayzor** 只是以前给 Syncthing 套的老外壳，又臃肿又易坏，现在 **MD3 Notify 直接接管，不用再装 SyncTrayzor 了*** | **完整版自带**（精简版需另装） | 安装 **Syncthing**（推荐 Android 端的 Syncthing-Fork），扫码配对一次即可 |
-| **手机消息弹窗 / 双向传文件 / 共享剪贴板**（`KDE Connect`） | 把手机消息推送到电脑弹窗（**点卡片直接打开/唤出投屏**）；**电脑⇄手机双向传文件**（日常可替代 LocalSend）；跨设备共享剪贴板 | **完整版附带官方离线安装包**（安装时默认安装，可取消；精简版需另装 [官方 Windows 版 KDE Connect](https://github.com/KDE/kdeconnect-kde)） | 安装 **KDE Connect**（推荐 [Shizuku 版](https://github.com/fantasy467/kdeconnect-android-shizuku)，支持 Android 10+ 后台同步剪贴板） |
+| **手机消息弹窗 / 双向传文件 / 共享剪贴板**（`KDE Connect`） | 把手机消息推送到电脑弹窗（**点卡片直接打开/唤出投屏**）；**电脑⇄手机双向传文件**（日常可替代 LocalSend）；跨设备共享剪贴板 | **内置 Rust KDE Connect（设置页开启，实验）**，不装官方桌面版也能用；也可另装 [官方 Windows 版 KDE Connect](https://github.com/KDE/kdeconnect-kde) 作为回退 | 安装 **KDE Connect**（推荐 [Shizuku 版](https://github.com/fantasy467/kdeconnect-android-shizuku)，支持 Android 10+ 后台同步剪贴板） |
 | **串流电脑游戏/桌面到手机**（`Sunshine`） | 在电脑上跑的开源游戏串流服务端。**MD3 Notify 不包含它**，只是把「启动 / 停止 / 重启 Sunshine 服务」做进托盘菜单，免得你每次去系统服务里找 | **不自带**，玩串流才需另装 **Sunshine** | 玩串流时在手机安装 **Moonlight**（不玩串流完全可以忽略） |
 
 ---
 
 ## 下载与安装（完整版 vs 精简版）
 
-前往 [Releases](https://github.com/fantasy467/md3-notify-windows/releases) 下载最新安装包（当前最新：**`v2.8.0`**）。
+前往 [Releases](https://github.com/fantasy467/md3-notify-windows/releases) 下载最新安装包（当前最新：**`v2.9.0`**）。
 
 | 版本 | 安装包 | 适合谁 |
 | --- | --- | --- |
-| **完整版（新手推荐）** | `MD3Notify-Rust-Full-Setup-v2.8.0.exe` | 内置最新官方 **scrcpy v5.2** + **Syncthing v2.2.0**，并附带 **KDE Connect** 官方离线安装包（安装时可选），装完即可用投屏、文件夹同步和手机通知/文件互传 |
-| **精简版** | `MD3Notify-Rust-Slim-Setup-v2.8.0.exe` | 不附带第三方工具；适合只需要通知/剪贴板/TXT/关机，或电脑已装好 scrcpy / Syncthing / KDE Connect 的用户 |
+| **完整版（新手推荐）** | `MD3Notify-Rust-Full-Setup-v2.9.0.exe` | 内置最新官方 **scrcpy v5.2** + **Syncthing v2.2.0**，装完即可用投屏和文件夹同步；手机通知/剪贴板/文件互传使用设置页的内置 Rust KDE Connect（无需安装官方桌面版） |
+| **精简版** | `MD3Notify-Rust-Slim-Setup-v2.9.0.exe` | 不附带第三方工具；适合只需要通知/剪贴板/TXT/关机，或电脑已装好 scrcpy / Syncthing / KDE Connect 的用户 |
 
 * **免管理员安装**：默认装到 `%LOCALAPPDATA%\MD3Notify`，自动添加资源管理器右键「发送到 → 发送到手机」。
 * **无痛升级与切换**：两版共用目录，覆盖升级或互换时自动关闭旧进程并**完整保留配置与历史记录**（完整版换精简版会自动清理内置第三方工具）。

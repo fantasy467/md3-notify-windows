@@ -76,6 +76,11 @@ pub enum KdeEvent {
         filename: String,
         path: PathBuf,
     },
+    FileSendResult {
+        filename: String,
+        path: PathBuf,
+        result: Result<(), String>,
+    },
     PairingRequest {
         device_id: String,
         device_name: String,
@@ -673,92 +678,90 @@ fn start_send_file(
         peer_id, file_name, size, port
     ));
     let path = path.to_path_buf();
+    let path_for_event = path.clone();
+    let file_name_for_event = file_name.clone();
     let logger_thread = Arc::clone(logger);
+    let shared_thread = Arc::clone(shared);
     thread::spawn(move || {
-        // 给手机 30 秒连接载荷端口；std 无 accept 超时，借助 set_nonblocking 轮询。
-        if let Err(e) = listener.set_nonblocking(true) {
-            logger_thread.log(format!("发送文件失败：设置非阻塞失败 {e}"));
-            return;
-        }
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let accepted = loop {
-            match listener.accept() {
-                Ok((stream, addr)) => break Ok((stream, addr)),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        break Err("等待手机连接载荷端口超时".to_string());
+        let result: Result<(), String> = (|| {
+            // 给手机 30 秒连接载荷端口；std 无 accept 超时，借助 set_nonblocking 轮询。
+            listener
+                .set_nonblocking(true)
+                .map_err(|e| format!("设置非阻塞失败：{e}"))?;
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let (stream, _addr) = loop {
+                match listener.accept() {
+                    Ok(v) => break v,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            return Err("等待手机连接载荷端口超时".to_string());
+                        }
+                        thread::sleep(Duration::from_millis(100));
                     }
-                    thread::sleep(Duration::from_millis(100));
-                }
-                Err(e) => break Err(format!("accept 失败：{e}")),
-            }
-        };
-        let (stream, _addr) = match accepted {
-            Ok(v) => v,
-            Err(e) => {
-                logger_thread.log(format!("发送文件失败：{e}"));
-                return;
-            }
-        };
-        let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-        let config = make_server_config(&identity.cert_der, &identity.key_der, Some(peer_cert_der.clone()));
-        let conn = match rustls::ServerConnection::new(Arc::new(config)) {
-            Ok(c) => c,
-            Err(e) => {
-                logger_thread.log(format!("发送文件失败：创建载荷 TLS 服务端失败 {e}"));
-                return;
-            }
-        };
-        let mut tls = TlsServerStream::new(conn, stream);
-        if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
-            logger_thread.log(format!("发送文件载荷 TLS 握手失败：{e}"));
-            return;
-        }
-        let client_cert = tls
-            .conn
-            .peer_certificates()
-            .and_then(|certs| certs.first())
-            .map(|c| c.as_ref().to_vec());
-        if client_cert.as_deref() != Some(peer_cert_der.as_slice()) {
-            logger_thread.log("发送文件载荷的客户端证书与已配对设备不一致，已中止");
-            return;
-        }
-        let mut file = match File::open(&path) {
-            Ok(f) => f,
-            Err(e) => {
-                logger_thread.log(format!("发送文件失败：打开文件失败 {e}"));
-                return;
-            }
-        };
-        logger_thread.log(format!("手机已连接载荷端口，开始发送 {file_name}（{size} 字节）"));
-        let mut buf = [0u8; 64 * 1024];
-        let mut sent = 0u64;
-        let mut last_log = Instant::now();
-        loop {
-            let n = match file.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) => {
-                    logger_thread.log(format!("读取发送文件失败：{e}"));
-                    return;
+                    Err(e) => return Err(format!("accept 失败：{e}")),
                 }
             };
-            if let Err(e) = tls.write_all(&buf[..n]) {
-                logger_thread.log(format!("发送文件失败：{e}"));
-                return;
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+            let config = make_server_config(
+                &identity.cert_der,
+                &identity.key_der,
+                Some(peer_cert_der.clone()),
+            );
+            let conn = rustls::ServerConnection::new(Arc::new(config))
+                .map_err(|e| format!("创建载荷 TLS 服务端失败：{e}"))?;
+            let mut tls = TlsServerStream::new(conn, stream);
+            tls.conn
+                .complete_io(&mut tls.sock)
+                .map_err(|e| format!("载荷 TLS 握手失败：{e}"))?;
+            let client_cert = tls
+                .conn
+                .peer_certificates()
+                .and_then(|certs| certs.first())
+                .map(|c| c.as_ref().to_vec());
+            if client_cert.as_deref() != Some(peer_cert_der.as_slice()) {
+                return Err("客户端证书与已配对设备不一致".to_string());
             }
-            sent += n as u64;
-            if last_log.elapsed() >= Duration::from_secs(2) {
-                last_log = Instant::now();
-                let pct = if size > 0 { sent * 100 / size } else { 100 };
-                logger_thread.log(format!("发送文件 {file_name}：{pct}%（{sent}/{size}）"));
+            let mut file = File::open(&path).map_err(|e| format!("打开文件失败：{e}"))?;
+            logger_thread.log(format!(
+                "手机已连接载荷端口，开始发送 {file_name}（{size} 字节）"
+            ));
+            let mut buf = [0u8; 64 * 1024];
+            let mut sent = 0u64;
+            let mut last_log = Instant::now();
+            loop {
+                let n = match file.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) => return Err(format!("读取发送文件失败：{e}")),
+                };
+                tls.write_all(&buf[..n])
+                    .map_err(|e| format!("发送文件失败：{e}"))?;
+                sent += n as u64;
+                if last_log.elapsed() >= Duration::from_secs(2) {
+                    last_log = Instant::now();
+                    let pct = if size > 0 { sent * 100 / size } else { 100 };
+                    logger_thread.log(format!("发送文件 {file_name}：{pct}%（{sent}/{size}）"));
+                }
             }
+            let _ = tls.flush();
+            logger_thread.log(format!("文件发送完成：{file_name}（{sent} 字节）"));
+            Ok(())
+        })();
+        if let Err(e) = &result {
+            logger_thread.log(format!("发送文件失败：{file_name_for_event}：{e}"));
         }
-        let _ = tls.flush();
-        logger_thread.log(format!("文件发送完成：{file_name}（{sent} 字节）"));
+        emit_event(
+            &shared_thread,
+            KdeEvent::FileSendResult {
+                filename: file_name_for_event,
+                path: path_for_event,
+                result,
+            },
+        );
     });
+
     Ok(())
 }
 
@@ -1660,6 +1663,13 @@ impl KdeService {
 
     pub fn try_recv_event(&self) -> Option<KdeEvent> {
         self.events_rx.try_recv().ok()
+    }
+
+    pub fn has_connection(&self) -> bool {
+        let st = self.shared.lock().unwrap();
+        st.devices
+            .iter()
+            .any(|(id, p)| p.connected && st.connections.contains_key(id))
     }
 
     pub fn status_text(&self) -> String {
