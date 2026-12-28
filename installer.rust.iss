@@ -11,7 +11,7 @@
 ;   kdeconnect\kdeconnect-setup.exe（KDE Connect 官方 Windows 离线安装包）
 ; 其他资源（图标 / 默认提示音）从仓库根目录读取。
 #ifndef MyAppVersion
-  #define MyAppVersion "2.7.9"
+  #define MyAppVersion "2.8.0"
 #endif
 #ifndef MyAppEdition
   #define MyAppEdition "Full"
