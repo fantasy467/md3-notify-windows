@@ -1,14 +1,16 @@
 # MD3 Notify v__VERSION__
 
-纯原生 Rust + Slint 重写的 Windows 通知、剪贴板、TXT 编辑、手机投屏与跨设备效率工具。功能介绍与使用说明见 [README](https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/README.md)。
+纯原生 Rust + Slint 重写的 Windows 通知、剪贴板、TXT 编辑、手机投屏与跨设备效率工具。功能介绍与使用说明见 [README](https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/README.md) / [English README](https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/README.en.md)。
 
 ## 本版更新
 
-- **修复 scrcpy 投屏窗口位置异常**：此前多开几次投屏后窗口会越来越靠上，标题栏/顶部操作栏被屏幕边缘遮住，甚至无法拖动或关闭窗口，只能 Alt+F4。
-- **修正位置保存坐标语义**：scrcpy/SDL 的 `--window-x/--window-y` 使用客户区左上角坐标，旧版保存的是 `GetWindowRect` 外框左上角坐标，导致每次恢复都向上累计偏移约一个标题栏高度；现改为通过 `ClientToScreen` 采集客户区坐标，反复打开/关闭后位置保持稳定。
-- **恢复窗口时自动保证可操作**：启动前将保存的位置夹紧到对应显示器工作区内，确保标题栏和关闭按钮可见；过宽窗口按比例收窄，运行中若窗口被异常移到屏幕外也会自动拉回。
-- **避免保存异常窗口状态**：隐藏、最小化、最大化及全屏窗口不再写入窗口位置记录；旧配置里已偏移的坐标会自动纠正并迁移为新坐标。
-- **改善位置记忆稳定性**：修复偏移后偶发回退居中造成的“有时记住、有时记不住”现象，多台设备可分别稳定记住上次位置。
+- **渲染与清晰度升级**：默认切换为 `winit + Skia` 硬件加速抗锯齿渲染，并启用 Per-Monitor DPI v2 感知，125%/150% 等多屏缩放比例下文字、开关圆角、按钮与 SVG 图标更清晰锐利，不再被系统拉伸发糊。
+- **全新交互动效引擎**：移植 CirrusMusic 闭式解析弹簧到 Rust，设置页开关改为 `selection / position / handle` 三弹簧驱动，连续快速点击保留速度、丝滑不跳变；弹簧空闲时自动停表，保持低占用。
+- **官方 7 形状加载指示器**：文件发送中 / 同步加载态改用 m3shapes 官方 7 形状（SoftBurst → Cookie9Sided → Pentagon → Pill → Sunny → Cookie4Sided → Oval）平滑变形 + 旋转，关闭动画时保留静态官方形状。
+- **统一 Material 3 Expressive 交互反馈**：按钮、下拉、标签、历史列表、通知卡片与设置项统一圆角裁切 StateLayer 与 Ripple；连接按钮组按压微扩；下拉箭头旋转、菜单缩放淡入与滚动补齐；搜索框、焦点环、占位符与阴影过渡细节修复。
+- **开关开/关配色修正**：关态为浅色轨道 + 深灰滑块 + 2px 描边，开态为主题色轨道 + 白色滑块 + 无描边。
+- **噪声与资源优化**：透明 Toast / 关机胶囊统一为极轻单层阴影；弹簧与加载动画空闲自动停表。
+- **文档重写**：README 重写为产品说明并补齐英文版，新增 CirrusMusic / m3shapes 第三方许可声明。
 
 ## 安装包
 
