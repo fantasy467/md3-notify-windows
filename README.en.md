@@ -19,19 +19,19 @@ If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross
 | **Prettier notifications / clipboard / TXT / folder monitoring notifications / shutdown timer** | Built into **MD3 Notify itself**; works right after installation | **Bundled** (both Full and Slim) | **Nothing** |
 | **Mirror and control your phone on the PC** (`scrcpy`) | Mirrors your phone screen to the PC with low latency so you can control the phone with a mouse and keyboard (supports **turning the phone screen off while mirroring and back on when mirroring stops**) | **Bundled in Full** (install separately for Slim) | **No app required**; just enable USB debugging / wireless debugging in **Developer options** on the phone |
 | **Two-way folder sync between PC and phone** (`Syncthing`) | Automatically syncs custom folders both ways (for example, phone screenshots are sent automatically to a drive and folder you choose on the PC). *Note: **SyncTrayzor** was just an old wrapper around Syncthing — bloated and fragile. **MD3 Notify manages it directly, so you no longer need SyncTrayzor*** | **Bundled in Full** (install separately for Slim) | Install **Syncthing** (Syncthing-Fork is recommended on Android) and pair once by scanning the code |
-| **Phone notification popups / two-way file transfer / shared clipboard** (`KDE Connect`) | Pushes phone notifications to PC popups (**click a card to open or bring up mirroring**); **two-way PC ⇄ phone file transfer** (an everyday LocalSend replacement); cross-device clipboard sharing | **Not bundled**; install the [official Windows KDE Connect](https://github.com/KDE/kdeconnect-kde) separately | Install **KDE Connect** (the [Shizuku build](https://github.com/fantasy467/kdeconnect-android-shizuku) is recommended; supports background clipboard sync on Android 10+) |
+| **Phone notification popups / two-way file transfer / shared clipboard** (`KDE Connect`) | Pushes phone notifications to PC popups (**click a card to open or bring up mirroring**); **two-way PC ⇄ phone file transfer** (an everyday LocalSend replacement); cross-device clipboard sharing | **Bundled with Full as the official offline installer** (installed by default during setup, can be unchecked; install the [official Windows KDE Connect](https://github.com/KDE/kdeconnect-kde) separately for Slim) | Install **KDE Connect** (the [Shizuku build](https://github.com/fantasy467/kdeconnect-android-shizuku) is recommended; supports background clipboard sync on Android 10+) |
 | **Stream PC games / desktop to your phone** (`Sunshine`) | An open-source game streaming server that runs on the PC. **MD3 Notify does not include it**; it only puts **start / stop / restart Sunshine service** actions in the tray menu so you don't have to dig through Windows services every time | **Not bundled**; install **Sunshine** only if you stream | Install **Moonlight** on the phone when streaming (ignore this if you don't stream) |
 
 ---
 
 ## Download and install (Full vs Slim)
 
-Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.7.7`**).
+Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.7.8`**).
 
 | Edition | Installer | Who is it for? |
 | --- | --- | --- |
-| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.7.7.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box |
-| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.7.7.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing installed |
+| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.7.8.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**, plus the official **KDE Connect** offline installer (optional during setup); mirroring, folder sync, phone notifications and file transfer work out of the box |
+| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.7.8.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing / KDE Connect installed |
 
 * **No administrator rights needed**: installs to `%LOCALAPPDATA%\MD3Notify` by default and adds Explorer's right-click **Send to → Send to phone** entry.
 * **Painless upgrades and switching**: both editions share the same directory; overwriting or switching editions automatically closes the old process and **fully preserves configuration and history** (switching from Full to Slim automatically removes the bundled third-party tools).

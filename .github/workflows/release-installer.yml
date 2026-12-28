@@ -9,7 +9,7 @@ on:
       version:
         description: 'Version without leading v (artifact-only dry run, e.g. 0.5.5)'
         required: true
-        default: '2.7.7'
+        default: '2.7.8'
 
 permissions:
   contents: write
@@ -157,6 +157,54 @@ jobs:
           "version=$($rel.tag_name)" >> $env:GITHUB_OUTPUT
           Write-Host "Bundled Syncthing $($rel.tag_name) ($($asset.name))"
 
+      - name: Fetch latest KDE Connect (Windows installer)
+        id: kdeconnect
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $index = Invoke-WebRequest -Uri 'https://download.kde.org/stable/release-service/' -UseBasicParsing -TimeoutSec 60
+          $versions = [regex]::Matches($index.Content, 'href="(\d+\.\d+\.\d+)/"') |
+            ForEach-Object { $_.Groups[1].Value } |
+            Sort-Object { [version]$_ } -Descending -Unique
+          if (-not $versions) { throw 'No KDE release-service version found' }
+          $out = Join-Path $env:RUNNER_TEMP 'kdeconnect-setup.exe'
+          $picked = $null
+          foreach ($ver in $versions) {
+            $dirUrl = "https://download.kde.org/stable/release-service/$ver/windows/"
+            try {
+              $page = Invoke-WebRequest -Uri $dirUrl -UseBasicParsing -TimeoutSec 60
+              $file = [regex]::Matches($page.Content, 'href="(kdeconnect-kde-windows-cl-[^"]+-x86_64\.exe)"') |
+                ForEach-Object { $_.Groups[1].Value } | Select-Object -First 1
+            } catch { continue }
+            if (-not $file) { continue }
+            $urls = @(
+              "$dirUrl$file",
+              "https://ftp.kaist.ac.kr/kde/stable/release-service/$ver/windows/$file",
+              "https://ftp.gwdg.de/pub/linux/kde/stable/release-service/$ver/windows/$file",
+              "https://ftp.funet.fi/pub/mirrors/ftp.kde.org/pub/kde/stable/release-service/$ver/windows/$file"
+            )
+            $ok = $false
+            foreach ($u in $urls) {
+              try {
+                Write-Host "Downloading $u"
+                if (Test-Path $out) { Remove-Item -LiteralPath $out -Force }
+                Invoke-WebRequest -Uri $u -OutFile $out -UseBasicParsing -TimeoutSec 600
+                $len = (Get-Item -LiteralPath $out).Length
+                if ($len -gt 50MB) { $ok = $true; break }
+                Write-Host "Downloaded file too small ($len bytes), trying next mirror"
+              } catch { Write-Host "Mirror failed: $($_.Exception.Message)" }
+            }
+            if ($ok) { $picked = "$ver|$file"; break }
+          }
+          if (-not $picked) { throw 'Failed to download KDE Connect Windows installer' }
+          $ver, $file = $picked.Split('|', 2)
+          if (Test-Path 'kdeconnect') { Remove-Item -Recurse -Force 'kdeconnect' }
+          New-Item -ItemType Directory -Force -Path 'kdeconnect' | Out-Null
+          Copy-Item -LiteralPath $out -Destination 'kdeconnect\kdeconnect-setup.exe' -Force
+          Get-FileHash -Algorithm SHA256 -LiteralPath 'kdeconnect\kdeconnect-setup.exe' | Format-List
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Bundled KDE Connect $ver ($file)"
+
       - name: Build Full and Slim installers
         shell: pwsh
         run: |
@@ -183,6 +231,20 @@ jobs:
           foreach ($rel in @('md3-notify.exe', 'app_icon.ico', 'THIRD_PARTY_NOTICES.md', 'scrcpy\scrcpy.exe', 'scrcpy\scrcpy-server', 'syncthing.exe', 'licenses\Syncthing-LICENSE.txt')) {
             if (-not (Test-Path (Join-Path $testDir $rel))) { throw "Full install missing $rel" }
           }
+          $kdeCandidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\KDE Connect\bin\kdeconnect-cli.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\KDE Connect\kdeconnect-cli.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\kdeconnect-cli.exe'),
+            (Join-Path $env:ProgramFiles 'KDE Connect\bin\kdeconnect-cli.exe')
+          )
+          $kdeCli = $kdeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $kdeCli -and ${env:ProgramFiles(x86)}) {
+            $kde86 = Join-Path ${env:ProgramFiles(x86)} 'KDE Connect\bin\kdeconnect-cli.exe'
+            if (Test-Path $kde86) { $kdeCli = $kde86 }
+          }
+          if (-not $kdeCli) { throw 'KDE Connect was not installed by the Full installer' }
+          Write-Host "KDE Connect CLI installed at $kdeCli"
+          & $kdeCli --version
 
           # Slim over Full must remove bundled third-party tools and keep the app
           $p = Start-Process -FilePath $slim -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$testDir`"" -Wait -PassThru
@@ -211,7 +273,7 @@ jobs:
           }
           [IO.File]::WriteAllLines('dist\SHA256SUMS.txt', $lines, [Text.UTF8Encoding]::new($false))
           $notes = Get-Content -Raw -Encoding UTF8 '.github\release-notes-rust.md'
-          $notes = $notes.Replace('__VERSION__', $ver).Replace('__SCRCPY_VERSION__', "${{ steps.scrcpy.outputs.version }}").Replace('__SYNCTHING_VERSION__', "${{ steps.syncthing.outputs.version }}")
+          $notes = $notes.Replace('__VERSION__', $ver).Replace('__SCRCPY_VERSION__', "${{ steps.scrcpy.outputs.version }}").Replace('__SYNCTHING_VERSION__', "${{ steps.syncthing.outputs.version }}").Replace('__KDECONNECT_VERSION__', "${{ steps.kdeconnect.outputs.version }}")
           [IO.File]::WriteAllText('dist\release-notes.md', $notes, [Text.UTF8Encoding]::new($false))
           Get-Content 'dist\SHA256SUMS.txt'
 

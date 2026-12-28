@@ -9,6 +9,10 @@
 
 完整许可文本以各上游仓库与发行包为准。完整版安装包额外集成的 scrcpy / Syncthing 许可文件位于安装目录 `scrcpy/` 与 `licenses/`。
 
+## KDE Connect（完整版附带官方安装包）
+
+The Full edition bundles and installs the official KDE Connect for Windows offline installer as an optional component. KDE Connect is licensed under the GNU General Public License v2.0 or later (GPL-2.0-or-later). Source code and matching release tags: https://invent.kde.org/network/kdeconnect-kde
+
 ## CirrusMusic
 Source: https://github.com/Guang233/CirrusMusic (commit used for spring/switch/state-layer/button-group/loading-indicator reference)
 

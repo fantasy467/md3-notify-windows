@@ -1,16 +1,17 @@
 ﻿; MD3 Notify for Windows (Rust 专用) - Inno Setup 6 Installer Script
 ; MD3 Notify 原生版独立安装脚本。
 ; 两个发行版本共用同一 AppId / 安装目录，可覆盖升级或互相切换：
-;   Full 完整版：额外集成最新 scrcpy（{app}\scrcpy\scrcpy.exe）与 Syncthing（{app}\syncthing.exe）
+;   Full 完整版：额外集成最新 scrcpy（{app}\scrcpy\scrcpy.exe）、Syncthing（{app}\syncthing.exe），并附带 KDE Connect 官方离线安装包（安装时可选安装）
 ;   Slim 精简版：不集成第三方二进制，程序自动查找本机已有 scrcpy / Syncthing
 ; 构建前请先执行 cargo build --release，并将以下产物放到 dist\：
 ;   dist\md3-notify.exe（CI Artifact md3-notify-rust-windows-x64 解压结构相同）
 ; 完整版构建前还需准备：
 ;   scrcpy\*（含 scrcpy.exe / scrcpy-server / DLL）
 ;   syncthing\syncthing.exe、syncthing\LICENSE.txt（AUTHORS.txt 可选）
+;   kdeconnect\kdeconnect-setup.exe（KDE Connect 官方 Windows 离线安装包）
 ; 其他资源（图标 / 默认提示音）从仓库根目录读取。
 #ifndef MyAppVersion
-  #define MyAppVersion "2.7.7"
+  #define MyAppVersion "2.7.8"
 #endif
 #ifndef MyAppEdition
   #define MyAppEdition "Full"
@@ -54,6 +55,12 @@ CloseApplications=yes
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
+#if IncludeBundledTools == 1
+[Tasks]
+; 默认勾选；若本机已存在 KDE Connect（含商店版），[Files]/[Run] 的 Check 会自动跳过，避免重复安装/冲突
+Name: "kdeconnect"; Description: "安装 KDE Connect（手机通知、文件互传与共享剪贴板联动，已安装时自动跳过，约占用 600 MB）"; GroupDescription: "完整版附加组件："
+#endif
+
 [InstallDelete]
 ; 精简版覆盖安装时清掉之前完整版放入的第三方工具，避免残留旧版二进制。
 #if IncludeBundledTools == 0
@@ -78,6 +85,7 @@ Source: "scrcpy\*"; DestDir: "{app}\scrcpy"; Flags: ignoreversion recursesubdirs
 Source: "syncthing\syncthing.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "syncthing\LICENSE.txt"; DestDir: "{app}\licenses"; DestName: "Syncthing-LICENSE.txt"; Flags: ignoreversion
 Source: "syncthing\AUTHORS.txt"; DestDir: "{app}\licenses"; DestName: "Syncthing-AUTHORS.txt"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "kdeconnect\kdeconnect-setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall skipifsourcedoesntexist; Tasks: kdeconnect; Check: ShouldInstallKdeConnect
 #endif
 
 [Icons]
@@ -88,6 +96,10 @@ Name: "{autoprograms}\MD3 Notify (Rust)"; Filename: "{app}\md3-notify.exe"; Work
 Name: "{userappdata}\Microsoft\Windows\SendTo\发送到手机"; Filename: "{app}\md3-notify.exe"; Parameters: "--send"; WorkingDir: "{app}"; IconFilename: "{app}\app_icon.ico"; Comment: "通过 KDE Connect 发送到手机"
 
 [Run]
+#if IncludeBundledTools == 1
+; 官方 NSIS 安装包：/S 静默 + /CurrentUser 当前用户安装（默认路径 %LOCALAPPDATA%\Programs\KDE Connect，免管理员）
+Filename: "{tmp}\kdeconnect-setup.exe"; Parameters: "/S /CurrentUser"; StatusMsg: "正在安装 KDE Connect（手机通知与文件互传联动）…"; Flags: waituntilterminated runhidden; Tasks: kdeconnect; Check: ShouldInstallKdeConnect
+#endif
 Filename: "{app}\md3-notify.exe"; Description: "启动 MD3 Notify (Rust)"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -102,6 +114,22 @@ Type: filesandordirs; Name: "{app}\scrcpy"
 Type: filesandordirs; Name: "{app}\licenses"
 
 [Code]
+function KdeConnectAlreadyInstalled(): Boolean;
+begin
+  Result :=
+    FileExists(ExpandConstant('{localappdata}\Programs\KDE Connect\bin\kdeconnect-cli.exe')) or
+    FileExists(ExpandConstant('{localappdata}\Programs\KDE Connect\kdeconnect-cli.exe')) or
+    FileExists(ExpandConstant('{localappdata}\Programs\KDE\KDE Connect\bin\kdeconnect-cli.exe')) or
+    FileExists(ExpandConstant('{localappdata}\Microsoft\WindowsApps\kdeconnect-cli.exe')) or
+    FileExists(ExpandConstant('{pf}\KDE Connect\bin\kdeconnect-cli.exe')) or
+    FileExists(ExpandConstant('{pf32}\KDE Connect\bin\kdeconnect-cli.exe'));
+end;
+
+function ShouldInstallKdeConnect(): Boolean;
+begin
+  Result := not KdeConnectAlreadyInstalled();
+end;
+
 procedure StopRunningInstance();
 var
   ResultCode: Integer;
