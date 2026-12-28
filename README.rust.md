@@ -1,4 +1,6 @@
 # md3-notify-rust 开发与架构记录（v2.5.0）
+> 最新状态（2026-12-28）：默认渲染后端已升级为 `winit + Skia`，进程启用 `PerMonitorV2` DPI 感知；设置页开关由 Rust 侧 CirrusMusic 闭式弹簧引擎驱动，加载态使用 m3shapes 官方 7 形状变形。下文历史记录中的 `femtovg` 体积/后端描述仅代表当时阶段。
+
 
 轻量原生 Windows Material Design 3 通知工具：**纯原生 Rust + Slint 1.19.1 + windows-rs（无 WebView2，不使用 Tauri / Electron / Qt）**，单 bin 结构，目标常驻内存10–35MB。
 

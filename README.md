@@ -118,10 +118,10 @@ KDE Connect 安卓端默认把 `com.google.android.googlequicksearchbox` 放在�
 <details>
 <summary>展开查看技术栈、模块结构、配置目录与构建命令</summary>
 
-- **架构**：纯原生 Rust + Slint 1.19.1 + `windows-rs`（无 PowerShell / WPF / WebView2 / Electron / Tauri / Qt），单 bin 约 14.3 MB（`fat LTO` + 精简 features），内置 17 个官方 Material Symbols Rounded 矢量路径。
-- **核心模块**：`clipboard_watch`、`notif_watch`、`folder_watch`、`scrcpy`、`send_to_phone`、`syncthing`、`syncthing_api`、`sunshine`、`shutdown`、`system_font`、`theme`、`theme_presets`。
-- **数据目录**：默认 `%LOCALAPPDATA%\MD3Notify`（`md3_config.json`、`notify_history.json`、`system_font.log`、`pixel_warm_soft.wav`）。
-- **构建**：`cargo build --release`（默认 `femtovg` OpenGL 渲染；可选软件渲染：`cargo build --release --locked --no-default-features --features renderer-software`）。
+- **架构**：纯原生 Rust + Slint 1.19.1 + `windows-rs`（无 PowerShell / WPF / WebView2 / Electron / Tauri / Qt），单 bin 约 23.3 MB（`fat LTO` + Skia 抗锯齿渲染），内置 17 个官方 Material Symbols Rounded 矢量路径。
+- **核心模块**：`clipboard_watch`、`notif_watch`、`folder_watch`、`scrcpy`、`send_to_phone`、`syncthing`、`syncthing_api`、`sunshine`、`shutdown`、`system_font`、`theme`、`spring`、`loading_shapes`、`settings_spring`、`runtime_env`、`theme_presets`。
+- **数据目录**：默认 `%LOCALAPPDATA%\MD3Notify`（`md3_config.json`、`notify_history.json`、`system_font.log`、`startup_env.log`、`pixel_warm_soft.wav`）。
+- **构建**：`cargo build --release`（默认 `winit + Skia` 硬件加速抗锯齿渲染，Per-Monitor DPI v2 感知；可选软件渲染：`cargo build --release --locked --no-default-features --features renderer-software`）。
 - **CI**：`build-rust.yml` 负责推送构建；`release-installer.yml` 负责打 `v*` 标签自动拉取最新官方 scrcpy 与 Syncthing，打包双安装包、静默安装冒烟测试并生成 `SHA256SUMS.txt`。
 - **卸载**：Windows **设置 → 应用** 中卸载 `MD3 Notify (Rust)`（默认保留用户配置与历史）。
 

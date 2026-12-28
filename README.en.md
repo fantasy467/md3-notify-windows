@@ -118,10 +118,10 @@ They are intentionally focusless overlays so they never steal focus while you ty
 <details>
 <summary>Expand for the tech stack, module layout, data directory and build commands</summary>
 
-- **Architecture**: pure native Rust + Slint 1.19.1 + `windows-rs` (no PowerShell / WPF / WebView2 / Electron / Tauri / Qt); a single binary of about 14.3 MB (`fat LTO` + trimmed features), with 17 official Material Symbols Rounded vector paths built in.
-- **Core modules**: `clipboard_watch`, `notif_watch`, `folder_watch`, `scrcpy`, `send_to_phone`, `syncthing`, `syncthing_api`, `sunshine`, `shutdown`, `system_font`, `theme`, `theme_presets`.
-- **Data directory**: `%LOCALAPPDATA%\MD3Notify` by default (`md3_config.json`, `notify_history.json`, `system_font.log`, `pixel_warm_soft.wav`).
-- **Build**: `cargo build --release` (defaults to `femtovg` OpenGL rendering; optional software renderer: `cargo build --release --locked --no-default-features --features renderer-software`).
+- **Architecture**: pure native Rust + Slint 1.19.1 + `windows-rs` (no PowerShell / WPF / WebView2 / Electron / Tauri / Qt); a single binary of about 23.3 MB (`fat LTO` + Skia antialiased renderer), with 17 official Material Symbols Rounded vector paths built in.
+- **Core modules**: `clipboard_watch`, `notif_watch`, `folder_watch`, `scrcpy`, `send_to_phone`, `syncthing`, `syncthing_api`, `sunshine`, `shutdown`, `system_font`, `theme`, `spring`, `loading_shapes`, `settings_spring`, `runtime_env`, `theme_presets`.
+- **Data directory**: `%LOCALAPPDATA%\MD3Notify` by default (`md3_config.json`, `notify_history.json`, `system_font.log`, `startup_env.log`, `pixel_warm_soft.wav`).
+- **Build**: `cargo build --release` (defaults to `winit + Skia` hardware-accelerated antialiased rendering with Per-Monitor DPI v2 awareness; optional software renderer: `cargo build --release --locked --no-default-features --features renderer-software`).
 - **CI**: `build-rust.yml` builds on push; `release-installer.yml` runs on `v*` tags, automatically fetches the latest official scrcpy and Syncthing, builds both installers, runs a silent-install smoke test and generates `SHA256SUMS.txt`.
 - **Uninstall**: uninstall `MD3 Notify (Rust)` from Windows **Settings → Apps** (user configuration and history are kept by default).
 
