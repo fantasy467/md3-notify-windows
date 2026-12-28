@@ -30,12 +30,12 @@ export struct ToastSlotInfo {
     content-visible: bool,
     hovered: bool,
     long-body: bool,
-    /// 两态原地替换卡片（replace_key）：固定为两行正文高度，保证发送中/成功/失败与投屏状态切换位置完全不变。
-    keyed: bool,
+    /// 原地替换卡片（replace_key）从已有态继承的最小高度（逻辑像素）：内容变短时不缩小，保证切换前后位置一致。
+    min-height: float,
 }
 
 component ToastSlotCard inherits Rectangle {
-    in property <ToastSlotInfo> info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, long-body: false, keyed: false };
+    in property <ToastSlotInfo> info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, long-body: false, min-height: 0.0 };
     in property <bool> animations-enabled: true;
     in property <float> current-y: 0.0;
     in property <float> current-opacity: 0.0;
@@ -63,11 +63,9 @@ component ToastSlotCard inherits Rectangle {
         x: 0px;
         y: 0px;
         width: parent.width;
-        // 两态 replace_key 卡片恒定为「标题 1 行 + 正文最多 2 行」高度（与字体缩放同步），
-        // 加载/成功/失败/投屏状态切换时卡片矩形与位置完全一致，不再上下跳。
-        height: root.info.keyed
-            ? (29px + 75px * root.font-scale)
-            : Math.max(68px, card-layout.preferred-height);
+        // 普通卡片按内容自适应；replace_key 两态卡片保留上一态的实际高度作为最小高度，
+        // 内容不超出时保持原矩形（位置/尺寸完全一致），仅当新内容确实需要更多空间时才向上生长。
+        height: Math.max(root.info.min-height * 1px, Math.max(68px, card-layout.preferred-height));
         border-radius: root.card-radius;
         background: root.info.tone == 1 ? Theme.success-container
             : root.info.tone == 2 ? Theme.error-container
@@ -94,7 +92,7 @@ component ToastSlotCard inherits Rectangle {
 
         card-layout := VerticalLayout {
             x: 0px;
-            y: root.info.keyed ? (parent.height - card-layout.preferred-height) / 2 : 0px;
+            y: 0px;
             width: parent.width;
             padding-left: 16px;
             padding-right: 16px;
@@ -284,35 +282,35 @@ export component ToastStackWindow inherits Window {
     in property <bool> animations-enabled: true;
     in property <float> font-scale: 1.0;
 
-    in property <ToastSlotInfo> s0-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, keyed: false };
+    in property <ToastSlotInfo> s0-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
     in property <float> s0-current-y: 0.0;
     in property <float> s0-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s1-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, keyed: false };
+    in property <ToastSlotInfo> s1-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
     in property <float> s1-current-y: 0.0;
     in property <float> s1-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s2-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, keyed: false };
+    in property <ToastSlotInfo> s2-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
     in property <float> s2-current-y: 0.0;
     in property <float> s2-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s3-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, keyed: false };
+    in property <ToastSlotInfo> s3-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
     in property <float> s3-current-y: 0.0;
     in property <float> s3-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s4-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, keyed: false };
+    in property <ToastSlotInfo> s4-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
     in property <float> s4-current-y: 0.0;
     in property <float> s4-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s5-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, keyed: false };
+    in property <ToastSlotInfo> s5-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
     in property <float> s5-current-y: 0.0;
     in property <float> s5-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s6-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, keyed: false };
+    in property <ToastSlotInfo> s6-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
     in property <float> s6-current-y: 0.0;
     in property <float> s6-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s7-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, keyed: false };
+    in property <ToastSlotInfo> s7-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
     in property <float> s7-current-y: 0.0;
     in property <float> s7-current-opacity: 0.0;
 

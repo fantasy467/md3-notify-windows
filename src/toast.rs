@@ -109,6 +109,8 @@ struct ToastItem {
     exiting: bool,
     hovered: bool,
     height_log: f32,
+    /// replace_key 两态卡片已显示态的实际高度下限：切换内容变短时不缩小，避免卡片矩形/位置跳动。
+    locked_height: f32,
     current_y: f32,
     target_y: f32,
     current_opacity: f32,
@@ -383,7 +385,6 @@ impl ToastManager {
             settings.visual_width_px,
             opts.payload.kind == "notif",
             settings.notif_font_size_px,
-            opts.replace_key.as_deref().is_some_and(|k| !k.is_empty()),
         );
         let duration = if opts.loading { 0.0 } else { duration_ms.max(600) as f64 };
         st.items.push(ToastItem {
@@ -406,6 +407,7 @@ impl ToastManager {
             exiting: false,
             hovered: false,
             height_log: height,
+            locked_height: 0.0,
             current_y: 0.0,
             target_y: 0.0,
             current_opacity: 0.0,
@@ -618,7 +620,7 @@ fn empty_slot_info() -> ToastSlotInfo {
         content_visible: true,
         hovered: false,
         long_body: false,
-        keyed: false,
+        min_height: 0.0,
     }
 }
 
@@ -636,7 +638,7 @@ fn slot_info_from_item(item: &ToastItem) -> ToastSlotInfo {
         content_visible: item.content_visible,
         hovered: item.hovered,
         long_body: item.payload.kind == "notif",
-        keyed: item.replace_key.is_some(),
+        min_height: item.locked_height,
     }
 }
 
@@ -730,15 +732,10 @@ fn estimate_card_height(
     visual_w: f32,
     long_body: bool,
     font_px: i32,
-    keyed: bool,
 ) -> f32 {
     let scale = font_px.clamp(10, 24) as f32 / 12.0;
-    // 与 ui/toast.slint 的实测布局高度一致：
+    // 与 ui/toast.slint 的自然布局高度一致：
     // 单行标题 + 单行正文 = 29 + 52*scale；每多一行正文 +23*scale。
-    // 两态 replace_key 卡片固定占「标题 1 行 + 正文最多 2 行」高度，加载/结果切换矩形不变。
-    if keyed {
-        return (29.0 + 75.0 * scale).ceil();
-    }
     if body.trim().is_empty() {
         return (29.0 + 30.0 * scale).ceil().max(68.0);
     }
@@ -1006,7 +1003,7 @@ fn relayout(st: &mut StackState, settings: &ToastSettings) {
     refresh_hit_regions(st, settings);
 }
 
-fn apply_pending_content_if_due(st: &mut StackState, settings: &ToastSettings, now: Instant) -> bool {
+fn apply_pending_content_if_due(st: &mut StackState, now: Instant) -> bool {
     let mut changed = false;
     for idx in 0..st.items.len() {
         let due = st.items[idx].swap_due.map(|d| d <= now).unwrap_or(false);
@@ -1021,13 +1018,8 @@ fn apply_pending_content_if_due(st: &mut StackState, settings: &ToastSettings, n
             item.tone = p.tone;
             item.loading = p.loading;
             item.show_progress = p.show_progress;
-            item.height_log = estimate_card_height(
-                &item.body,
-                settings.visual_width_px,
-                item.payload.kind == "notif",
-                settings.notif_font_size_px,
-                item.replace_key.is_some(),
-            );
+            // 不重置 height_log：保留上一态真实高度；内容变短时由 Slint min-height 锁住原矩形，
+            // 只有新内容自然高度超过已锁定高度时才由 card-height-changed 回报并向上生长。
         }
         st.items[idx].content_visible = true;
         st.items[idx].swap_due = None;
@@ -1041,6 +1033,10 @@ fn process_heights(st: &mut StackState, heights: &Rc<RefCell<Vec<(i32, f32)>>>) 
     let mut changed = false;
     for (id, h) in reported {
         if let Some(item) = st.items.iter_mut().find(|i| i.id as i32 == id) {
+            if item.replace_key.is_some() && h > item.locked_height + 0.5 {
+                item.locked_height = h;
+                changed = true;
+            }
             if (item.height_log - h).abs() > 0.5 {
                 item.height_log = h;
                 changed = true;
@@ -1072,7 +1068,7 @@ fn anim_tick(
     let now = Instant::now();
 
     // 1. 两态内容切换 + 高度回报（若发生变化则重排 target_y）
-    let mut relayout_needed = apply_pending_content_if_due(&mut st, &settings, now);
+    let mut relayout_needed = apply_pending_content_if_due(&mut st, now);
     if process_heights(&mut st, heights) {
         relayout_needed = true;
     }
@@ -1200,7 +1196,7 @@ fn house_tick(
     st.last_house_tick = Some(now);
 
     let mut relayout_needed = process_heights(&mut st, heights);
-    if apply_pending_content_if_due(&mut st, &settings, now) {
+    if apply_pending_content_if_due(&mut st, now) {
         // anim_tick 通常已处理；若动画定时器刚停这里兜底
         for idx in 0..st.items.len() {
             write_slot_full(&st, idx);
@@ -1419,17 +1415,16 @@ mod tests {
 
     #[test]
     fn estimate_height_grows_for_two_lines() {
-        let one = estimate_card_height("short", 360.0, false, 12, false);
-        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0, false, 12, false);
-        let long = estimate_card_height("第一行\n第二行\n第三行\n第四行\n第五行", 360.0, true, 12, false);
-        assert!(one >= 68.0);
-        assert!(two >= one);
+        let one = estimate_card_height("short", 360.0, false, 12);
+        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0, false, 12);
+        let long = estimate_card_height("第一行\n第二行\n第三行\n第四行\n第五行", 360.0, true, 12);
+        assert_eq!(one, 81.0);
+        assert_eq!(two, 104.0);
         assert!(long > two);
-        // 两态卡片加载/成功/失败/长文案统一固定高度（12px 字号下 104px），位置不随内容变化。
-        assert_eq!(estimate_card_height("正在发送…", 360.0, false, 12, true), 104.0);
-        assert_eq!(estimate_card_height("已发送成功", 360.0, false, 12, true), 104.0);
-        assert_eq!(estimate_card_height("失败：设备不可达 / 长错误文案", 360.0, false, 12, true), 104.0);
-        assert_eq!(estimate_card_height("正在发送…", 360.0, false, 18, true), 142.0);
+        // 单行发送中/成功卡保持原有 81px 紧凑高度，不再被统一撑成两行 104px。
+        assert_eq!(estimate_card_height("正在发送…", 360.0, false, 12), 81.0);
+        assert_eq!(estimate_card_height("已发送成功", 360.0, false, 12), 81.0);
+        assert_eq!(estimate_card_height("正在发送…", 360.0, false, 18), 107.0);
     }
 
     #[test]
