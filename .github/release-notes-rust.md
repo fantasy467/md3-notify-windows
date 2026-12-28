@@ -1,11 +1,10 @@
 # MD3 Notify v__VERSION__
 
-纯原生 Rust + Slint 的 Windows 通知、剪贴板、TXT 编辑、手机投屏与跨设备效率工具。功能介绍与使用说明见 [README](https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/README.md)。
+纯原生 Rust + Slint 的 Windows 通知、剪贴板、TXT 编辑、手机投屏与跨设备效率工具。功能介绍与使用说明见 [README](https://github.com/fantasy467/md3-notify-windows/blob/main/README.md) / [English README](https://github.com/fantasy467/md3-notify-windows/blob/main/README.en.md)。
 
 ## 本版更新
 
-- **README 校正**：使用当前 README 版本，仅修正版本号、安装包文件名、KDE Connect 依赖说明、设置页分组、默认渲染器与第三方许可信息，并补充关于页入口说明。
-- **清理旧版工程文件**：移除旧版 PowerShell 脚本、旧安装器、旧字体目录以及多余的 README 文件；仓库默认分支切到 `feat/rust-rewrite`，打开仓库首页即可直接看到当前版本 README。
+- 补充英文版 `README.en.md`，内容与中文 README 同步，译文涵盖快速上手、完整版/精简版选择、核心场景、设置页结构、常见问题、开发者构建与许可信息；中文 README 顶部恢复语言切换入口，安装包同步附带英文说明。
 
 ## 安装包
 
