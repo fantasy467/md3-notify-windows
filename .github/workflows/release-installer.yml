@@ -9,7 +9,7 @@ on:
       version:
         description: 'Version without leading v (artifact-only dry run, e.g. 0.5.5)'
         required: true
-        default: '2.7.2'
+        default: '2.7.3'
 
 permissions:
   contents: write
@@ -180,7 +180,7 @@ jobs:
 
           $p = Start-Process -FilePath $full -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$testDir`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Full installer exit code $($p.ExitCode)" }
-          foreach ($rel in @('md3-notify.exe', 'app_icon.ico', 'scrcpy\scrcpy.exe', 'scrcpy\scrcpy-server', 'syncthing.exe', 'licenses\Syncthing-LICENSE.txt')) {
+          foreach ($rel in @('md3-notify.exe', 'app_icon.ico', 'THIRD_PARTY_NOTICES.md', 'scrcpy\scrcpy.exe', 'scrcpy\scrcpy-server', 'syncthing.exe', 'licenses\Syncthing-LICENSE.txt')) {
             if (-not (Test-Path (Join-Path $testDir $rel))) { throw "Full install missing $rel" }
           }
 

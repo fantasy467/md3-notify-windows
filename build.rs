@@ -28,6 +28,7 @@ fn main() {
     println!("cargo:rerun-if-changed=ui/theme");
     println!("cargo:rerun-if-changed=ui/components");
     println!("cargo:rerun-if-changed=assets/app_icon.ico");
+    println!("cargo:rerun-if-changed=assets/about");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=app.manifest");
 

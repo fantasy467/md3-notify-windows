@@ -1,5 +1,14 @@
 # Third-Party Notices
 
+## 主要开源依赖
+
+- **Slint 1.19.1** — GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 — https://slint.dev
+- **Rust / windows-rs 0.101** — MIT OR Apache-2.0 — https://github.com/rust-lang/rust / https://github.com/microsoft/windows-rs
+- **tray-icon、image、serde、chrono** — MIT OR Apache-2.0
+- **notify 9** — CC0-1.0
+
+完整许可文本以各上游仓库与发行包为准。完整版安装包额外集成的 scrcpy / Syncthing 许可文件位于安装目录 `scrcpy/` 与 `licenses/`。
+
 ## CirrusMusic
 Source: https://github.com/Guang233/CirrusMusic (commit used for spring/switch/state-layer/button-group/loading-indicator reference)
 

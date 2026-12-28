@@ -2121,6 +2121,43 @@ fn open_settings_window(
     reset_syncthing_page_state(syncthing_page);
     trigger_adb_refresh(&window, aux);
 
+    // 关于页：打开外部项目/开源引用链接（仅允许 https）
+    {
+        let toasts = Rc::clone(toasts);
+        window.on_open_url(move |url| {
+            let url = url.to_string();
+            if !url.starts_with("https://") {
+                return;
+            }
+            if let Err(err) = sunshine::open_url(&url) {
+                toasts.show_toned("打开链接失败", &format!("无法打开 {url}：{err}"), "error", 3600, 2);
+            }
+        });
+    }
+    // 关于页：优先打开本机安装目录的 THIRD_PARTY_NOTICES.md，缺失时回退到项目仓库地址
+    {
+        let toasts = Rc::clone(toasts);
+        let base_dir = base_dir.to_path_buf();
+        window.on_open_third_party_notices(move || {
+            let mut candidates = Vec::new();
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    candidates.push(dir.join("THIRD_PARTY_NOTICES.md"));
+                }
+            }
+            candidates.push(base_dir.join("THIRD_PARTY_NOTICES.md"));
+            for path in candidates {
+                if path.exists() && open_path_with_default(&path.to_string_lossy()) {
+                    return;
+                }
+            }
+            let url = "https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/THIRD_PARTY_NOTICES.md";
+            if let Err(err) = sunshine::open_url(url) {
+                toasts.show_toned("打开许可声明失败", &format!("无法打开 {url}：{err}"), "error", 3600, 2);
+            }
+        });
+    }
+
     // 底部按钮：取消 / 应用 / 保存
     {
         let action = Rc::clone(action);

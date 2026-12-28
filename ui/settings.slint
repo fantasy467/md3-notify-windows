@@ -60,7 +60,7 @@ export struct SyncthingShareItem {
     selected: bool,
 }
 
-// 桌面紧凑设置窗口：默认 640x560（min 580x480），6 标签页、纯白无框极轻分组样式。
+// 桌面紧凑设置窗口：9 个页面 / 4 个导航分组，纯白无框极轻分组样式。
 // 普通文本不写 font-family，统一由 Window.default-font-family: Theme.font-family 根入口继承。
 
 component FieldInput inherits MdTextField {
@@ -1103,17 +1103,243 @@ component SyncthingPendingFolderCard inherits Rectangle {
     }
 }
 
+// 关于页顶部应用信息卡：图标 + 名称/版本徽标 + 一句话定位。
+component AboutHeroCard inherits Rectangle {
+    in property <string> version;
+    horizontal-stretch: 1;
+    height: 94px;
+    background: Theme.card-bg;
+    border-radius: 12px;
+    border-width: 0px;
+    clip: true;
+
+    HorizontalLayout {
+        x: 0px; y: 0px;
+        width: parent.width;
+        height: parent.height;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 11px;
+        padding-bottom: 11px;
+        spacing: 14px;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: 14px;
+            clip: true;
+            background: transparent;
+
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: @image-url("../assets/about/app_icon.png");
+                image-fit: contain;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            spacing: 4px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                MdText {
+                    text: "MD3 Notify";
+                    type-size: 20px;
+                    type-line-height-factor: 1.2;
+                    type-weight: Theme.type-title-large-emph-weight;
+                    type-emph-weight: Theme.type-title-large-emph-weight;
+                    type-letter-spacing: Theme.type-title-large-letter-spacing;
+                    type-emph-letter-spacing: Theme.type-title-large-emph-letter-spacing;
+                    color: Theme.on-surface;
+                }
+
+                Rectangle {
+                    width: version-label.preferred-width + 16px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: Theme.secondary-container;
+                    clip: true;
+
+                    version-label := MdText {
+                        x: 8px;
+                        y: 0px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text: root.version;
+                        type-size: 11px;
+                        type-line-height-factor: 1.2;
+                        type-weight: Theme.type-label-medium-weight;
+                        type-emph-weight: Theme.type-label-medium-weight;
+                        type-letter-spacing: Theme.type-label-medium-letter-spacing;
+                        type-emph-letter-spacing: Theme.type-label-medium-letter-spacing;
+                        color: Theme.on-secondary-container;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            MdText {
+                text: "原生 Windows 通知、剪贴板、TXT 编辑、手机投屏与跨设备效率工具";
+                type-size: 12px;
+                type-line-height-factor: 1.45;
+                type-weight: Theme.type-body-small-weight;
+                type-emph-weight: Theme.type-body-small-emph-weight;
+                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                color: Theme.on-surface-variant;
+                wrap: word-wrap;
+                overflow: elide;
+                max-lines: 2;
+            }
+
+            MdText {
+                text: "Rust + Slint · 无 WebView · 轻量原生";
+                type-size: 11px;
+                type-line-height-factor: 1.3;
+                type-weight: Theme.type-label-small-weight;
+                type-emph-weight: Theme.type-label-small-emph-weight;
+                type-letter-spacing: Theme.type-label-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-label-small-letter-spacing;
+                color: Theme.on-surface-subtle;
+            }
+        }
+    }
+}
+
+// 赞赏页收款码卡片：统一白底二维码区 + 品牌标识 + 收款人说明。
+component DonateQrCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> handle;
+    in property <string> badge;
+    in property <color> accent;
+    in property <image> qr;
+
+    horizontal-stretch: 1;
+    height: 352px;
+    background: Theme.card-bg;
+    border-radius: 12px;
+    border-width: 0px;
+    clip: true;
+
+    VerticalLayout {
+        x: 0px; y: 0px;
+        width: parent.width;
+        height: parent.height;
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            height: 28px;
+            cross-axis-alignment: center;
+            spacing: 8px;
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 9px;
+                background: root.accent;
+                clip: true;
+
+                MdText {
+                    x: 0px; y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.badge;
+                    type-size: 13px;
+                    type-line-height-factor: 1.2;
+                    type-weight: 700;
+                    type-emph-weight: 700;
+                    color: #FFFFFF;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                alignment: center;
+                spacing: 0px;
+
+                LabelText { text: root.title; }
+                SubText { text: root.subtitle; }
+            }
+        }
+
+        Rectangle {
+            width: parent.width;
+            height: 240px;
+            background: #FFFFFF;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            clip: true;
+
+            Image {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px;
+                height: parent.height - 12px;
+                source: root.qr;
+                image-fit: contain;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            MdText {
+                text: root.handle;
+                type-size: 12px;
+                type-line-height-factor: 1.35;
+                type-weight: Theme.type-label-large-weight;
+                type-emph-weight: Theme.type-label-large-weight;
+                type-letter-spacing: Theme.type-label-large-letter-spacing;
+                type-emph-letter-spacing: Theme.type-label-large-letter-spacing;
+                color: Theme.on-surface;
+                horizontal-alignment: center;
+            }
+            MdText {
+                text: "打开手机扫一扫，直接扫描屏幕二维码";
+                type-size: 11px;
+                type-line-height-factor: 1.35;
+                type-weight: Theme.type-label-small-weight;
+                type-emph-weight: Theme.type-label-small-emph-weight;
+                type-letter-spacing: Theme.type-label-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-label-small-letter-spacing;
+                color: Theme.on-surface-subtle;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
 export component SettingsWindow inherits Window {
     default-font-family: Theme.font-family;
     title: "MD3 Notify 设置";
     min-width: 680px;
-    min-height: 500px;
+    min-height: 560px;
     preferred-width: 760px;
     preferred-height: 620px;
     background: Theme.page-bg;
 
-    // ── 当前标签页 ─────────────────────────────────────────────────────────
+    // ── 当前标签页（0..6 设置页；7 关于软件；8 赞赏支持）───────────────────────
     in-out property <int> current-tab: 0;
+    in property <string> app-version: "v2.7.3";
 
     // ── 投屏 ───────────────────────────────────────────────────────────────
     in-out property <string> primary-serial: "";
@@ -1397,6 +1623,8 @@ export component SettingsWindow inherits Window {
     callback syncthing-pending-folder-browse(int);
     callback syncthing-pending-folder-accept(int);
     callback syncthing-pending-folder-ignore(int);
+    callback open-url(string);
+    callback open-third-party-notices();
 
     private property <[string]> render-driver-options: [
         "默认（自动）", "Direct3D (direct3d)", "Direct3D 11 (direct3d11)", "Direct3D 12 (direct3d12)",
@@ -1532,6 +1760,13 @@ export component SettingsWindow inherits Window {
                     SettingsNavCard {
                         SettingsNavItem { label: "KDE Connect"; selected: root.current-tab == 5; clicked => { root.current-tab = 5; root.tab-changed(5); } }
                         SettingsNavItem { label: "Syncthing"; selected: root.current-tab == 6; clicked => { root.current-tab = 6; root.tab-changed(6); } }
+                    }
+                    Rectangle { height: 6px; background: transparent; }
+
+                    SettingsNavHeading { label: "关于与支持"; }
+                    SettingsNavCard {
+                        SettingsNavItem { label: "关于软件"; selected: root.current-tab == 7; clicked => { root.current-tab = 7; root.tab-changed(7); } }
+                        SettingsNavItem { label: "赞赏支持"; selected: root.current-tab == 8; clicked => { root.current-tab = 8; root.tab-changed(8); } }
                     }
                 }
             }
@@ -3141,6 +3376,236 @@ export component SettingsWindow inherits Window {
                                 outer-br: true;
                                 title: "暂无待确认请求";
                                 subtitle: "在手机 Syncthing 添加本机 Device ID 发起配对后，新设备请求会显示在这里，可一键接受或忽略";
+                            }
+                        }
+                    }
+                }
+
+                if root.current-tab == 7 : VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+
+                    AboutHeroCard { version: root.app-version; }
+
+                    SettingGroup {
+                        title: "软件信息";
+                        GroupBox {
+                            ActionRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "版本号";
+                                subtitle: "MD3 Notify · Rust + Slint 原生重写（无 WebView）";
+                                MdText {
+                                    text: root.app-version;
+                                    type-size: 12px;
+                                    type-line-height-factor: 1.25;
+                                    type-weight: Theme.type-label-large-weight;
+                                    type-emph-weight: Theme.type-label-large-emph-weight;
+                                    type-letter-spacing: Theme.type-label-large-letter-spacing;
+                                    type-emph-letter-spacing: Theme.type-label-large-letter-spacing;
+                                    color: Theme.primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            ActionRow {
+                                title: "开源许可";
+                                subtitle: "本软件以 MIT License 开源；第三方组件许可见完整声明";
+                                SmallBtn {
+                                    width: 82px;
+                                    label: "查看声明";
+                                    clicked => { root.open-third-party-notices(); }
+                                }
+                            }
+                            ActionRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "项目主页";
+                                subtitle: "github.com/fantasy467/md3-notify-windows";
+                                SmallBtn {
+                                    width: 92px;
+                                    label: "打开 GitHub";
+                                    clicked => { root.open-url("https://github.com/fantasy467/md3-notify-windows"); }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "开源引用";
+                        GroupBox {
+                            ActionRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "Slint 1.19";
+                                subtitle: "声明式 GUI 框架 · GPL-3.0 / Slint Royalty-free / 商业许可";
+                                SmallBtn {
+                                    width: 62px;
+                                    label: "项目页";
+                                    clicked => { root.open-url("https://slint.dev"); }
+                                }
+                            }
+                            ActionRow {
+                                title: "CirrusMusic";
+                                subtitle: "弹簧动效、Switch、StateLayer 与加载指示器参考 · MIT";
+                                SmallBtn {
+                                    width: 62px;
+                                    label: "项目页";
+                                    clicked => { root.open-url("https://github.com/Guang233/CirrusMusic"); }
+                                }
+                            }
+                            ActionRow {
+                                title: "m3shapes";
+                                subtitle: "Material 3 Expressive 加载指示器几何数据 · Apache-2.0";
+                                SmallBtn {
+                                    width: 62px;
+                                    label: "项目页";
+                                    clicked => { root.open-url("https://github.com/soramanew/m3shapes"); }
+                                }
+                            }
+                            ActionRow {
+                                title: "Rust · windows-rs";
+                                subtitle: "系统编程语言与 Win32 绑定 · MIT / Apache-2.0";
+                                SmallBtn {
+                                    width: 62px;
+                                    label: "项目页";
+                                    clicked => { root.open-url("https://github.com/rust-lang/rust"); }
+                                }
+                            }
+                            ActionRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "第三方许可声明";
+                                subtitle: "THIRD_PARTY_NOTICES.md · 安装目录 licenses 文件夹";
+                                SmallBtn {
+                                    width: 82px;
+                                    label: "查看声明";
+                                    clicked => { root.open-third-party-notices(); }
+                                }
+                            }
+                        }
+                    }
+
+                    MdText {
+                        height: 16px;
+                        text: "© 2026 fantasy467 · 感谢每一位使用与反馈的朋友";
+                        type-size: 11px;
+                        type-line-height-factor: 1.4;
+                        type-weight: Theme.type-label-small-weight;
+                        type-emph-weight: Theme.type-label-small-emph-weight;
+                        type-letter-spacing: Theme.type-label-small-letter-spacing;
+                        type-emph-letter-spacing: Theme.type-label-small-letter-spacing;
+                        color: Theme.on-surface-subtle;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if root.current-tab == 8 : VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+
+                    SettingGroup {
+                        title: "赞赏支持";
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 96px;
+                            background: Theme.card-bg;
+                            border-radius: 12px;
+                            border-width: 0px;
+                            clip: true;
+
+                            VerticalLayout {
+                                x: 0px; y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 14px;
+                                padding-bottom: 14px;
+                                spacing: 4px;
+                                alignment: center;
+
+                                MdText {
+                                    text: "如果这个项目帮到了你";
+                                    type-size: 15px;
+                                    type-line-height-factor: 1.35;
+                                    type-weight: Theme.type-title-small-emph-weight;
+                                    type-emph-weight: Theme.type-title-small-emph-weight;
+                                    type-letter-spacing: Theme.type-title-small-letter-spacing;
+                                    type-emph-letter-spacing: Theme.type-title-small-emph-letter-spacing;
+                                    color: Theme.on-surface;
+                                }
+                                MdText {
+                                    text: "MD3 Notify 由个人利用业余时间开发和维护，完全免费且开源。赞赏完全自愿，不会解锁额外功能，也不影响现有体验。";
+                                    type-size: 12px;
+                                    type-line-height-factor: 1.55;
+                                    type-weight: Theme.type-body-medium-weight;
+                                    type-emph-weight: Theme.type-body-medium-emph-weight;
+                                    type-letter-spacing: Theme.type-body-small-letter-spacing;
+                                    type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                                    color: Theme.on-surface-variant;
+                                    wrap: word-wrap;
+                                    overflow: elide;
+                                    max-lines: 3;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+
+                        DonateQrCard {
+                            title: "微信支付";
+                            subtitle: "扫码赞赏";
+                            handle: "Dune(**新)";
+                            badge: "微";
+                            accent: #07C160;
+                            qr: @image-url("../assets/about/wechat-pay.png");
+                        }
+                        DonateQrCard {
+                            title: "支付宝";
+                            subtitle: "扫码赞赏";
+                            handle: "Vee（经营）";
+                            badge: "支";
+                            accent: #1677FF;
+                            qr: @image-url("../assets/about/alipay-pay.png");
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 54px;
+                        background: Theme.card-bg;
+                        border-radius: 12px;
+                        border-width: 0px;
+                        clip: true;
+
+                        HorizontalLayout {
+                            x: 0px; y: 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+
+                            MdText {
+                                horizontal-stretch: 1;
+                                text: "收款码仅在本机离线显示，不上传任何信息；赞赏为个人赠与，不提供商品或服务交易。";
+                                type-size: 11px;
+                                type-line-height-factor: 1.5;
+                                type-weight: Theme.type-body-small-weight;
+                                type-emph-weight: Theme.type-body-small-emph-weight;
+                                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                                type-emph-letter-spacing: Theme.type-body-small-emph-letter-spacing;
+                                color: Theme.on-surface-subtle;
+                                wrap: word-wrap;
+                                overflow: elide;
+                                max-lines: 2;
                             }
                         }
                     }

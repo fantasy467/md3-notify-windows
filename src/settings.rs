@@ -192,6 +192,7 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     let st = ScrcpyArgsState::parse(&cfg.scrcpy_args);
 
     window.set_current_tab(0);
+    window.set_app_version(SharedString::from(format!("v{}", env!("CARGO_PKG_VERSION"))));
     window.set_primary_serial(SharedString::from(cfg.scrcpy_serial.as_str()));
     window.set_phone_scrcpy_enabled(cfg.phone_scrcpy_enabled);
     window.set_auto_open_scrcpy(cfg.auto_open_scrcpy);
