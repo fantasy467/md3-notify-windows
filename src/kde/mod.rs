@@ -69,6 +69,7 @@ struct PeerInfo {
 struct Shared {
     opts: ProbeOptions,
     identity: Identity,
+    tcp_port: u16,
     devices: HashMap<String, PeerInfo>,
     connections: HashMap<String, (u64, Sender<String>)>,
     conn_seq: u64,
@@ -1225,6 +1226,26 @@ fn spawn_connect_if_needed(
     });
 }
 
+fn local_ipv4_interfaces() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    let mut list = Vec::new();
+    if let Ok(ifaces) = if_addrs::get_if_addrs() {
+        for iface in ifaces {
+            if let IfAddr::V4(v4) = iface.addr {
+                if v4.ip.is_loopback() {
+                    continue;
+                }
+                let bcast = v4.broadcast.unwrap_or_else(|| {
+                    let ip = u32::from(v4.ip);
+                    let mask = u32::from(v4.netmask);
+                    Ipv4Addr::from(ip | !mask)
+                });
+                list.push((v4.ip, bcast));
+            }
+        }
+    }
+    list
+}
+
 pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
     opts.device_name = sanitize_device_name(&opts.device_name);
     fs::create_dir_all(&opts.data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
@@ -1256,6 +1277,7 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
     let shared = Arc::new(Mutex::new(Shared {
         opts: opts.clone(),
         identity: identity.clone(),
+        tcp_port,
         devices: HashMap::new(),
         connections: HashMap::new(),
         conn_seq: 0,
@@ -1273,12 +1295,20 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
         "监听 UDP {UDP_PORT}、TCP {tcp_port}；数据目录：{}",
         opts.data_dir.display()
     ));
+    let local_ifs = local_ipv4_interfaces();
+    if local_ifs.is_empty() {
+        logger.log("未检测到可用的非回环 IPv4 网卡；请确认已连接 Wi-Fi/有线网络");
+    } else {
+        for (ip, bcast) in &local_ifs {
+            logger.log(format!("本机 IPv4：{ip}（子网广播 {bcast}）"));
+        }
+    }
     if opts.auto_accept {
         logger.log("自动接受配对已开启（仅用于本机测试）");
     } else {
         logger.log("自动接受配对未开启：手机发起配对时需在命令行输入 accept");
     }
-    logger.log("命令：list / pair <id前缀> / accept [id前缀] / reject [id前缀] / ping <文本> / clip <文本> / send <文件路径> / quit");
+    logger.log("命令：list / diag / probe-ip <手机IP> / pair <id前缀> / accept [id前缀] / reject [id前缀] / ping <文本> / clip <文本> / send <文件路径> / quit");
 
     // TCP 服务线程
     {
@@ -1291,6 +1321,7 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
                         let Ok(addr) = stream.peer_addr() else {
                             continue;
                         };
+                        logger.log(format!("收到 TCP 连接：{addr}"));
                         let shared = Arc::clone(&shared);
                         let logger = Arc::clone(&logger);
                         thread::spawn(move || handle_incoming_connection(stream, addr, shared, logger));
@@ -1313,6 +1344,7 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
         let identity = identity.clone();
         thread::spawn(move || {
             let mut last_broadcast = Instant::now() - Duration::from_secs(10);
+            let mut last_udp_error_log: Option<Instant> = None;
             let mut buf = [0u8; 8192];
             loop {
                 if last_broadcast.elapsed() >= Duration::from_secs(3) {
@@ -1320,20 +1352,26 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
                     let packet = identity_udp_packet(&identity, tcp_port);
                     if let Ok(mut bytes) = serde_json::to_vec(&packet) {
                         bytes.push(b'\n');
-                        let _ = udp_thread.send_to(&bytes, ("255.255.255.255", UDP_PORT));
-                        if let Ok(ifaces) = if_addrs::get_if_addrs() {
-                            for iface in ifaces {
-                                if let IfAddr::V4(v4) = iface.addr {
-                                    if v4.ip.is_loopback() || v4.ip.is_link_local() {
-                                        continue;
-                                    }
-                                    let bcast = v4.broadcast.unwrap_or_else(|| {
-                                        let ip = u32::from(v4.ip);
-                                        let mask = u32::from(v4.netmask);
-                                        Ipv4Addr::from(ip | !mask)
-                                    });
-                                    let _ = udp_thread.send_to(&bytes, (bcast, UDP_PORT));
-                                }
+                        let mut last_err: Option<String> = None;
+                        if let Err(e) = udp_thread.send_to(&bytes, ("255.255.255.255", UDP_PORT)) {
+                            last_err = Some(format!("255.255.255.255: {e}"));
+                        }
+                        for (ip, bcast) in local_ipv4_interfaces() {
+                            if ip.is_link_local() {
+                                continue;
+                            }
+                            let _ = ip;
+                            if let Err(e) = udp_thread.send_to(&bytes, (bcast, UDP_PORT)) {
+                                last_err = Some(format!("{bcast}: {e}"));
+                            }
+                        }
+                        if let Some(err) = last_err {
+                            let should_log = last_udp_error_log
+                                .map(|t| t.elapsed() >= Duration::from_secs(10))
+                                .unwrap_or(true);
+                            if should_log {
+                                last_udp_error_log = Some(Instant::now());
+                                logger.log(format!("UDP 广播发送失败：{err}（已把放行应用加入防火墙？）"));
                             }
                         }
                     }
@@ -1506,7 +1544,40 @@ fn handle_command(cmd_line: &str, shared: &Arc<Mutex<Shared>>, logger: &Arc<Logg
     match cmd {
         "quit" | "exit" => Ok(()),
         "help" => {
-            logger.log("命令：list / pair <id前缀> / accept [id前缀] / reject [id前缀] / ping <文本> / clip <文本> / send <文件路径> / quit");
+            logger.log("命令：list / diag / probe-ip <手机IP> / pair <id前缀> / accept [id前缀] / reject [id前缀] / ping <文本> / clip <文本> / send <文件路径> / quit");
+            Ok(())
+        }
+        "diag" => {
+            let st = shared.lock().unwrap();
+            logger.log(format!(
+                "诊断：deviceId={} TCP={} UDP={} 设备数={} 连接数={} 已信任设备数={}",
+                st.identity.device_id,
+                st.tcp_port,
+                UDP_PORT,
+                st.devices.len(),
+                st.connections.len(),
+                st.trusted.len()
+            ));
+            drop(st);
+            for (ip, bcast) in local_ipv4_interfaces() {
+                logger.log(format!("本机 IPv4：{ip}（子网广播 {bcast}）"));
+            }
+            Ok(())
+        }
+        "probe-ip" | "probe" => {
+            let mut args = arg.split_whitespace();
+            let ip_str = args.next().ok_or_else(|| "用法：probe-ip <手机IP> [端口，默认 1716]".to_string())?;
+            let ip: IpAddr = ip_str.parse().map_err(|_| format!("无效的 IP 地址：{ip_str}"))?;
+            let port: u16 = args.next().map(|p| p.parse()).transpose().map_err(|_| "无效的端口".to_string())?.unwrap_or(UDP_PORT);
+            let packet = {
+                let st = shared.lock().unwrap();
+                identity_udp_packet(&st.identity, st.tcp_port)
+            };
+            let mut bytes = serde_json::to_vec(&packet).map_err(|e| e.to_string())?;
+            bytes.push(b'\n');
+            let sock = UdpSocket::bind(("0.0.0.0", 0)).map_err(|e| format!("创建 UDP 套接字失败：{e}"))?;
+            sock.send_to(&bytes, (ip, port)).map_err(|e| format!("向 {ip}:{port} 发送 UDP identity 失败：{e}"))?;
+            logger.log(format!("已向 {ip}:{port} 单播 UDP identity；若手机收到，会主动连接本机 TCP 端口"));
             Ok(())
         }
         "list" => {
@@ -1652,6 +1723,10 @@ fn handle_command(cmd_line: &str, shared: &Arc<Mutex<Shared>>, logger: &Arc<Logg
             }
             start_send_file(Path::new(arg), shared, logger)
         }
+        _ if cmd.starts_with('.') || cmd.ends_with(".exe") => Err(
+            "这里已经是 kde-probe 的命令行；不要再输入 .\\kde-probe.exe。要重启请先输入 quit，再在外层 PowerShell 运行"
+                .to_string(),
+        ),
         _ => Err(format!("未知命令：{cmd}（输入 help 查看命令）")),
     }
 }
