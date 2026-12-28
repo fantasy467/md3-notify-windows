@@ -5,7 +5,7 @@ import { MdFocusRing } from "focus_ring.slint";
 // MD3E 桌面紧凑 Switch，1:1 移植 CirrusMusic Switch.qml + Spring（MIT License, Copyright (c) 2026 guang233）。
 // 几何 42x24 / radius 12：滑块 关 14px / 开 18px / 按住 20px；中心 x = 12 + position * 18。
 // 三独立弹簧全部由 Rust `spring.rs` 闭式解统一 8ms 帧定时器驱动（空闲停表）：
-//   selection (defaultEffects 1600/1.0) -> 轨道混合色 + 2px outline 随 1-selection 淡出；
+//   selection (defaultEffects 1600/1.0) -> 开/关轨道色与滑块色混合 + 2px outline 随 1-selection 淡出；
 //   position  (fastSpatial 800/0.6, threshold 0.002) -> 滑块水平行程；
 //   handle    (fastSpatial 800/0.6, threshold 0.05)  -> 滑块直径（按下放大/松开回弹）。
 // 目标改变保留当前 velocity，快速连点连续丝滑不瞬移；OFF 态轮廓清晰，无尖角矩形底色。
@@ -39,15 +39,17 @@ export component MdSwitch inherits Rectangle {
     property <length> knob-x: root.knob-center - root.handle-size / 2;
     property <bool> active-layer: touch.has-hover || touch.pressed || focus-scope.has-focus;
 
+    // Slint `a.mix(b, factor)` 的 factor 权重作用在 self(a) 上：1 -> a，0 -> b。
+    // 因此把「开态颜色放 self、关态颜色放 other」才能让 selection 0->1 严格对应 关->开。
     property <color> track-color: !root.enabled
         ? (root.checked ? Theme.on-surface.with-alpha(Theme.disabled-container)
                         : Theme.surface-container-highest.with-alpha(Theme.disabled-container))
-        : Theme.surface-container-highest.mix(Theme.primary, root.selection);
+        : Theme.primary.mix(Theme.surface-container-highest, root.selection);
     property <color> track-outline: root.enabled ? Theme.outline : Theme.on-surface.with-alpha(Theme.disabled-container);
     property <color> thumb-color: !root.enabled
         ? (root.checked ? Theme.surface : Theme.on-surface.with-alpha(Theme.disabled-content))
-        : (root.active-layer ? Theme.on-surface-variant : Theme.outline)
-            .mix(root.active-layer ? Theme.primary-container : Theme.on-primary, root.selection);
+        : (root.active-layer ? Theme.primary-container : Theme.on-primary)
+            .mix(root.active-layer ? Theme.on-surface-variant : Theme.outline, root.selection);
 
     background: root.track-color;
     border-width: Math.max(0px, 2px * (1.0 - root.selection));
