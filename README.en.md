@@ -1,12 +1,12 @@
 # MD3 Notify
 
-English | [简体中文](README.md)
+English | [简体中文](README.md) | [License](LICENSE)
 
 **Windows desktop notifications, clipboard editing, TXT viewing, screenshot alerts, phone screen mirroring, two-way file transfer, automatic folder sync, streaming service controls and a shutdown timer — all tucked into one good-looking, lightweight tray app.**
 
 If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross-device workflow: **see phone notifications on your PC and click a card to open phone mirroring and reply; send files without opening LocalSend; sync folders without the bloated, fragile SyncTrayzor.**
 
-**MD3 Notify (2.x)** is rewritten in pure native **Rust + Slint** — **no browser engine (no WebView2 / Electron / Tauri / Qt), a single exe of about 14 MB, zero console windows, fast startup and a light idle footprint (target 10–35 MB RAM)**.
+**MD3 Notify (2.x)** is rewritten in pure native **Rust + Slint** — **no browser engine (no WebView2 / Electron / Tauri / Qt), a single exe of about 23 MB, zero console windows, fast startup and a light idle footprint (target 10–35 MB RAM)**.
 
 ---
 
@@ -16,7 +16,7 @@ If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross
 
 | What you want | What is the tool for? | Bundled with the PC installer? | What do you need on the phone? |
 | --- | --- | --- | --- |
-| **Prettier notifications / clipboard / TXT / screenshot alerts / shutdown timer** | Built into **MD3 Notify itself**; works right after installation | **Bundled** (both Full and Slim) | **Nothing** |
+| **Prettier notifications / clipboard / TXT / folder monitoring notifications / shutdown timer** | Built into **MD3 Notify itself**; works right after installation | **Bundled** (both Full and Slim) | **Nothing** |
 | **Mirror and control your phone on the PC** (`scrcpy`) | Mirrors your phone screen to the PC with low latency so you can control the phone with a mouse and keyboard (supports **turning the phone screen off while mirroring and back on when mirroring stops**) | **Bundled in Full** (install separately for Slim) | **No app required**; just enable USB debugging / wireless debugging in **Developer options** on the phone |
 | **Two-way folder sync between PC and phone** (`Syncthing`) | Automatically syncs custom folders both ways (for example, phone screenshots are sent automatically to a drive and folder you choose on the PC). *Note: **SyncTrayzor** was just an old wrapper around Syncthing — bloated and fragile. **MD3 Notify manages it directly, so you no longer need SyncTrayzor*** | **Bundled in Full** (install separately for Slim) | Install **Syncthing** (Syncthing-Fork is recommended on Android) and pair once by scanning the code |
 | **Phone notification popups / two-way file transfer / shared clipboard** (`KDE Connect`) | Pushes phone notifications to PC popups (**click a card to open or bring up mirroring**); **two-way PC ⇄ phone file transfer** (an everyday LocalSend replacement); cross-device clipboard sharing | **Not bundled**; install the [official Windows KDE Connect](https://github.com/KDE/kdeconnect-kde) separately | Install **KDE Connect** (the [Shizuku build](https://github.com/fantasy467/kdeconnect-android-shizuku) is recommended; supports background clipboard sync on Android 10+) |
@@ -26,12 +26,12 @@ If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross
 
 ## Download and install (Full vs Slim)
 
-Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.7.3`**).
+Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.7.4`**).
 
 | Edition | Installer | Who is it for? |
 | --- | --- | --- |
-| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.7.3.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box |
-| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.7.3.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing installed |
+| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.7.4.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box |
+| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.7.4.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing installed |
 
 - **No administrator rights needed**: installs to `%LOCALAPPDATA%\MD3Notify` by default and adds Explorer's right-click **Send to → Send to phone** entry.
 - **Painless upgrades and switching**: both editions share the same directory; overwriting or switching editions automatically closes the old process and **fully preserves configuration and history** (switching from Full to Slim automatically removes the bundled third-party tools).
@@ -84,16 +84,18 @@ Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to d
 - **Screenshot / folder monitoring alerts**: automatically filters temporary browser downloads and temporary files such as PixPin's `foo.png.random-suffix` files (no duplicate popups); when a new file arrives, click the card to select it directly in Explorer.
 - **Sunshine service controls and shutdown timer capsule**: one-click start/stop/restart of `SunshineService` from the tray (elevates only for service operations); the shutdown timer shows a draggable monospaced countdown capsule (turns red for the final 60 seconds), and exiting cleans up any leftover shutdown schedule.
 - **Follow the system UI font (noMeiryoUI compatible)**: off by default; when enabled, it takes effect after a restart.
+- **About & open-source information**: the new **About** page in Settings shows the version, project home, MIT license and open-source references (Slint, CirrusMusic, m3shapes, Rust / windows-rs), with one-click access to each project page or the local `THIRD_PARTY_NOTICES.md`.
 
 ---
 
-## Settings layout (7 categories in the left navigation)
+## Settings layout (4 groups · 9 pages in the left navigation)
 
 Click **Settings...** in the tray to configure everything graphically (drag the window edges to resize, with the size remembered; click **Apply** to take effect immediately):
 
 - **Mirroring & display**: `Mirroring` / `Video & audio` / `Window & control`
 - **Notifications & system**: `Notification cards` (centralized source toggles, duration, 24 sounds, font size and 13 themes) / `System & appearance` (watched folders, notification takeover, clipboard & TXT file association, system font)
 - **Extension services**: `KDE Connect` / `Syncthing`
+- **About & support**: `About` (version, MIT license, project home, open-source references and third-party notices) / `Support`
 
 ---
 
@@ -121,7 +123,7 @@ They are intentionally focusless overlays so they never steal focus while you ty
 - **Architecture**: pure native Rust + Slint 1.19.1 + `windows-rs` (no PowerShell / WPF / WebView2 / Electron / Tauri / Qt); a single binary of about 23.3 MB (`fat LTO` + Skia antialiased renderer), with 17 official Material Symbols Rounded vector paths built in.
 - **Core modules**: `clipboard_watch`, `notif_watch`, `folder_watch`, `scrcpy`, `send_to_phone`, `syncthing`, `syncthing_api`, `sunshine`, `shutdown`, `system_font`, `theme`, `spring`, `loading_shapes`, `settings_spring`, `runtime_env`, `theme_presets`.
 - **Data directory**: `%LOCALAPPDATA%\MD3Notify` by default (`md3_config.json`, `notify_history.json`, `system_font.log`, `startup_env.log`, `pixel_warm_soft.wav`).
-- **Build**: `cargo build --release` (defaults to `winit + Skia` hardware-accelerated antialiased rendering with Per-Monitor DPI v2 awareness; optional software renderer: `cargo build --release --locked --no-default-features --features renderer-software`).
+- **Build**: `cargo build --release` (defaults to `winit + Skia` hardware-accelerated antialiased rendering with Per-Monitor DPI v2 awareness; optional OpenGL renderer: `cargo build --release --locked --no-default-features --features renderer-femtovg`, or software renderer: `cargo build --release --locked --no-default-features --features renderer-software`).
 - **CI**: `build-rust.yml` builds on push; `release-installer.yml` runs on `v*` tags, automatically fetches the latest official scrcpy and Syncthing, builds both installers, runs a silent-install smoke test and generates `SHA256SUMS.txt`.
 - **Uninstall**: uninstall `MD3 Notify (Rust)` from Windows **Settings → Apps** (user configuration and history are kept by default).
 
@@ -129,4 +131,4 @@ They are intentionally focusless overlays so they never steal focus while you ty
 
 ## License
 
-MIT License. The bundled scrcpy and Syncthing in the Full edition follow their respective open-source licenses (see `LICENSE.txt` in the install directory).
+This project is released under the [MIT License](LICENSE). Full third-party notices are available in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and in the license files under `licenses/` and `scrcpy/` in the install directory.
