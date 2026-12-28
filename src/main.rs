@@ -3773,8 +3773,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // MD3E 全局主题预设与深浅模式偏好（默认云海蓝 + 跟随系统）
     theme::initialize(&initial_cfg.theme_mode, &initial_cfg.theme_preset);
 
-    // 命令行模式：md3-notify.exe --send <file>（右键「发送到手机」快捷方式无黑框调用）
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    // 启动环境自检：不创建窗口，写出 startup_env.log / system_font.log 供 CI 与验收审计。
+    if cli_args.iter().any(|a| a == "--env-check") {
+        std::thread::sleep(Duration::from_millis(350));
+        runtime_env::log_memory(&base_dir, "env_check");
+        return Ok(());
+    }
+
+    // 命令行模式：md3-notify.exe --send <file>（右键「发送到手机」快捷方式无黑框调用）
     if let Some(files) = parse_send_mode_args(&cli_args) {
         return run_send_cli_mode(&base_dir, initial_cfg, files);
     }

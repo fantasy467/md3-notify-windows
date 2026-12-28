@@ -40,6 +40,21 @@ jobs:
           Copy-Item assets\app_icon_hidden.ico dist\app_icon_hidden.ico
           if (Test-Path pixel_warm_soft.wav) { Copy-Item pixel_warm_soft.wav dist\pixel_warm_soft.wav }
 
+      - name: Runtime environment self-check (DPI v2 + renderer)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath (Resolve-Path 'dist\md3-notify.exe').Path -ArgumentList '--env-check' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "env-check exited with $($p.ExitCode)" }
+          foreach ($f in @('dist\startup_env.log', 'dist\system_font.log')) {
+            if (-not (Test-Path $f)) { throw "missing $f" }
+            Write-Host "--- $f"
+            Get-Content -Raw -Encoding UTF8 $f
+          }
+          $envLog = Get-Content -Raw -Encoding UTF8 'dist\startup_env.log'
+          if ($envLog -notmatch 'dpi_context_is_v2=true') { throw 'PerMonitorV2 DPI context was not active' }
+          if ($envLog -notmatch 'backend_select_ok=true') { throw 'Skia backend selection failed' }
+
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
