@@ -1574,6 +1574,9 @@ export component SettingsWindow inherits Window {
     in property <bool> kde-loading: false;
     in property <string> kde-status: "切换到本页时自动加载设备列表";
     in-out property <string> kde-status-short: "未加载";
+    in-out property <bool> kde-builtin-enabled: false;
+    in-out property <bool> kde-builtin-auto-accept: false;
+    in property <string> kde-builtin-status: "未启用";
     in property <string> sendto-status-text: "正在检测右键「发送到手机」快捷方式…";
     in property <bool> sendto-status-ok: false;
 
@@ -2912,6 +2915,28 @@ export component SettingsWindow inherits Window {
                 if root.current-tab == 5 : VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 10px;
+
+                    SettingGroup {
+                        title: "内置 KDE Connect（Rust 实验）";
+                        GroupBox {
+                            SwitchCell {
+                                title: "启用内置 KDE Connect";
+                                subtitle: "直接与手机官方 KDE Connect App 通信，不需要官方桌面版；与官方桌面版二选一";
+                                checked <=> root.kde-builtin-enabled;
+                            }
+                            SwitchCell {
+                                title: "自动接受手机发起的配对";
+                                subtitle: "默认关闭；建议在手机上接受电脑发起的配对请求";
+                                checked <=> root.kde-builtin-auto-accept;
+                            }
+                            ActionRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "内置服务状态";
+                                subtitle: root.kde-builtin-status;
+                            }
+                        }
+                    }
 
                     SettingGroup {
                         title: "设备";

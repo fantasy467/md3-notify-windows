@@ -167,6 +167,10 @@ pub struct AppConfig {
     pub auto_start_syncthing: bool,
     /// kdeconnect-cli 路径；留空自动检测 PATH / Store WindowsApps / 常见安装目录
     pub kdeconnect_cli_path: String,
+    /// 启用内置 Rust KDE Connect 服务（直接与手机端 KDE Connect 通信，不再依赖官方桌面版）
+    pub kde_builtin_enabled: bool,
+    /// 自动接受手机发起的配对请求（默认关闭；由手机端接受电脑发起的配对更安全）
+    pub kde_builtin_auto_accept: bool,
     /// 设置窗口上次关闭时的大小（物理像素），下次打开恢复并居中
     pub settings_window_w: Option<i32>,
     pub settings_window_h: Option<i32>,
@@ -339,6 +343,8 @@ impl Default for AppConfig {
             syncthing_api_key: String::new(),
             auto_start_syncthing: false,
             kdeconnect_cli_path: String::new(),
+            kde_builtin_enabled: false,
+            kde_builtin_auto_accept: false,
             settings_window_w: None,
             settings_window_h: None,
             editor_window_w: None,

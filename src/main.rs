@@ -4,6 +4,7 @@ mod clipboard_watch;
 mod config;
 mod folder_watch;
 mod history;
+mod kde;
 mod loading_shapes;
 mod m3shapes_data;
 mod msg_window;
@@ -30,6 +31,7 @@ use folder_watch::FolderWatchHandle;
 use history::HistoryStore;
 use editor_ui::EditorWindow;
 use history_ui::{HistoryEntry, HistoryWindow};
+use kde::{KdeEvent, KdeService, ProbeOptions};
 use notif_watch::{NotifAccessState, NotifMsg, NotifWatchHandle};
 use scrcpy::{AdbDevice, HotkeyHandle, ScrcpyController, ToggleOutcome};
 use send_to_phone::KdeDevice;
@@ -3234,6 +3236,220 @@ fn open_settings_window(
 
 /// 保存配置并热应用（历史窗口保持打开；热键 / 监听列表提示下次启动生效）。
 #[allow(clippy::too_many_arguments)]
+fn restart_kde_builtin_service(
+    service: &Rc<RefCell<Option<KdeService>>>,
+    status: &Rc<RefCell<String>>,
+    cfg: &AppConfig,
+    base_dir: &Path,
+    toasts: &Rc<ToastManager>,
+) {
+    // 先停旧服务（Drop 会置 running=false，后台线程 150~500ms 内退出并释放 1716 端口）
+    if let Some(old) = service.borrow_mut().take() {
+        drop(old);
+    }
+    if !cfg.kde_builtin_enabled {
+        *status.borrow_mut() = "未启用".to_string();
+        return;
+    }
+    *status.borrow_mut() = "正在启动…".to_string();
+    let opts = ProbeOptions {
+        data_dir: base_dir.join("kde"),
+        device_name: "MD3 Notify".to_string(),
+        auto_accept: cfg.kde_builtin_auto_accept,
+        auto_pair: true,
+    };
+    match KdeService::start(opts) {
+        Ok(svc) => {
+            *status.borrow_mut() = svc.status_text();
+            *service.borrow_mut() = Some(svc);
+        }
+        Err(err) => {
+            *status.borrow_mut() = format!("启动失败：{err}");
+            toasts.show_toned("内置 KDE Connect 启动失败", &err, "error", 4600, 2);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pump_kde_builtin_events(
+    service: &KdeService,
+    cfg: &Rc<RefCell<AppConfig>>,
+    base_dir: &Path,
+    toasts: &Rc<ToastManager>,
+    history: &Rc<RefCell<HistoryStore>>,
+    history_window: &Rc<RefCell<Option<HistoryWindow>>>,
+    history_view: &Rc<RefCell<HistoryViewState>>,
+    self_copied: &Rc<RefCell<Option<String>>>,
+) {
+    while let Some(ev) = service.try_recv_event() {
+        match ev {
+            KdeEvent::Status(msg) => {
+                toasts.show_toned("KDE Connect", &msg, "check", 2400, 0);
+            }
+            KdeEvent::Notification {
+                app_name,
+                title,
+                text,
+                id: _,
+                actions: _,
+            } => {
+                let preview = preview_text(&text, 2000);
+                let full_text = if text.trim().is_empty() { title.clone() } else { text.clone() };
+                let source = if app_name.trim().is_empty() {
+                    "KDE Connect".to_string()
+                } else {
+                    format!("KDE Connect · {}", app_name.trim())
+                };
+                let (sound_enabled, sound_preset, sound_file, display_ms) = {
+                    let cfg_now = cfg.borrow();
+                    let rule = cfg_now.resolve_app_source_notify_rule("KDE Connect");
+                    (
+                        rule.sound_enabled && !cfg_now.mute_notification_sounds,
+                        rule.sound_preset_id().to_string(),
+                        cfg_now.notif_sound_file.clone(),
+                        rule.display_ms.max(300),
+                    )
+                };
+                history.borrow_mut().push_with(
+                    "notif",
+                    &source,
+                    &title,
+                    &preview,
+                    &full_text,
+                    None,
+                );
+                refresh_open_history(history_window, history, history_view);
+                if sound_enabled {
+                    play_alert_preset(&sound_preset, &sound_file, base_dir);
+                }
+                let body = if preview.is_empty() { &source } else { &preview };
+                toasts.show_actionable(
+                    &title,
+                    body,
+                    "通知",
+                    display_ms,
+                    ToastPayload {
+                        kind: "notif".to_string(),
+                        target_path: None,
+                        full_text: Some(full_text),
+                        source,
+                    },
+                );
+            }
+            KdeEvent::Clipboard { content, connect } => {
+                if content.is_empty() {
+                    continue;
+                }
+                *self_copied.borrow_mut() = Some(content.clone());
+                if let Err(err) = clipboard_watch::set_clipboard_text(&content) {
+                    *self_copied.borrow_mut() = None;
+                    toasts.show_toned("同步手机剪贴板失败", &err, "error", 3600, 2);
+                    continue;
+                }
+                if connect {
+                    continue;
+                }
+                let (preview, sound_enabled, sound_preset, sound_file, display_ms, paused) = {
+                    let cfg_now = cfg.borrow();
+                    (
+                        preview_text(&content, 120),
+                        cfg_now.clip_sound_enabled && !cfg_now.mute_notification_sounds,
+                        cfg_now.clip_sound_preset_id(),
+                        cfg_now.notif_sound_file.clone(),
+                        cfg_now.clip_display_ms,
+                        cfg_now.pause_clipboard_notifications,
+                    )
+                };
+                if paused {
+                    continue;
+                }
+                history.borrow_mut().push_with(
+                    "clip",
+                    "剪贴板",
+                    "剪贴板已更新",
+                    &preview,
+                    &content,
+                    None,
+                );
+                refresh_open_history(history_window, history, history_view);
+                if sound_enabled {
+                    play_alert_preset(&sound_preset, &sound_file, base_dir);
+                }
+                toasts.show_actionable(
+                    "剪贴板已更新",
+                    &preview,
+                    "剪贴板",
+                    display_ms,
+                    ToastPayload {
+                        kind: "clip".to_string(),
+                        target_path: None,
+                        full_text: Some(content),
+                        source: "剪贴板".to_string(),
+                    },
+                );
+            }
+            KdeEvent::FileReceived { filename, path } => {
+                let parent = path
+                    .parent()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                let (sound_enabled, sound_preset, sound_file, display_ms) = {
+                    let cfg_now = cfg.borrow();
+                    let rule = cfg_now.folder_source_notify_rule();
+                    (
+                        rule.sound_enabled && !cfg_now.mute_notification_sounds,
+                        rule.sound_preset_id().to_string(),
+                        cfg_now.notif_sound_file.clone(),
+                        rule.display_ms.max(300),
+                    )
+                };
+                let title = format!("收到手机文件：{filename}");
+                let path_string = path.to_string_lossy().to_string();
+                history.borrow_mut().push_with(
+                    "folder",
+                    "KDE Connect",
+                    &title,
+                    &parent,
+                    &parent,
+                    Some(path_string.clone()),
+                );
+                refresh_open_history(history_window, history, history_view);
+                if sound_enabled {
+                    play_alert_preset(&sound_preset, &sound_file, base_dir);
+                }
+                toasts.show_actionable(
+                    &title,
+                    &parent,
+                    "文件",
+                    display_ms,
+                    ToastPayload {
+                        kind: "folder".to_string(),
+                        target_path: Some(path_string),
+                        full_text: None,
+                        source: "KDE Connect".to_string(),
+                    },
+                );
+            }
+            KdeEvent::PairingRequest { device_id: _, device_name } => {
+                toasts.show_toned(
+                    "手机请求配对",
+                    &format!(
+                        "{device_name} 请求配对：可在手机端接受电脑发起的配对，或在设置中开启「自动接受手机发起的配对」"
+                    ),
+                    "通知",
+                    4200,
+                    1,
+                );
+            }
+            KdeEvent::Connected { device_id: _, device_name, paired } => {
+                let _ = (device_name, paired);
+            }
+            KdeEvent::Disconnected { device_id: _ } => {}
+        }
+    }
+}
+
 fn apply_settings_change(
     window: &SettingsWindow,
     base_dir: &Path,
@@ -3872,6 +4088,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 通知卡片栈：sonner 式层叠 + floating-ui 式贴边钳制（纯 Slint 窗口，无 WebView）
     let toasts = Rc::new(ToastManager::new(settings::toast_settings_from_config(&startup)));
 
+    // 内置 Rust KDE Connect（实验）：直接与手机官方 KDE Connect 通信
+    let kde_builtin: Rc<RefCell<Option<KdeService>>> = Rc::new(RefCell::new(None));
+    let kde_builtin_status: Rc<RefCell<String>> = Rc::new(RefCell::new("未启用".to_string()));
+    restart_kde_builtin_service(&kde_builtin, &kde_builtin_status, &startup, &base_dir, &toasts);
+
     let mut app_tray = tray::build_tray(&startup)?;
     app_tray.set_sunshine_state(sunshine::query_service_state());
 
@@ -4002,6 +4223,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let poll_settings_close = Rc::clone(&settings_close);
     let poll_settings_action = Rc::clone(&settings_action);
     let poll_kde_state = Rc::clone(&kde_state);
+    let poll_kde_builtin = Rc::clone(&kde_builtin);
+    let poll_kde_builtin_status = Rc::clone(&kde_builtin_status);
     let poll_settings_aux = Rc::clone(&settings_aux);
     let poll_syncthing_page = Rc::clone(&syncthing_page);
     let poll_notif_handle = Rc::clone(&notif_handle);
@@ -4077,6 +4300,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     poll_settings_close.set(true);
                 }
                 SettingsAction::Apply | SettingsAction::Save => {
+                    let old_cfg_snapshot = poll_cfg.borrow().clone();
                     let guard = poll_settings_window.borrow();
                     if let Some(window) = guard.as_ref() {
                         match apply_settings_change(
@@ -4092,6 +4316,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &poll_notif_handle,
                         ) {
                             Ok(new_cfg) => {
+                                if old_cfg_snapshot.kde_builtin_enabled != new_cfg.kde_builtin_enabled
+                                    || old_cfg_snapshot.kde_builtin_auto_accept
+                                        != new_cfg.kde_builtin_auto_accept
+                                {
+                                    restart_kde_builtin_service(
+                                        &poll_kde_builtin,
+                                        &poll_kde_builtin_status,
+                                        &new_cfg,
+                                        &poll_base_dir,
+                                        &poll_toasts,
+                                    );
+                                    window.set_kde_builtin_status(SharedString::from(
+                                        poll_kde_builtin_status.borrow().as_str(),
+                                    ));
+                                }
                                 app_tray.sync_from_config(&new_cfg);
                                 adb_next_refresh = 0;
                                 poll_syncthing_page.borrow_mut().next_refresh = Some(Instant::now());
@@ -4258,6 +4497,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 theme::trim_working_set();
             }
 
+            // 0.15 内置 Rust KDE Connect：事件分发（通知/剪贴板/文件/配对状态）
+            {
+                let guard = poll_kde_builtin.borrow();
+                if let Some(service) = guard.as_ref() {
+                    pump_kde_builtin_events(
+                        service,
+                        &poll_cfg,
+                        &poll_base_dir,
+                        &poll_toasts,
+                        &poll_history,
+                        &poll_history_window,
+                        &poll_history_view,
+                        &poll_self_copied,
+                    );
+                    let status = service.status_text();
+                    *poll_kde_builtin_status.borrow_mut() = status.clone();
+                    if let Some(win) = poll_settings_window.borrow().as_ref() {
+                        if win.get_kde_builtin_status().to_string() != status {
+                            win.set_kde_builtin_status(SharedString::from(status.as_str()));
+                        }
+                    }
+                } else if let Some(win) = poll_settings_window.borrow().as_ref() {
+                    let status = poll_kde_builtin_status.borrow().clone();
+                    if win.get_kde_builtin_status().to_string() != status {
+                        win.set_kde_builtin_status(SharedString::from(status.as_str()));
+                    }
+                }
+            }
             // 0.2 KDE 设备懒加载结果轮询（只在设置窗口存在时）
             {
                 let guard = poll_settings_window.borrow();

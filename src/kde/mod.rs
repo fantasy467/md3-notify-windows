@@ -3,6 +3,8 @@
 //! 当前实现目标：UDP 发现、明文 identity 交换、自签证书 TLS 双向认证、
 //! 设备配对、通知/剪贴板接收、双向文件传输。最终会并入 MD3 Notify 主体。
 
+#![allow(dead_code)]
+
 pub mod crypto;
 
 use crypto::{
@@ -16,7 +18,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -54,6 +57,39 @@ pub struct ProbeOptions {
     pub auto_pair: bool,
 }
 
+/// 内置 KDE Connect 服务向 MD3 Notify 主程序投递的事件。
+#[derive(Debug, Clone)]
+pub enum KdeEvent {
+    Status(String),
+    Notification {
+        app_name: String,
+        title: String,
+        text: String,
+        id: String,
+        actions: Vec<String>,
+    },
+    Clipboard {
+        content: String,
+        connect: bool,
+    },
+    FileReceived {
+        filename: String,
+        path: PathBuf,
+    },
+    PairingRequest {
+        device_id: String,
+        device_name: String,
+    },
+    Connected {
+        device_id: String,
+        device_name: String,
+        paired: bool,
+    },
+    Disconnected {
+        device_id: String,
+    },
+}
+
 #[derive(Debug, Clone)]
 struct PeerInfo {
     device_name: Option<String>,
@@ -77,29 +113,47 @@ struct Shared {
     pending_pair: HashMap<String, (u64, u64)>, // device_id -> (request timestamp, received at unix secs)
     pair_requested_at: HashMap<String, u64>,
     connecting: HashMap<String, u64>,
+    events: Option<Sender<KdeEvent>>,
+    running: Arc<AtomicBool>,
 }
 
 struct Logger {
     file: Mutex<File>,
+    console: bool,
 }
 
 impl Logger {
-    fn new(path: &Path) -> io::Result<Self> {
+    fn new(path: &Path, console: bool) -> io::Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self {
             file: Mutex::new(file),
+            console,
         })
     }
 
     fn log(&self, msg: impl AsRef<str>) {
         let now = chrono::Local::now().format("%H:%M:%S");
         let line = format!("[{now}] {}", msg.as_ref());
-        println!("{line}");
+        if self.console {
+            println!("{line}");
+        }
         let _ = writeln!(self.file.lock().unwrap(), "{line}");
     }
+}
+
+fn emit_event(shared: &Arc<Mutex<Shared>>, event: KdeEvent) {
+    let tx = shared.lock().unwrap().events.clone();
+    if let Some(tx) = tx {
+        let _ = tx.send(event);
+    }
+}
+
+fn node_running(shared: &Arc<Mutex<Shared>>) -> bool {
+    let running = shared.lock().unwrap().running.clone();
+    running.load(Ordering::Relaxed)
 }
 
 fn unix_secs() -> u64 {
@@ -554,6 +608,13 @@ fn spawn_receive_payload(
             received,
             dest.display()
         ));
+        emit_event(
+            &shared,
+            KdeEvent::FileReceived {
+                filename: filename.clone(),
+                path: dest.clone(),
+            },
+        );
     });
 }
 
@@ -738,6 +799,16 @@ fn handle_packet(
                             peer.cert_der = Some(peer_cert_der.to_vec());
                         }
                         logger.log(format!("已自动接受来自 {peer_id} 的配对请求"));
+                        let dev_name = shared_locked
+                            .devices
+                            .get(peer_id)
+                            .and_then(|p| p.device_name.clone())
+                            .unwrap_or_else(|| peer_id.to_string());
+                        let tx = shared_locked.events.clone();
+                        drop(shared_locked);
+                        if let Some(tx) = tx {
+                            let _ = tx.send(KdeEvent::Status(format!("已自动接受配对：{dev_name}")));
+                        }
                         replies.push(json!({
                             "id": 0,
                             "type": "kdeconnect.pair",
@@ -750,6 +821,19 @@ fn handle_packet(
                         logger.log(format!(
                             "收到来自 {peer_id} 的配对请求；请输入 accept 接受，或 reject 拒绝"
                         ));
+                        let dev_name = shared_locked
+                            .devices
+                            .get(peer_id)
+                            .and_then(|p| p.device_name.clone())
+                            .unwrap_or_else(|| peer_id.to_string());
+                        let tx = shared_locked.events.clone();
+                        drop(shared_locked);
+                        if let Some(tx) = tx {
+                            let _ = tx.send(KdeEvent::PairingRequest {
+                                device_id: peer_id.to_string(),
+                                device_name: dev_name,
+                            });
+                        }
                     }
                 } else {
                     save_trusted(&mut shared_locked, logger, peer_id, peer_cert_der);
@@ -759,6 +843,16 @@ fn handle_packet(
                     }
                     shared_locked.pair_requested_at.remove(peer_id);
                     logger.log(format!("配对成功：{peer_id}"));
+                    let dev_name = shared_locked
+                        .devices
+                        .get(peer_id)
+                        .and_then(|p| p.device_name.clone())
+                        .unwrap_or_else(|| peer_id.to_string());
+                    let tx = shared_locked.events.clone();
+                    drop(shared_locked);
+                    if let Some(tx) = tx {
+                        let _ = tx.send(KdeEvent::Status(format!("配对成功：{dev_name}")));
+                    }
                 }
             } else {
                 if shared_locked.trusted.contains_key(peer_id) {
@@ -781,6 +875,13 @@ fn handle_packet(
                 if packet_type.ends_with("connect") { "连接同步" } else { "" },
                 log_value_preview(content, 200)
             ));
+            emit_event(
+                shared,
+                KdeEvent::Clipboard {
+                    content: content.to_string(),
+                    connect: packet_type.ends_with("connect"),
+                },
+            );
             let shared = shared.lock().unwrap();
             let path = shared.opts.data_dir.join("last_clipboard.txt");
             let _ = fs::write(path, content);
@@ -794,22 +895,28 @@ fn handle_packet(
             if cancel {
                 logger.log(format!("通知已取消（来自 {peer_id}）：id={id} app={app}"));
             } else {
-                let actions = body
+                let action_list: Vec<String> = body
                     .get("actions")
                     .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(" | ")
-                    })
+                    .map(|a| a.iter().filter_map(Value::as_str).map(ToString::to_string).collect())
                     .unwrap_or_default();
+                let actions = action_list.join(" | ");
                 logger.log(format!(
                     "收到通知（来自 {peer_id}）app={app} title={} text={} id={id}{}",
                     log_value_preview(title, 60),
                     log_value_preview(text, 160),
                     if actions.is_empty() { String::new() } else { format!(" actions=[{actions}]") }
                 ));
+                emit_event(
+                    shared,
+                    KdeEvent::Notification {
+                        app_name: app.to_string(),
+                        title: title.to_string(),
+                        text: text.to_string(),
+                        id: id.to_string(),
+                        actions: action_list,
+                    },
+                );
             }
         }
         "kdeconnect.share.request" => {
@@ -921,6 +1028,14 @@ fn run_link<S: Read + Write>(
         "设备已连接：{display_name}（{peer_id}，{peer_ip}）{}",
         if is_paired { " [已配对]" } else { " [未配对]" }
     ));
+    emit_event(
+        &shared,
+        KdeEvent::Connected {
+            device_id: peer_id.clone(),
+            device_name: display_name.clone(),
+            paired: is_paired,
+        },
+    );
     let should_pair = {
         let mut st = shared.lock().unwrap();
         let now = unix_secs();
@@ -956,6 +1071,10 @@ fn run_link<S: Read + Write>(
     let mut read_buf = [0u8; 8192];
     let disconnect_reason;
     'outer: loop {
+        if !node_running(&shared) {
+            disconnect_reason = "服务已停止".to_string();
+            break;
+        }
         loop {
             match rx.try_recv() {
                 Ok(line) => {
@@ -1017,6 +1136,12 @@ fn run_link<S: Read + Write>(
     }
     unregister_connection(&shared, &peer_id, seq);
     logger.log(format!("设备连接已断开：{peer_id}（{disconnect_reason}）"));
+    emit_event(
+        &shared,
+        KdeEvent::Disconnected {
+            device_id: peer_id.clone(),
+        },
+    );
 }
 
 fn verify_peer_cert_id(cert_der: &[u8], peer_id: &str) -> Result<(), String> {
@@ -1265,34 +1390,64 @@ fn local_ipv4_interfaces() -> Vec<(Ipv4Addr, Ipv4Addr)> {
     list
 }
 
-pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
-    opts.device_name = sanitize_device_name(&opts.device_name);
-    fs::create_dir_all(&opts.data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
-    let logger = Arc::new(Logger::new(&opts.data_dir.join("kde-probe.log")).map_err(|e| format!("打开日志失败：{e}"))?);
-    let identity = load_or_generate_identity(&opts.data_dir, &opts.device_name)?;
-
-    let tcp_listener = {
-        let mut found = None;
-        let mut last_err = None;
+fn bind_tcp_listener_with_retry() -> Result<(TcpListener, u16), String> {
+    let mut last_err = String::new();
+    for attempt in 0..15 {
         for port in MIN_TCP_PORT..=MAX_TCP_PORT {
             match TcpListener::bind(("0.0.0.0", port)) {
-                Ok(l) => {
-                    found = Some((l, port));
-                    break;
+                Ok(listener) => {
+                    let _ = listener.set_nonblocking(true);
+                    return Ok((listener, port));
                 }
-                Err(e) => last_err = Some(e),
+                Err(e) => last_err = format!("{e}"),
             }
         }
-        found.ok_or_else(|| format!("无法在 {MIN_TCP_PORT}–{MAX_TCP_PORT} 绑定 TCP 端口：{last_err:?}"))?
-    };
-    let (tcp_listener, tcp_port) = tcp_listener;
-    let udp = UdpSocket::bind(("0.0.0.0", UDP_PORT))
-        .map_err(|e| format!("绑定 UDP {UDP_PORT} 失败（是否已有 KDE Connect 在运行？）：{e}"))?;
-    udp.set_broadcast(true).map_err(|e| format!("启用 UDP 广播失败：{e}"))?;
-    udp.set_read_timeout(Some(Duration::from_millis(500)))
-        .map_err(|e| format!("设置 UDP 超时失败：{e}"))?;
+        if attempt < 14 {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    Err(format!(
+        "无法在 {MIN_TCP_PORT}–{MAX_TCP_PORT} 绑定 TCP 端口：{last_err}"
+    ))
+}
 
+fn bind_udp_socket_with_retry() -> Result<UdpSocket, String> {
+    let mut last_err = String::new();
+    for attempt in 0..15 {
+        match UdpSocket::bind(("0.0.0.0", UDP_PORT)) {
+            Ok(udp) => {
+                udp.set_broadcast(true)
+                    .map_err(|e| format!("启用 UDP 广播失败：{e}"))?;
+                udp.set_read_timeout(Some(Duration::from_millis(500)))
+                    .map_err(|e| format!("设置 UDP 超时失败：{e}"))?;
+                return Ok(udp);
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt < 14 {
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+    Err(format!(
+        "绑定 UDP {UDP_PORT} 失败（是否有其它程序或官方 KDE Connect 正在占用 1716？）：{last_err}"
+    ))
+}
+
+/// 启动节点后台线程（UDP 发现 + TCP 服务），返回共享状态。
+/// 供控制台探测程序与 MD3 Notify 内置 KDE 服务共用。
+fn start_node(
+    opts: ProbeOptions,
+    logger: Arc<Logger>,
+    events: Option<Sender<KdeEvent>>,
+) -> Result<Arc<Mutex<Shared>>, String> {
+    fs::create_dir_all(&opts.data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    let identity = load_or_generate_identity(&opts.data_dir, &opts.device_name)?;
+    let (tcp_listener, tcp_port) = bind_tcp_listener_with_retry()?;
+    let udp = bind_udp_socket_with_retry()?;
     let trusted = load_trusted(&opts.data_dir);
+    let running = Arc::new(AtomicBool::new(true));
     let shared = Arc::new(Mutex::new(Shared {
         opts: opts.clone(),
         identity: identity.clone(),
@@ -1304,10 +1459,12 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
         pending_pair: HashMap::new(),
         pair_requested_at: HashMap::new(),
         connecting: HashMap::new(),
+        events,
+        running: Arc::clone(&running),
     }));
 
     logger.log(format!(
-        "内置 KDE Connect 探测已启动：名称=\"{}\" deviceId={}",
+        "内置 KDE Connect 已启动：名称=\"{}\" deviceId={}",
         identity.device_name, identity.device_id
     ));
     logger.log(format!(
@@ -1323,27 +1480,35 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
         }
     }
     if opts.auto_accept {
-        logger.log("自动接受配对已开启（仅用于本机测试）");
+        logger.log("自动接受手机发起的配对请求：已开启");
     } else {
-        logger.log("自动接受配对未开启：手机发起配对时需在命令行输入 accept");
+        logger.log("自动接受手机发起的配对请求：未开启（由手机端接受电脑发起的配对请求）");
     }
-    logger.log("命令：list / diag / probe-ip <手机IP> / pair <id前缀> / accept [id前缀] / reject [id前缀] / ping <文本> / clip <文本> / send <文件路径> / quit");
 
-    // TCP 服务线程
+    // TCP 服务线程（非阻塞 accept + 运行标志，禁用内置服务时可及时释放 1716 端口）
     {
         let shared = Arc::clone(&shared);
         let logger = Arc::clone(&logger);
+        let running = Arc::clone(&running);
         thread::spawn(move || {
-            for incoming in tcp_listener.incoming() {
-                match incoming {
-                    Ok(stream) => {
-                        let Ok(addr) = stream.peer_addr() else {
-                            continue;
-                        };
+            loop {
+                if !running.load(Ordering::Relaxed) {
+                    break;
+                }
+                match tcp_listener.accept() {
+                    Ok((stream, addr)) => {
+                        let _ = stream.set_nonblocking(false);
                         logger.log(format!("收到 TCP 连接：{addr}"));
                         let shared = Arc::clone(&shared);
                         let logger = Arc::clone(&logger);
-                        thread::spawn(move || handle_incoming_connection(stream, addr, shared, logger));
+                        thread::spawn(move || {
+                            if node_running(&shared) {
+                                handle_incoming_connection(stream, addr, shared, logger);
+                            }
+                        });
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(80));
                     }
                     Err(e) => {
                         logger.log(format!("TCP accept 失败：{e}"));
@@ -1358,14 +1523,16 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
     {
         let shared = Arc::clone(&shared);
         let logger = Arc::clone(&logger);
-        let udp = Arc::new(udp);
-        let udp_thread = Arc::clone(&udp);
+        let udp_thread = Arc::new(udp);
         let identity = identity.clone();
         thread::spawn(move || {
             let mut last_broadcast = Instant::now() - Duration::from_secs(10);
             let mut last_udp_error_log: Option<Instant> = None;
             let mut buf = [0u8; 8192];
             loop {
+                if !node_running(&shared) {
+                    break;
+                }
                 let any_connected = shared
                     .lock()
                     .unwrap()
@@ -1387,7 +1554,6 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
                             if ip.is_link_local() {
                                 continue;
                             }
-                            let _ = ip;
                             if let Err(e) = udp_thread.send_to(&bytes, (bcast, UDP_PORT)) {
                                 last_err = Some(format!("{bcast}: {e}"));
                             }
@@ -1398,7 +1564,7 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
                                 .unwrap_or(true);
                             if should_log {
                                 last_udp_error_log = Some(Instant::now());
-                                logger.log(format!("UDP 广播发送失败：{err}（已把放行应用加入防火墙？）"));
+                                logger.log(format!("UDP 广播发送失败：{err}（检查防火墙/代理 TUN）"));
                             }
                         }
                     }
@@ -1428,7 +1594,6 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
                             .get(&peer_id)
                             .map(|p| unix_secs().saturating_sub(p.last_seen) <= 20)
                             .unwrap_or(false);
-                        let already_connected = st.devices.get(&peer_id).is_some_and(|p| p.connected);
                         update_peer_identity(&mut st, &peer_id, &body, sender.ip(), peer_port as u16);
                         let name = st
                             .devices
@@ -1436,7 +1601,6 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
                             .and_then(|p| p.device_name.clone())
                             .unwrap_or_else(|| peer_id.clone());
                         drop(st);
-                        let _ = already_connected;
                         if !previously_seen {
                             logger.log(format!(
                                 "发现设备：{name}（{peer_id}，{}:{}）",
@@ -1465,6 +1629,139 @@ pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
             }
         });
     }
+
+    Ok(shared)
+}
+
+/// 可嵌入 MD3 Notify 的内置 KDE Connect 服务句柄。
+pub struct KdeService {
+    shared: Arc<Mutex<Shared>>,
+    logger: Arc<Logger>,
+    events_rx: Receiver<KdeEvent>,
+}
+
+impl KdeService {
+    pub fn start(opts: ProbeOptions) -> Result<Self, String> {
+        let mut opts = opts;
+        opts.device_name = sanitize_device_name(&opts.device_name);
+        fs::create_dir_all(&opts.data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
+        let logger = Arc::new(
+            Logger::new(&opts.data_dir.join("kde.log"), false)
+                .map_err(|e| format!("打开 KDE 日志失败：{e}"))?,
+        );
+        let (tx, rx) = mpsc::channel::<KdeEvent>();
+        let shared = start_node(opts, Arc::clone(&logger), Some(tx))?;
+        Ok(Self {
+            shared,
+            logger,
+            events_rx: rx,
+        })
+    }
+
+    pub fn try_recv_event(&self) -> Option<KdeEvent> {
+        self.events_rx.try_recv().ok()
+    }
+
+    pub fn status_text(&self) -> String {
+        let st = self.shared.lock().unwrap();
+        if let Some(p) = st.devices.values().find(|p| p.connected) {
+            let name = p.device_name.as_deref().unwrap_or("手机");
+            return format!(
+                "运行中 · 已连接：{name}{}",
+                if st.trusted.contains_key(
+                    st.devices
+                        .iter()
+                        .find(|(_, d)| d.connected)
+                        .map(|(id, _)| id)
+                        .map(String::as_str)
+                        .unwrap_or("")
+                ) {
+                    "（已配对）"
+                } else {
+                    "（等待手机接受配对）"
+                }
+            );
+        }
+        if !st.trusted.is_empty() {
+            if st.devices.is_empty() {
+                "运行中 · 已配对设备离线，请打开手机 KDE Connect".to_string()
+            } else {
+                "运行中 · 已发现设备，正在连接/等待手机接受配对…".to_string()
+            }
+        } else if st.devices.is_empty() {
+            "运行中 · 等待手机连接（请确认同一 Wi-Fi 且手机 KDE Connect 已打开）".to_string()
+        } else {
+            "运行中 · 已发现设备，等待连接/配对…".to_string()
+        }
+    }
+
+    pub fn send_clipboard(&self, text: &str) -> Result<usize, String> {
+        broadcast_packet(&self.shared, &json!({
+            "id": 0,
+            "type": "kdeconnect.clipboard",
+            "body": { "content": text }
+        }))
+    }
+
+    pub fn ping(&self, text: &str) -> Result<usize, String> {
+        broadcast_packet(&self.shared, &json!({
+            "id": 0,
+            "type": "kdeconnect.ping",
+            "body": { "message": text }
+        }))
+    }
+
+    pub fn send_file(&self, path: &Path) -> Result<(), String> {
+        start_send_file(path, &self.shared, &self.logger)
+    }
+
+    pub fn probe_ip(&self, ip: IpAddr, port: u16) -> Result<(), String> {
+        let sock = UdpSocket::bind(("0.0.0.0", 0)).map_err(|e| format!("创建 UDP 套接字失败：{e}"))?;
+        let packet = {
+            let st = self.shared.lock().unwrap();
+            identity_udp_packet(&st.identity, st.tcp_port)
+        };
+        let mut bytes = serde_json::to_vec(&packet).map_err(|e| e.to_string())?;
+        bytes.push(b'\n');
+        sock.send_to(&bytes, (ip, port))
+            .map_err(|e| format!("向 {ip}:{port} 发送 UDP identity 失败：{e}"))?;
+        Ok(())
+    }
+}
+
+impl Drop for KdeService {
+    fn drop(&mut self) {
+        let running = self.shared.lock().unwrap().running.clone();
+        running.store(false, Ordering::Relaxed);
+    }
+}
+
+fn broadcast_packet(shared: &Arc<Mutex<Shared>>, packet: &Value) -> Result<usize, String> {
+    let st = shared.lock().unwrap();
+    let targets: Vec<Sender<String>> = st
+        .connections
+        .values()
+        .map(|(_, tx)| tx.clone())
+        .collect();
+    if targets.is_empty() {
+        return Err("没有已连接的手机（请确认手机 KDE Connect 已打开且已配对）".to_string());
+    }
+    let line = packet.to_string();
+    for tx in &targets {
+        let _ = tx.send(line.clone());
+    }
+    Ok(targets.len())
+}
+
+pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
+    opts.device_name = sanitize_device_name(&opts.device_name);
+    fs::create_dir_all(&opts.data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    let logger = Arc::new(
+        Logger::new(&opts.data_dir.join("kde-probe.log"), true)
+            .map_err(|e| format!("打开日志失败：{e}"))?,
+    );
+    let shared = start_node(opts.clone(), Arc::clone(&logger), None)?;
+    logger.log("命令：list / diag / probe-ip <手机IP> / pair <id前缀> / accept [id前缀] / reject [id前缀] / ping <文本> / clip <文本> / send <文件路径> / quit");
 
     // 控制台命令循环
     let stdin = io::stdin();
