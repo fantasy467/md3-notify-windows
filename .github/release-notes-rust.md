@@ -4,14 +4,13 @@
 
 ## 本版更新
 
-- **完整版内置 KDE Connect 离线安装包**：完整版安装时默认静默安装官方 KDE Connect（当前 __KDECONNECT_VERSION__），可在安装向导的「完整版附加组件」中取消；本机已安装 KDE Connect（含 Microsoft Store 版）时自动跳过，避免重复安装和守护进程冲突。
-- 精简版保持轻量、不附带 KDE Connect；电脑端检测逻辑继续兼容已有官方安装版与 Microsoft Store 版 `kdeconnect-cli.exe`。
+- 优化完整版安装向导中 KDE Connect 选项的说明：明确约 600 MB 是**磁盘安装占用**，后台常驻只有 `dbus-daemon`、`kdeconnectd`、`kdeconnect-indicator` 3 个小进程，内存占用很低，不再只写「约占用 600 MB」。
 
 ## 安装包
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
-| 完整版 Full | `MD3Notify-Rust-Full-Setup-v__VERSION__.exe` | 集成 scrcpy __SCRCPY_VERSION__（win64 便携版）+ Syncthing __SYNCTHING_VERSION__（windows-amd64），并附带 KDE Connect __KDECONNECT_VERSION__ 离线安装包（可选安装） |
+| 完整版 Full | `MD3Notify-Rust-Full-Setup-v__VERSION__.exe` | 集成 scrcpy __SCRCPY_VERSION__（win64 便携版）+ Syncthing __SYNCTHING_VERSION__（windows-amd64），并附带 KDE Connect __KDECONNECT_VERSION__ 离线安装包（可选安装；约 600 MB 为磁盘占用，常驻仅 3 个小进程） |
 | 精简版 Slim | `MD3Notify-Rust-Slim-Setup-v__VERSION__.exe` | 不集成第三方工具，自动查找本机 scrcpy / Syncthing / KDE Connect，也可在设置中指定路径 |
 
 - 默认安装到 `%LOCALAPPDATA%\MD3Notify`，无需管理员权限；完整版与精简版共用 AppId 与安装目录，可直接覆盖升级或互相切换。

@@ -11,7 +11,7 @@
 ;   kdeconnect\kdeconnect-setup.exe（KDE Connect 官方 Windows 离线安装包）
 ; 其他资源（图标 / 默认提示音）从仓库根目录读取。
 #ifndef MyAppVersion
-  #define MyAppVersion "2.7.8"
+  #define MyAppVersion "2.7.9"
 #endif
 #ifndef MyAppEdition
   #define MyAppEdition "Full"
@@ -58,7 +58,7 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 #if IncludeBundledTools == 1
 [Tasks]
 ; 默认勾选；若本机已存在 KDE Connect（含商店版），[Files]/[Run] 的 Check 会自动跳过，避免重复安装/冲突
-Name: "kdeconnect"; Description: "安装 KDE Connect（手机通知、文件互传与共享剪贴板联动，已安装时自动跳过，约占用 600 MB）"; GroupDescription: "完整版附加组件："
+Name: "kdeconnect"; Description: "安装 KDE Connect（手机通知、文件互传与共享剪贴板联动；约 600 MB 为磁盘占用，后台常驻仅 3 个小进程、内存占用很低；已安装时自动跳过）"; GroupDescription: "完整版附加组件："
 #endif
 
 [InstallDelete]
