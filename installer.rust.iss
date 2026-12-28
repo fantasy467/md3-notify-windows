@@ -1,5 +1,5 @@
 ﻿; MD3 Notify for Windows (Rust 专用) - Inno Setup 6 Installer Script
-; 不覆盖 main 分支的 PowerShell 版 installer.iss。
+; MD3 Notify 原生版独立安装脚本。
 ; 两个发行版本共用同一 AppId / 安装目录，可覆盖升级或互相切换：
 ;   Full 完整版：额外集成最新 scrcpy（{app}\scrcpy\scrcpy.exe）与 Syncthing（{app}\syncthing.exe）
 ;   Slim 精简版：不集成第三方二进制，程序自动查找本机已有 scrcpy / Syncthing
@@ -10,7 +10,7 @@
 ;   syncthing\syncthing.exe、syncthing\LICENSE.txt（AUTHORS.txt 可选）
 ; 其他资源（图标 / 默认提示音）从仓库根目录读取。
 #ifndef MyAppVersion
-  #define MyAppVersion "2.7.5"
+  #define MyAppVersion "2.7.6"
 #endif
 #ifndef MyAppEdition
   #define MyAppEdition "Full"

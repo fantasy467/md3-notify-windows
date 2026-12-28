@@ -1,12 +1,12 @@
 # MD3 Notify
 
-简体中文 | [English](README.en.md) | [License](LICENSE)
+简体中文 | [License](LICENSE)
 
 **把 Windows 桌面通知、剪贴板编辑、TXT 查看、截图提醒、手机投屏、双向传文件、文件夹自动同步、串流服务开关和定时关机，收进一个好看又省内存的小托盘里。**
 
 如果你同时用 **Windows 电脑 + 安卓手机**，它能把整个跨端体验串成一条龙：**电脑上看到手机消息通知，直接点一下卡片就能拉起手机投屏回复；传文件不用专门打开 LocalSend；同步文件夹不用再开臃肿打不开的 SyncTrayzor。**
 
-**MD3 Notify（2.x）** 用纯原生 **Rust + Slint** 重写——**不套浏览器内核（无 WebView2 / Electron / Tauri / Qt），单个 exe 约 23 MB，零黑框、启动快、常驻轻（目标 10–35 MB 内存）**。
+**MD3 Notify（2.x）** 用纯原生 **Rust + Slint** 构建——**不套浏览器内核（无 WebView2 / Electron / Tauri / Qt），单个 exe 约 23 MB，零黑框、启动快、常驻轻（目标 10–35 MB 内存）**。
 
 ---
 
@@ -26,12 +26,12 @@
 
 ## 下载与安装（完整版 vs 精简版）
 
-前往 [Releases](https://github.com/fantasy467/md3-notify-windows/releases) 下载最新安装包（当前最新：**`v2.7.5`**）。
+前往 [Releases](https://github.com/fantasy467/md3-notify-windows/releases) 下载最新安装包（当前最新：**`v2.7.6`**）。
 
 | 版本 | 安装包 | 适合谁 |
 | --- | --- | --- |
-| **完整版（新手推荐）** | `MD3Notify-Rust-Full-Setup-v2.7.5.exe` | 内置最新官方 **scrcpy v5.2** + **Syncthing v2.2.0**，装完即可用投屏和文件夹同步 |
-| **精简版** | `MD3Notify-Rust-Slim-Setup-v2.7.5.exe` | 不附带第三方工具；适合只需要通知/剪贴板/TXT/关机，或电脑已装好 scrcpy / Syncthing 的用户 |
+| **完整版（新手推荐）** | `MD3Notify-Rust-Full-Setup-v2.7.6.exe` | 内置最新官方 **scrcpy v5.2** + **Syncthing v2.2.0**，装完即可用投屏和文件夹同步 |
+| **精简版** | `MD3Notify-Rust-Slim-Setup-v2.7.6.exe` | 不附带第三方工具；适合只需要通知/剪贴板/TXT/关机，或电脑已装好 scrcpy / Syncthing 的用户 |
 
 * **免管理员安装**：默认装到 `%LOCALAPPDATA%\MD3Notify`，自动添加资源管理器右键「发送到 → 发送到手机」。
 * **无痛升级与切换**：两版共用目录，覆盖升级或互换时自动关闭旧进程并**完整保留配置与历史记录**（完整版换精简版会自动清理内置第三方工具）。
@@ -89,7 +89,6 @@
 * **截图/文件夹监控提醒**：自动过滤下载临时文件与 PixPin 等 `foo.png.随机后缀` 临时文件（不重复弹窗），新文件落盘后点卡片直接在资源管理器中选中它。
 * **Sunshine 服务开关 & 定时关机胶囊**：托盘一键启停/重启 `SunshineService`（仅操作服务时提权）；定时关机带可拖动等宽数字倒计时胶囊（最后 60 秒预警变红），退出自动清理不留残余关机计划。
 * **跟随系统界面字体（兼容 noMeiryoUI）**：默认关闭，开启后重启生效。
-* **关于与开源信息**：设置页新增「关于软件」页，展示版本号、项目主页、MIT 许可与开源引用（Slint、CirrusMusic、m3shapes、Rust / windows-rs），支持一键打开项目页或查看本机 `THIRD_PARTY_NOTICES.md`。
 
 ---
 
@@ -118,13 +117,12 @@
 
 ## 开发者与构建
 
-<details>
-<summary>展开查看技术栈、模块结构、配置目录与构建命令</summary>
+<details> <summary>展开查看技术栈、模块结构、配置目录与构建命令</summary>
 
 * **架构**：纯原生 Rust + Slint 1.19.1 + `windows-rs`（无 PowerShell / WPF / WebView2 / Electron / Tauri / Qt），单 bin 约 23.3 MB（`fat LTO` + Skia 抗锯齿渲染），内置 17 个官方 Material Symbols Rounded 矢量路径。
 * **核心模块**：`clipboard_watch`、`notif_watch`、`folder_watch`、`scrcpy`、`send_to_phone`、`syncthing`、`syncthing_api`、`sunshine`、`shutdown`、`system_font`、`theme`、`theme_presets`、`spring`、`settings_spring`、`loading_shapes`、`runtime_env`。
 * **数据目录**：默认 `%LOCALAPPDATA%\MD3Notify`（`md3_config.json`、`notify_history.json`、`system_font.log`、`startup_env.log`、`pixel_warm_soft.wav`）。
-* **构建**：`cargo build --release`（默认 `winit + Skia` 硬件加速抗锯齿渲染，Per-Monitor DPI v2 感知；可选 OpenGL 渲染：`cargo build --release --locked --no-default-features --features renderer-femtovg`，或软件渲染：`cargo build --release --locked --no-default-features --features renderer-software`）。
+* **构建**：`cargo build --release`（默认 `winit + Skia` 渲染，Per-Monitor DPI v2 感知；可选 OpenGL 渲染：`cargo build --release --locked --no-default-features --features renderer-femtovg`，或软件渲染：`cargo build --release --locked --no-default-features --features renderer-software`）。
 * **CI**：`build-rust.yml` 负责推送构建；`release-installer.yml` 负责打 `v*` 标签自动拉取最新官方 scrcpy 与 Syncthing，打包双安装包、静默安装冒烟测试并生成 `SHA256SUMS.txt`。
 * **卸载**：Windows **设置 → 应用** 中卸载 `MD3 Notify (Rust)`（默认保留用户配置与历史）。
 
@@ -132,4 +130,4 @@
 
 ## License
 
-本软件以 [MIT License](LICENSE) 开源。完整第三方组件许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、安装目录 `licenses/` 与 `scrcpy/` 内的许可文件。
+MIT License。完整版内置的 scrcpy 与 Syncthing 遵循各自开源协议，完整第三方组件许可见 `THIRD_PARTY_NOTICES.md` 以及安装目录 `licenses/`、`scrcpy/` 内的许可文件。

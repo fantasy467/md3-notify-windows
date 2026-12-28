@@ -1,11 +1,11 @@
 # MD3 Notify v__VERSION__
 
-纯原生 Rust + Slint 重写的 Windows 通知、剪贴板、TXT 编辑、手机投屏与跨设备效率工具。功能介绍与使用说明见 [README](https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/README.md) / [English README](https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/README.en.md)。
+纯原生 Rust + Slint 的 Windows 通知、剪贴板、TXT 编辑、手机投屏与跨设备效率工具。功能介绍与使用说明见 [README](https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/README.md)。
 
 ## 本版更新
 
-- **Syncthing `.stfolder` 防误删保护**：自动为已配置文件夹的 `.stfolder` 补齐 Windows「隐藏 + 系统」属性（原生 `GetFileAttributesW` / `SetFileAttributesW`，不调用 `attrib.exe`，已具备属性时跳过）；新增/编辑文件夹或接受共享文件夹成功后立即补建并保护标记，刷新文件夹列表时也会静默检查。
-- **异常原因展示与一键恢复标记**：Syncthing 文件夹卡片直接显示 `/rest/db/status` 的 `error` 简短原因；遇到 `folder marker missing` 或本地 `.stfolder` 缺失时显示「恢复标记」按钮，一键重建标记、补齐隐藏/系统属性并自动触发 `/rest/db/scan` 重扫。
+- **README 校正**：使用当前 README 版本，仅修正版本号、安装包文件名、KDE Connect 依赖说明、设置页分组、默认渲染器与第三方许可信息，并补充关于页入口说明。
+- **清理旧版工程文件**：移除旧版 PowerShell 脚本、旧安装器、旧字体目录以及多余的 README 文件；仓库默认分支切到 `feat/rust-rewrite`，打开仓库首页即可直接看到当前版本 README。
 
 ## 安装包
 

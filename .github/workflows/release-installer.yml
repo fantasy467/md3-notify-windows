@@ -9,7 +9,7 @@ on:
       version:
         description: 'Version without leading v (artifact-only dry run, e.g. 0.5.5)'
         required: true
-        default: '2.7.5'
+        default: '2.7.6'
 
 permissions:
   contents: write
@@ -230,7 +230,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: MD3 Notify v${{ steps.ver.outputs.version }}（纯原生 Rust 重写）
+          name: MD3 Notify v${{ steps.ver.outputs.version }}（纯原生 Rust）
           body_path: dist/release-notes.md
           files: |
             dist/MD3Notify-Rust-Full-Setup-v${{ steps.ver.outputs.version }}.exe
