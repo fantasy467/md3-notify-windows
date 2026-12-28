@@ -180,11 +180,14 @@ fn remove_trusted(shared: &mut Shared, logger: &Logger, device_id: &str) {
 }
 
 fn identity_udp_packet(identity: &Identity, tcp_port: u16) -> Value {
+    // Android 版 KDE Connect 的 identity 校验要求 deviceName 非空，UDP 广播也要带上。
     json!({
         "id": 0,
         "type": "kdeconnect.identity",
         "body": {
             "deviceId": identity.device_id,
+            "deviceName": identity.device_name,
+            "deviceType": "desktop",
             "protocolVersion": PROTOCOL_VERSION,
             "tcpPort": tcp_port,
         }
@@ -192,14 +195,20 @@ fn identity_udp_packet(identity: &Identity, tcp_port: u16) -> Value {
 }
 
 fn identity_connection_packet(identity: &Identity, target_id: &str) -> Value {
+    // 明文连接 identity 同样要带 deviceName/deviceType，否则 Android 端
+    // isValidIdentityPacket 校验失败会直接关闭 TCP 连接（表现为 TLS 握手 ECONNRESET）。
     json!({
         "id": 0,
         "type": "kdeconnect.identity",
         "body": {
             "deviceId": identity.device_id,
+            "deviceName": identity.device_name,
+            "deviceType": "desktop",
             "protocolVersion": PROTOCOL_VERSION,
             "targetDeviceId": target_id,
             "targetProtocolVersion": PROTOCOL_VERSION,
+            "incomingCapabilities": CAPABILITIES_IN,
+            "outgoingCapabilities": CAPABILITIES_OUT,
         }
     })
 }
