@@ -897,7 +897,20 @@ fn run_link<S: Read + Write>(
         }
     }
 
-    let is_paired = shared.lock().unwrap().trusted.contains_key(&peer_id);
+    let (is_paired, display_name) = {
+        let st = shared.lock().unwrap();
+        let paired = st.trusted.contains_key(&peer_id);
+        let name = st
+            .devices
+            .get(&peer_id)
+            .and_then(|p| p.device_name.clone())
+            .unwrap_or_else(|| peer_id.clone());
+        (paired, name)
+    };
+    logger.log(format!(
+        "设备已连接：{display_name}（{peer_id}，{peer_ip}）{}",
+        if is_paired { " [已配对]" } else { " [未配对]" }
+    ));
     let should_pair = {
         let mut st = shared.lock().unwrap();
         let now = unix_secs();
@@ -931,7 +944,6 @@ fn run_link<S: Read + Write>(
 
     let mut line_buf: Vec<u8> = Vec::new();
     let mut read_buf = [0u8; 8192];
-    let mut first_packet = true;
     'outer: loop {
         loop {
             match rx.try_recv() {
@@ -958,29 +970,6 @@ fn run_link<S: Read + Write>(
                     let line = if line.last() == Some(&b'\r') { &line[..line.len() - 1] } else { line };
                     if line.is_empty() {
                         continue;
-                    }
-                    if first_packet {
-                        // 加密连接上的第一条必须是完整 identity；忽略/校验失败都不断开已有逻辑，
-                        // 只记录日志交给后续包处理。
-                        first_packet = false;
-                        if let Ok((id, body)) = parse_identity_body(line) {
-                            if id == peer_id {
-                                let mut st = shared.lock().unwrap();
-                                update_peer_identity(&mut st, &peer_id, &body, peer_ip, 0);
-                                let name = st
-                                    .devices
-                                    .get(&peer_id)
-                                    .and_then(|p| p.device_name.clone())
-                                    .unwrap_or_else(|| peer_id.clone());
-                                let paired = st.trusted.contains_key(&peer_id);
-                                drop(st);
-                                logger.log(format!(
-                                    "设备已连接：{name}（{peer_id}，{peer_ip}）{}",
-                                    if paired { " [已配对]" } else { " [未配对]" }
-                                ));
-                                continue;
-                            }
-                        }
                     }
                     let replies = handle_packet(line, &peer_id, peer_ip, &peer_cert_der, &shared, &logger);
                     for reply in replies {
