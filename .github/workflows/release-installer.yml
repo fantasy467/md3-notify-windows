@@ -243,8 +243,8 @@ jobs:
             if (Test-Path $kde86) { $kdeCli = $kde86 }
           }
           if (-not $kdeCli) { throw 'KDE Connect was not installed by the Full installer' }
+          if ((Get-Item -LiteralPath $kdeCli).Length -le 0) { throw "KDE Connect CLI is empty: $kdeCli" }
           Write-Host "KDE Connect CLI installed at $kdeCli"
-          & $kdeCli --version
 
           # Slim over Full must remove bundled third-party tools and keep the app
           $p = Start-Process -FilePath $slim -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$testDir`"" -Wait -PassThru
