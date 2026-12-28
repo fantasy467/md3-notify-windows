@@ -2,162 +2,131 @@
 
 English | [简体中文](README.md)
 
-**MD3 Notify is a native Windows tray utility that unifies system notifications, clipboard history and text editing, folder monitoring, phone notifications and file sharing, scrcpy phone mirroring, Syncthing management and a shutdown timer in one clean Material Design 3 interface.**
+**Windows desktop notifications, clipboard editing, TXT viewing, screenshot alerts, phone screen mirroring, two-way file transfer, automatic folder sync, streaming service controls and a shutdown timer — all tucked into one good-looking, lightweight tray app.**
 
-It is written in **Rust + Slint 1.19.1 + windows-rs** with no WebView2, Electron, Tauri or Qt runtime. A single native executable calls Windows APIs directly for fast startup, low overhead and zero console windows.
+If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross-device workflow: **see phone notifications on your PC and click a card to open phone mirroring and reply; send files without opening LocalSend; sync folders without the bloated, fragile SyncTrayzor.**
 
-[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#requirements)
-[![Rust](https://img.shields.io/badge/Rust-native-000000?logo=rust&logoColor=white)](#technical-highlights)
-[![Slint](https://img.shields.io/badge/UI-Slint%201.19.1-2379F4)](#technical-highlights)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/fantasy467/md3-notify-windows?label=release)](https://github.com/fantasy467/md3-notify-windows/releases)
+**MD3 Notify (2.x)** is rewritten in pure native **Rust + Slint** — **no browser engine (no WebView2 / Electron / Tauri / Qt), a single exe of about 14 MB, zero console windows, fast startup and a light idle footprint (target 10–35 MB RAM)**.
 
-## What can it do?
+---
 
-| Need | What MD3 Notify provides |
-| --- | --- |
-| Ugly or easily missed Windows notifications | Turns notifications from watched apps (KDE Connect, Telegram, AyuGram, SyncTrayzor and custom apps) into unified Material 3 toast cards with history, search and alert sounds |
-| Looking up something copied earlier | Clipboard history plus a built-in multi-line clipboard editor; save & copy, save as TXT, and optionally register as the Windows default `.txt` viewer/editor |
-| Noticing new files in screenshot/download folders | Monitors multiple folders (optionally subfolders) and shows a toast + history entry for new files |
-| Handling phone notifications on the PC | Captures KDE Connect phone notifications and shows long text; clicking a phone notification while not mirroring automatically starts scrcpy |
-| Controlling several phones at once | scrcpy manager with concurrent multi-device mirroring, per-device window positions, hotkey/tray show/hide and extensive video/audio/control options |
-| Sending PC files to the phone | Explorer context menu **Send to → Send to phone**; an immediate loading card updates in place to a green success or red failure card |
-| Managing Syncthing without SyncTrayzor | Dedicated Syncthing settings page: start/stop/restart, folders, “fast bidirectional” preset, paired devices and pending requests |
-| A clean shutdown timer | Tray timer presets (1/5/15/30 min, 1/2 h, immediate, cancel) with a click-through countdown capsule at the bottom-right corner |
-| A consistent, good-looking desktop look | 13 MD3E theme presets, automatic light/dark mode, adjustable notification font size and 24 notification sounds including original single/double chimes |
+## Getting started: what does each feature do, and what do I need on the PC and phone?
 
-## Download and install
+> **All phone-related features are optional add-ons** — if you only want prettier notifications, clipboard editing, TXT editing and a shutdown timer, you don't need to install anything else.
 
-Get the latest installer from [Releases](https://github.com/fantasy467/md3-notify-windows/releases). Every public release provides two Inno Setup installers:
+| What you want | What is the tool for? | Bundled with the PC installer? | What do you need on the phone? |
+| --- | --- | --- | --- |
+| **Prettier notifications / clipboard / TXT / screenshot alerts / shutdown timer** | Built into **MD3 Notify itself**; works right after installation | **Bundled** (both Full and Slim) | **Nothing** |
+| **Mirror and control your phone on the PC** (`scrcpy`) | Mirrors your phone screen to the PC with low latency so you can control the phone with a mouse and keyboard (supports **turning the phone screen off while mirroring and back on when mirroring stops**) | **Bundled in Full** (install separately for Slim) | **No app required**; just enable USB debugging / wireless debugging in **Developer options** on the phone |
+| **Two-way folder sync between PC and phone** (`Syncthing`) | Automatically syncs custom folders both ways (for example, phone screenshots are sent automatically to a drive and folder you choose on the PC). *Note: **SyncTrayzor** was just an old wrapper around Syncthing — bloated and fragile. **MD3 Notify manages it directly, so you no longer need SyncTrayzor*** | **Bundled in Full** (install separately for Slim) | Install **Syncthing** (Syncthing-Fork is recommended on Android) and pair once by scanning the code |
+| **Phone notification popups / two-way file transfer / shared clipboard** (`KDE Connect`) | Pushes phone notifications to PC popups (**click a card to open or bring up mirroring**); **two-way PC ⇄ phone file transfer** (an everyday LocalSend replacement); cross-device clipboard sharing | **Not bundled**; install the [official Windows KDE Connect](https://github.com/KDE/kdeconnect-kde) separately | Install **KDE Connect** (the [Shizuku build](https://github.com/fantasy467/kdeconnect-android-shizuku) is recommended; supports background clipboard sync on Android 10+) |
+| **Stream PC games / desktop to your phone** (`Sunshine`) | An open-source game streaming server that runs on the PC. **MD3 Notify does not include it**; it only puts **start / stop / restart Sunshine service** actions in the tray menu so you don't have to dig through Windows services every time | **Not bundled**; install **Sunshine** only if you stream | Install **Moonlight** on the phone when streaming (ignore this if you don't stream) |
 
-| Edition | Installer | Description |
+---
+
+## Download and install (Full vs Slim)
+
+Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.6.1`**).
+
+| Edition | Installer | Who is it for? |
 | --- | --- | --- |
-| Full | `MD3Notify-Rust-Full-Setup-v2.6.1.exe` | Bundles the latest official scrcpy portable win64 build and Syncthing windows-amd64; ready out of the box |
-| Slim | `MD3Notify-Rust-Slim-Setup-v2.6.1.exe` | No bundled third-party tools; auto-detects local scrcpy / Syncthing or lets you set paths in Settings |
+| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.6.1.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box |
+| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.6.1.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing installed |
 
-- Installs to `%LOCALAPPDATA%\MD3Notify` by default, no administrator rights required.
-- Both editions share the same AppId and install directory, so you can upgrade or switch in place. Installing Slim over Full removes bundled scrcpy / Syncthing.
-- The installer stops running `md3-notify.exe`, `scrcpy.exe`, `adb.exe`, `syncthing.exe` before upgrading and preserves `md3_config.json` / `notify_history.json`.
-- Creates Start Menu shortcuts and the Explorer **Send to → Send to phone** shortcut.
-- Releases include `SHA256SUMS.txt`.
+- **No administrator rights needed**: installs to `%LOCALAPPDATA%\MD3Notify` by default and adds Explorer's right-click **Send to → Send to phone** entry.
+- **Painless upgrades and switching**: both editions share the same directory; overwriting or switching editions automatically closes the old process and **fully preserves configuration and history** (switching from Full to Slim automatically removes the bundled third-party tools).
+- **Requirements**: Windows 10 (1809+) / Windows 11 (64-bit); each Release includes `SHA256SUMS.txt`.
+- **Upgrading from 1.x (PowerShell edition)**: quit and uninstall the old 1.x first, then install 2.x to avoid two tray icons (the old configuration and history are compatible and read directly).
 
-### Requirements
+---
 
-- Windows 10 1809+ / Windows 11 (x64)
-- Windows notification access for system notification capture (request it in Settings → System & Appearance → Notification access)
-- Windows KDE Connect (`kdeconnect-cli`) for phone notifications, clipboard sync and Send to phone
-- Full edition bundles scrcpy and Syncthing; Slim edition only affects those tools, all other features work normally
+## Highlights and usage scenarios
 
-### Upgrading from 1.x (PowerShell) or older 2.x
+### 1. Phone notifications → click a card to open mirroring instantly (no phone interaction needed)
+- **After pairing KDE Connect**, incoming phone messages are pushed to the PC automatically as rounded MD3E cards (soft theme-colored background, up to 12 lines / 1200 characters, so long messages stay readable).
+- **Clicking a phone notification card connects the whole flow**:
+  - If **mirroring is not running yet** → **automatically launches `scrcpy` and opens phone mirroring**;
+  - If **mirroring is already running (even hidden in the background)** → **brings the mirroring window back and pins it to the top**!
+  - See an important message while at the PC, click the notification and reply directly with your keyboard and mouse.
 
-- 1.x was PowerShell + WPF; 2.x is a separate native Rust app. Uninstall 1.x before installing 2.x to avoid two tray processes.
-- `md3_config.json` and `notify_history.json` stay compatible; newer 2.x releases install directly over older ones.
+### 2. One-click mirroring control from the bottom-right tray (tri-color icon + full scrcpy settings)
+- **One-click toggle and instant show/hide**:
+  - Left-click the bottom-right tray icon → **start mirroring**;
+  - Click again while mirroring is visible (or press **`Alt + .`**) → **hide the mirroring window in the background without disconnecting**;
+  - Click once more → **instantly back to the foreground**, handy for quick replies.
+- **Tri-state colored icon, status at a glance**:
+  - **Blue**: mirroring is off
+  - **Yellow**: mirroring is running and the window is visible
+  - **Red**: mirroring stays connected in the background with the window hidden
+- **Complete visual `scrcpy` settings built in** (no command line required):
+  - Supports **turning the phone screen off while mirroring and lighting it again only when mirroring stops**, stay awake / keep screen on, bitrate and constant bitrate CBR, encoder, max size, frame rate, render driver, audio toggle, clipboard auto-sync toggle, keyboard/mouse and input method, and more.
+- **Multiple phones and accurate position memory**: mirror several phones at the same time without replacing each other; right-click to choose a USB/wireless device or enable **auto-mirror on connect**; remembers each phone's window position using client-area coordinates (`v2.6.1` fixed upward drift and title-bar overlap after repeated toggles).
 
-## Quick start
+### 3. Two-way PC ⇄ phone file transfer (an everyday LocalSend replacement)
+- **PC → phone**: no need to open LocalSend and wait for device discovery! Right-click any file in Explorer → **Send to → Send to phone**:
+  - **A persistent MD3E morphing loading card appears instantly at 0ms** (showing file name and size); submission runs silently and asynchronously in the background, with zero console windows and no spinning cursor;
+  - When submission completes, **the same card changes in place to a green success or red error message** (the exact transfer percentage is visible in the phone's notification shade).
+- **Phone → PC**: in the phone gallery, file manager or any app, tap **Share → KDE Connect → send to PC**, and the file arrives on the PC just as quickly.
+- The settings page detects paired online devices automatically and supports the Microsoft Store version of KDE Connect.
 
-1. Install and launch MD3 Notify; a tray icon appears, and auto-start on sign-in is enabled by default.
-2. Grant notification access: tray menu → Settings → **System & Appearance** → **Notification listening & takeover** → **Request again**.
-3. Settings uses a left sidebar:
-   - **Mirroring & display**: Mirroring, Quality & Audio, Window & Controls
-   - **Notifications & system**: Notification Cards, System & Appearance
-   - **Services**: KDE Connect, Syncthing
-4. To send files to your phone, pick a default device in **KDE Connect**, then right-click any file → **发送到 → 发送到手机**.
-5. To open `.txt` files with MD3 Notify from anywhere: **System & Appearance → Clipboard & TXT files → Windows default TXT editor → Set as default**, then choose **MD3 Notify** in the Windows dialog (Windows requires one manual confirmation).
+### 4. Two-way Syncthing folder sync (custom directories, no SyncTrayzor)
+- **Built-in Syncthing management page** talks directly to the local REST API (reads the API Key from `config.xml` automatically, no browser needed), fully replacing the old, bloated SyncTrayzor wrapper.
+- **Custom folders and paths**: add as many folders as you like, each with **a freely chosen name and local PC save path** (for example, sync **Phone Screenshots** to `E:\Screenshots` and **Phone Screen Recordings** to a folder on another drive); supports one-click rescan, pause/resume, edit, remove (removes from the configuration only, **never deletes files from disk**) and one-click acceptance of share requests from the phone.
+- **Two-way sync and fast default preset**: new or accepted folders use the **Fast two-way sync** preset by default (send & receive, `Fs Watcher Delay = 1s`, no versioning) — additions, edits and deletions on either side sync within seconds:
+  - **Deleting files while offline or shut down is fine**: after reconnecting, earlier deletion markers are recognized and synced, so deleted files are **not** pulled back;
+  - **If you want “delete on PC → delete on phone, delete on phone → keep on PC”**: keep **Send & Receive** on both sides and simply enable **`Ignore Delete`** in **advanced settings on the PC side**.
 
-## Features
+### 5. Themed MD3E notifications, clipboard / TXT editing and desktop widgets
+- **13 lighter MD3E preset themes** (default Cloud Sea Blue, minimal black & white, and more) + automatic light/dark switching; **normal notification cards use the theme-colored background** (success/error stay green/red), with no borders, no dividers and very light shadows.
+- **Smooth high-refresh stacking and click-through**: 8 persistent slots in a single window, 8ms explicit damping animation (ready for 120Hz displays), hover pauses dismissal, transparent empty areas click through across processes without blocking apps underneath, and the window stays out of the taskbar without stealing focus.
+- **24 original notification sounds + independent source management**: phone, Telegram, AyuGram, SyncTrayzor, clipboard, folder monitoring, file transfer and other apps can each be **toggled independently with their own duration in seconds and sound** (selecting a sound plays a preview automatically); same-status cards update in place without flooding, and history supports search and one-click copy.
+- **Clipboard editor and default TXT editor**: click the card after copying text to edit multiple lines (`Ctrl + Enter` writes back, long text scrolls, save as `.txt`); can also register as the **Windows default `.txt` viewer/editor** (supports UTF-8/16/ANSI).
+- **Screenshot / folder monitoring alerts**: automatically filters temporary browser downloads and temporary files such as PixPin's `foo.png.random-suffix` files (no duplicate popups); when a new file arrives, click the card to select it directly in Explorer.
+- **Sunshine service controls and shutdown timer capsule**: one-click start/stop/restart of `SunshineService` from the tray (elevates only for service operations); the shutdown timer shows a draggable monospaced countdown capsule (turns red for the final 60 seconds), and exiting cleans up any leftover shutdown schedule.
+- **Follow the system UI font (noMeiryoUI compatible)**: off by default; when enabled, it takes effect after a restart.
 
-### Notification cards and sounds
+---
 
-- Unified toast cards for Windows system notifications from watched apps, clipboard updates, new watched-folder files, Send-to-phone progress/result and test previews.
-- Normal cards follow the selected theme page background (`Theme.page-bg`); success/error cards keep green/red state containers. Configurable position, width, gap, corner radius, edge/top offsets, max stacked count, same-key replacement, sticky pin-to-bottom, disable animations and notification font size (10–24 px).
-- Fixed 8-slot stack animated by Rust with real-time exponential easing: cards slide in from below, existing cards move smoothly, exit fades before recycling. Win32 window geometry stays fixed during animation.
-- Transparent window areas are truly click-through across processes; moving the pointer over a card enables hover/click interaction (hover pauses countdown and reveals the close button).
-- Long phone/system notifications allow 2 title lines and up to 12 body lines; body limit is 1200 characters so most notifications are shown in full.
-- Per-source notification controls under **Notification Cards → Source switches, duration & sounds**: each source (KDE Connect, Telegram, AyuGram, SyncTrayzor, Clipboard, Folder Monitor, Send to phone, Other apps) has an enable switch, duration in seconds and sound preset; global mute is in the same group.
-- 24 sound presets: default file, 6 Windows system notifications, 6 original single-chime presets, 6 original double-chime presets and mute. Single/double chimes include natural decay tails; selecting a preset previews it immediately.
-- Click actions: folder cards reveal/open the file; clipboard cards use the configured action (built-in editor, copy only, or default TXT app); clicking a KDE Connect phone notification restores an existing mirror window or starts scrcpy when not mirroring; other notifications focus their source app.
+## Settings layout (7 categories in the left navigation)
 
-### Clipboard, history and TXT editor
+Click **Settings...** in the tray to configure everything graphically (drag the window edges to resize, with the size remembered; click **Apply** to take effect immediately):
 
-- Event-driven clipboard monitoring ignores empty text and consecutive duplicates; separate switch, duration and sound.
-- Searchable history window (default 50 items) for clipboard, notifications and folder events; remembers position and size.
-- Built-in clipboard editor with multi-line editing, `Ctrl+Enter` save & copy, `Esc` close, **Save as TXT**, and remembered window size.
-- **Windows default TXT viewer/editor**: registers the app under HKCU capabilities/OpenWith and opens the Windows default-apps UI for confirmation. Once selected, opening any `.txt` from Explorer or other apps launches a standalone lightweight text editor (no tray/background services) with `Ctrl+Enter` save, `Esc` close and Save As.
-- Reads UTF-8, UTF-8 BOM, UTF-16 LE/BE and system ANSI files; saves as UTF-8 with BOM for Notepad compatibility. Also supports `md3-notify.exe --edit-txt <file>` or passing a `.txt` path directly.
+- **Mirroring & display**: `Mirroring` / `Video & audio` / `Window & control`
+- **Notifications & system**: `Notification cards` (centralized source toggles, duration, 24 sounds, font size and 13 themes) / `System & appearance` (watched folders, notification takeover, clipboard & TXT file association, system font)
+- **Extension services**: `KDE Connect` / `Syncthing`
 
-### scrcpy phone mirroring
-
-- Independent scrcpy instance per device serial: starting a second phone never kicks out the first; each device remembers its own window position.
-- Tray left-click or global hotkey (default `Alt+.`) toggles mirroring visibility without disconnecting. Tray icon states: blue when inactive, yellow when active, red when hidden.
-- Auto-mirror on device connection, primary device serial, ADB device refresh/picker, custom scrcpy.exe / adb.exe paths.
-- Extensive scrcpy 5.x options across two sidebar pages: bitrate/codec/CBR/fps/max size/render driver/hardware decoder/custom args/audio/recording/camera/virtual display, plus window/control/input/OTG/TCP-IP/tunnel options and a free-form extra arguments field.
-
-### KDE Connect Send to phone
-
-- Native `kdeconnect-cli` invocation with `CREATE_NO_WINDOW`.
-- Shows a sticky loading card immediately (file name/size + MD3E ring animation), shares on a background thread, then updates the same card in place to a green success or red failure card.
-- Separate file-transfer notification switch, success duration, failure duration and sound preset; turning file-transfer notifications off makes `--send` run silently.
-
-### Syncthing page
-
-- Direct local REST API, API key/address read from `config.xml` (optional manual key override; never logged).
-- Service status (running/stopped/connection failed), start/stop/restart/refresh/open web UI and copy Device ID.
-- Folder list with status, rescan, pause/resume, edit and remove (configuration only, never deletes files); add/edit form with folder picker, auto Folder ID, sync type and share-device selection; one-click **fast bidirectional** preset (`sendreceive`, `fsWatcherEnabled=true`, `fsWatcherDelayS=1`, `ignoreDelete=false`, no versioning).
-- Paired devices online/offline status, add/remove, and pending device/folder requests with accept/ignore.
-
-### Shutdown timer capsule
-
-- Tray presets: 1/5/15/30 minutes, 1/2 hours, immediate shutdown (with confirmation) and cancel.
-- Frameless theme-background capsule about 6dp from the work-area right edge and taskbar; no focus stealing, no taskbar/Alt+Tab entry, full mouse click-through.
-- Monospace countdown text; warning icon uses error color under 5 minutes; reminder card in the final 60 seconds.
-
-### Settings, themes and fonts
-
-- Sidebar navigation with grouped white cards, switches aligned on the right, compact widths for short numeric fields, flexible widths for long paths/commands, and lighter hint/placeholder colors distinct from entered values.
-- 13 soft-light MD3E theme presets, system/light/dark mode, instant global switching, Material Symbols Rounded vector icon subset.
-- Optional system UI font following (noMeiryoUI compatible) via DirectWrite GDI Interop with `system_font.log` diagnostics.
-- Auto-start is enabled by default and stays synchronized between Settings and the tray menu.
-
-### Tray menu and hotkey
-
-- Tray left-click: toggle mirroring visibility.
-- Tray right-click: mirroring controls; **Notifications** submenu (view/clear history, pause clipboard notifications, pause other app notifications, mute sounds, test notification, test send-file animation); Settings; External tools (Syncthing, Sunshine); Shutdown timer; System (auto-start, open folders/config, restart, exit).
-
-## Technical highlights
-
-- Pure native **Rust + Slint 1.19.1 + windows-rs**; single executable, no WebView2/Electron/Tauri/Qt.
-- Event-driven clipboard listener (`AddClipboardFormatListener`), WinRT notification listener, `ReadDirectoryChangesW` folder watcher and `RegisterHotKey`; background process launches use `CREATE_NO_WINDOW`.
-- Native floating windows use `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, hidden owner + `ITaskbarList::DeleteTab`, DWM rounded corners; toast transparent regions use layered click-through styling.
-- All theme colors, typography, shapes and motion tokens live in `ui/theme/tokens.slint`; reusable components under `ui/components/`.
-- Detailed historical development notes are in [README.rust.md](README.rust.md).
-
-## Data files
-
-Stored next to `md3-notify.exe` (default `%LOCALAPPDATA%\MD3Notify`):
-
-| File | Purpose |
-| --- | --- |
-| `md3_config.json` | Main configuration; missing fields use defaults and legacy keys remain compatible |
-| `notify_history.json` | Notification / clipboard / folder history (default max 50 items) |
-| `system_font.log` | System font resolution diagnostics (overwritten each launch) |
-| `pixel_warm_soft.wav` | Default alert sound file; may be replaced or changed in Settings |
-
-## Build
-
-- Windows + Rust stable: `cargo build --release --locked` → `target\release\md3-notify.exe`.
-- Cross-check on other OS: `cargo check --offline --target x86_64-pc-windows-gnu` (must stay warning-free).
-- CI: `.github/workflows/build-rust.yml` builds on pushes; `.github/workflows/release-installer.yml` builds Full + Slim installers, checksums and a public GitHub Release when a `v*` tag matching `Cargo.toml` is pushed (e.g. `v2.6.1`).
+---
 
 ## FAQ
 
-- **Does it replace the Windows notification center?** No. It reads new notifications through Windows notification access and displays its own cards; the system notification center continues to work.
-- **Why does “Set as default TXT editor” still ask for confirmation?** Windows 10/11 protects `.txt` UserChoice associations against silent changes. The app registers itself and opens the system default-apps UI; you confirm once.
-- **Do toast cards block apps underneath?** No. When the pointer is not over a card, the transparent window region clicks through to underlying apps; only the card area is interactive.
-- **Why aren't cards in the taskbar or Alt+Tab?** They are focusless `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` overlays by design.
-- **Full or Slim?** Choose Full for bundled up-to-date scrcpy and Syncthing; choose Slim if you already have them or only need notifications, clipboard, TXT editor and shutdown timer.
-- **Mirroring failed to start?** Check scrcpy.exe/adb.exe paths, device connection, and primary/selected device when multiple phones are attached.
-- **Syncthing cannot connect?** Make sure the Full edition is installed or set `syncthing.exe` path in Settings and refresh; API key auto-reads from `config.xml` when left empty.
+**1. Will uninstalling the old SyncTrayzor lose my pairing and synced folders?**
+As long as you **do not check the option to delete the Syncthing config/data directory** when uninstalling, and then use MD3 Notify Full (or point it at a standalone `syncthing.exe`), your existing pairings and folders are kept seamlessly and can be managed directly from the settings page.
+
+**2. Should I choose Full or Slim?**
+Choose **Full** if you want mirroring and folder sync to work right after installation; choose **Slim** if you already installed scrcpy / Syncthing yourself, or only use notifications, clipboard, TXT editing and the shutdown timer.
+
+**3. KDE Connect doesn't receive Google / Gemini notifications?**
+The Android KDE Connect app puts `com.google.android.googlequicksearchbox` on its blacklist by default. On the phone, open **KDE Connect → Notification sync settings**, search for `Google`, and manually **uncheck it, then check it again** once to allow it through.
+
+**4. Why don't notification cards appear in the taskbar or in `Alt + Tab`?**
+They are intentionally focusless overlays so they never steal focus while you type or play games; transparent empty areas also click through to the window underneath automatically.
+
+---
+
+## Developers and build
+
+<details>
+<summary>Expand for the tech stack, module layout, data directory and build commands</summary>
+
+- **Architecture**: pure native Rust + Slint 1.19.1 + `windows-rs` (no PowerShell / WPF / WebView2 / Electron / Tauri / Qt); a single binary of about 14.3 MB (`fat LTO` + trimmed features), with 17 official Material Symbols Rounded vector paths built in.
+- **Core modules**: `clipboard_watch`, `notif_watch`, `folder_watch`, `scrcpy`, `send_to_phone`, `syncthing`, `syncthing_api`, `sunshine`, `shutdown`, `system_font`, `theme`, `theme_presets`.
+- **Data directory**: `%LOCALAPPDATA%\MD3Notify` by default (`md3_config.json`, `notify_history.json`, `system_font.log`, `pixel_warm_soft.wav`).
+- **Build**: `cargo build --release` (defaults to `femtovg` OpenGL rendering; optional software renderer: `cargo build --release --locked --no-default-features --features renderer-software`).
+- **CI**: `build-rust.yml` builds on push; `release-installer.yml` runs on `v*` tags, automatically fetches the latest official scrcpy and Syncthing, builds both installers, runs a silent-install smoke test and generates `SHA256SUMS.txt`.
+- **Uninstall**: uninstall `MD3 Notify (Rust)` from Windows **Settings → Apps** (user configuration and history are kept by default).
+
+</details>
 
 ## License
 
-MIT. scrcpy and Syncthing bundled in the Full installer retain their respective open-source licenses (see `LICENSE.txt` files in the install directory).
+MIT License. The bundled scrcpy and Syncthing in the Full edition follow their respective open-source licenses (see `LICENSE.txt` in the install directory).
