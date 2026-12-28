@@ -558,6 +558,7 @@ fn create_runtime(
     settings: &ToastSettings,
 ) -> Result<ToastRuntime, slint::PlatformError> {
     let win = ToastStackWindow::new()?;
+    crate::loading_shapes::install_toast(&win);
     win.set_card_width(settings.visual_width_px.clamp(280.0, 640.0));
     win.set_font_scale(settings.notif_font_size_px.clamp(10, 24) as f32 / 12.0);
     win.set_stack_height(0.0);

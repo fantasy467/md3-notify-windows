@@ -29,14 +29,17 @@ fn main() {
     println!("cargo:rerun-if-changed=ui/components");
     println!("cargo:rerun-if-changed=assets/app_icon.ico");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=app.manifest");
 
     // Windows 可执行文件图标资源：任务管理器 / Argus / 设置与历史窗口任务栏图标
     if cfg!(windows) && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let icon = manifest_dir.join("assets").join("app_icon.ico");
         let rc_path = out_dir.join("app_icon.rc");
+        let manifest = manifest_dir.join("app.manifest");
         let rc = format!(
-            "1 ICON \"{}\"\n",
-            icon.to_string_lossy().replace('\\', "/")
+            "1 ICON \"{}\"\n1 24 \"{}\"\n",
+            icon.to_string_lossy().replace('\\', "/"),
+            manifest.to_string_lossy().replace('\\', "/")
         );
         std::fs::write(&rc_path, rc).expect("failed to write app_icon.rc");
         embed_resource::compile(&rc_path, embed_resource::NONE)

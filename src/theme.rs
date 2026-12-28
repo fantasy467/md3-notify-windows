@@ -848,7 +848,7 @@ fn apply_overlay_window_style<H: ComponentHandle>(
                     );
                 } else {
                     if want_layered {
-                        // 显式设置分层窗口 alpha=255，确保 Slint/femtovg 透明表面可见
+                        // 显式设置分层窗口 alpha=255，确保 Slint/Skia 透明表面可见
                         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
                     }
                     let _ = SetWindowPos(

@@ -103,7 +103,11 @@ pub fn font_weight_floor() -> i32 {
 }
 
 /// 当前 Slint 渲染后端观测名：优先环境变量 `SLINT_BACKEND`（与 BackendSelector 实际选择一致），
-/// 否则按编译 features 与 winit 默认渲染器优先级（femtovg 先于 software）推断。
+/// 否则按编译 features 与默认发行配置（renderer-skia）推断。
+pub fn active_renderer_name_for_log() -> String {
+    active_renderer_name()
+}
+
 fn active_renderer_name() -> String {
     if let Ok(raw) = std::env::var("SLINT_BACKEND") {
         let trimmed = raw.trim();
@@ -111,7 +115,9 @@ fn active_renderer_name() -> String {
             return trimmed.to_ascii_lowercase();
         }
     }
-    if cfg!(feature = "renderer-femtovg") {
+    if cfg!(feature = "renderer-skia") {
+        "winit-skia".to_string()
+    } else if cfg!(feature = "renderer-femtovg") {
         "winit-femtovg".to_string()
     } else if cfg!(feature = "renderer-software") {
         "winit-software".to_string()

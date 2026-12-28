@@ -1,89 +1,128 @@
 import { Theme } from "../theme/tokens.slint";
+import { SpringBus } from "../theme/spring_bus.slint";
 import { MdFocusRing } from "focus_ring.slint";
 
-// MD3E 桌面紧凑 Switch：轨道 42x24 radius 12；关=surface-container-highest 轨道 + 2px outline；开=primary
-// knob-x：5 <-> 21（按住 2 / 19）；knob-size：14 <-> 18（按住 20）
-// 几何 220ms 弹性 + 轨道/滑块色彩 180ms 独立过渡；
-// 三段弹簧状态（关/按住/开）下 x/width/height 与轨道/滑块颜色同步过渡，无矩形背景漏边。
+// MD3E 桌面紧凑 Switch，1:1 移植 CirrusMusic Switch.qml + Spring（MIT License, Copyright (c) 2026 guang233）。
+// 几何 42x24 / radius 12：滑块 关 14px / 开 18px / 按住 20px；中心 x = 12 + position * 18。
+// 三独立弹簧全部由 Rust `spring.rs` 闭式解统一 8ms 帧定时器驱动（空闲停表）：
+//   selection (defaultEffects 1600/1.0) -> 轨道混合色 + 2px outline 随 1-selection 淡出；
+//   position  (fastSpatial 800/0.6, threshold 0.002) -> 滑块水平行程；
+//   handle    (fastSpatial 800/0.6, threshold 0.05)  -> 滑块直径（按下放大/松开回弹）。
+// 目标改变保留当前 velocity，快速连点连续丝滑不瞬移；OFF 态轮廓清晰，无尖角矩形底色。
 export component MdSwitch inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
     callback toggled(bool);
 
+    property <int> spring-id: -1;
+    property <bool> spring-registered: false;
+
     width: 42px;
     height: 24px;
     border-radius: Theme.shape-full;
+    clip: false;
+
     property <bool> pressed: touch.pressed && root.enabled;
-    property <length> knob-x: root.checked
-        ? (root.pressed ? 19px : 21px)
-        : (root.pressed ? 2px : 5px);
-    property <length> knob-size: root.pressed ? 20px : (root.checked ? 18px : 14px);
-    property <color> track-color: root.checked
-        ? (root.enabled ? Theme.primary : Theme.on-surface.with-alpha(Theme.disabled-container))
-        : Theme.surface-container-highest;
-    property <color> thumb-color: root.checked ? Theme.on-primary : Theme.outline;
+    property <float> selection-fallback: root.checked ? 1.0 : 0.0;
+    property <float> handle-fallback: root.pressed ? 20.0 : (root.checked ? 18.0 : 14.0);
+    property <bool> has-selection: root.spring-id >= 0 && root.spring-id < SpringBus.selection.length;
+    property <bool> has-position: root.spring-id >= 0 && root.spring-id < SpringBus.position.length;
+    property <bool> has-handle: root.spring-id >= 0 && root.spring-id < SpringBus.handle.length;
+
+    property <float> selection-raw: root.has-selection ? SpringBus.selection[root.spring-id] : root.selection-fallback;
+    property <float> position-raw: root.has-position ? SpringBus.position[root.spring-id] : root.selection-fallback;
+    property <float> handle-raw: root.has-handle ? SpringBus.handle[root.spring-id] : root.handle-fallback;
+    property <float> selection: Math.max(0.0, Math.min(1.0, root.selection-raw));
+    property <float> position: Math.max(0.0, Math.min(1.0, root.position-raw));
+    property <length> handle-size: Math.max(12.0, Math.min(22.0, root.handle-raw)) * 1px;
+    property <length> knob-center: 12px + root.position * 18px;
+    property <length> knob-x: root.knob-center - root.handle-size / 2;
+    property <bool> active-layer: touch.has-hover || touch.pressed || focus-scope.has-focus;
+
+    property <color> track-color: !root.enabled
+        ? (root.checked ? Theme.on-surface.with-alpha(Theme.disabled-container)
+                        : Theme.surface-container-highest.with-alpha(Theme.disabled-container))
+        : Theme.surface-container-highest.mix(Theme.primary, root.selection);
+    property <color> track-outline: root.enabled ? Theme.outline : Theme.on-surface.with-alpha(Theme.disabled-container);
+    property <color> thumb-color: !root.enabled
+        ? (root.checked ? Theme.surface : Theme.on-surface.with-alpha(Theme.disabled-content))
+        : (root.active-layer ? Theme.on-surface-variant : Theme.outline)
+            .mix(root.active-layer ? Theme.primary-container : Theme.on-primary, root.selection);
 
     background: root.track-color;
-    border-width: root.checked ? 0px : 2px;
-    border-color: Theme.outline;
+    border-width: Math.max(0px, 2px * (1.0 - root.selection));
+    border-color: root.track-outline;
     opacity: root.enabled ? 1.0 : 0.72;
 
-    animate background, border-color {
-        duration: 180ms;
-        easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-    }
-    animate border-width {
-        duration: 220ms;
-        easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
+    init => {
+        root.spring-id = SpringBus.next-id;
+        SpringBus.next-id = root.spring-id + 1;
     }
 
-    // 固定 34x34 圆形 StateLayer，圆心跟随滑块中心
-    Rectangle {
-        x: root.knob-x + (root.knob-size - 34px) / 2;
-        y: (root.height - 34px) / 2;
+    // 等窗口构造完成、Rust 侧 global callback 安装后再注册（同一 tick 内完成）。
+    register-timer := Timer {
+        interval: 1ms;
+        running: !root.spring-registered;
+        triggered => {
+            root.spring-registered = true;
+            SpringBus.register(
+                root.spring-id,
+                root.checked ? 1.0 : 0.0,
+                root.checked ? 1.0 : 0.0,
+                root.pressed ? 20.0 : (root.checked ? 18.0 : 14.0)
+            );
+        }
+    }
+
+    function push-targets() {
+        if (root.spring-registered) {
+            SpringBus.set-target(
+                root.spring-id,
+                root.checked ? 1.0 : 0.0,
+                root.checked ? 1.0 : 0.0,
+                root.pressed ? 20.0 : (root.checked ? 18.0 : 14.0)
+            );
+        }
+    }
+
+    changed checked => { root.push-targets(); }
+    changed pressed => { root.push-targets(); }
+
+    // CirrusMusic StateLayer：圆形覆盖层居中跟随滑块中心，hover 0.08 / focus 0.10 / pressed 0.10。
+    state-layer := Rectangle {
+        x: root.knob-center - self.width / 2;
+        y: (root.height - self.height) / 2;
         width: 34px;
         height: 34px;
         border-radius: Theme.shape-full;
-        clip: true;
         background: root.checked ? Theme.primary : Theme.on-surface;
         opacity: !root.enabled ? 0.0
             : touch.pressed ? Theme.state-pressed
             : focus-scope.has-focus ? Theme.state-focus
             : touch.has-hover ? Theme.state-hover
             : 0.0;
-        animate x {
-            duration: 220ms;
-            easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
-        }
+
         animate opacity {
-            duration: root.pressed ? 80ms : 100ms;
+            duration: 100ms;
             easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
         }
     }
 
     thumb := Rectangle {
-        width: root.knob-size;
-        height: root.knob-size;
+        width: root.handle-size;
+        height: root.handle-size;
         border-radius: Theme.shape-full;
         x: root.knob-x;
         y: (root.height - self.height) / 2;
         background: root.thumb-color;
-
-        animate x, width, height {
-            duration: 220ms;
-            easing: Easing.cubic-bezier(0.38, 1.21, 0.22, 1.0);
-        }
-        animate background {
-            duration: 180ms;
-            easing: Easing.cubic-bezier(0.2, 0.0, 0.0, 1.0);
-        }
     }
 
     touch := TouchArea {
-        x: 0; y: 0;
+        x: 0px; y: 0px;
         width: root.width;
         height: root.height;
         enabled: root.enabled;
+        mouse-cursor: pointer;
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.down) {
                 Theme.keyboard-focus-mode = false;

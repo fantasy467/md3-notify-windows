@@ -1,0 +1,11 @@
+// CirrusMusic spring runtime bridge (MIT License, Copyright (c) 2026 guang233).
+// 每个 MdSwitch 在创建时分配唯一 id；Rust 侧统一帧定时器仅在有活跃弹簧时运行，
+// 把三段闭式解的当前值写回 selection / position / handle 三个数组，空闲时 0% CPU。
+export global SpringBus {
+    in-out property <int> next-id: 0;
+    in-out property <[float]> selection: [];
+    in-out property <[float]> position: [];
+    in-out property <[float]> handle: [];
+    callback register(int, float, float, float);
+    callback set-target(int, float, float, float);
+}

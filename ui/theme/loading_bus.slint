@@ -1,0 +1,8 @@
+// m3shapes official loading indicator bridge (Apache-2.0 / MIT CirrusMusic adapter).
+// 每个 MdExpressiveLoader 创建时分配唯一 id；Rust 侧按 650ms 周期 + 闭式弹簧 + 4.666s/圈
+// 旋转生成官方 7 形状（SoftBurst→Cookie9Sided→Pentagon→Pill→Sunny→Cookie4Sided→Oval）的 Path commands。
+export global LoadingShapes {
+    in-out property <int> next-id: 0;
+    in-out property <[string]> commands: [];
+    callback set-active(int, bool);
+}

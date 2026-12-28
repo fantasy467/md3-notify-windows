@@ -4,12 +4,17 @@ mod clipboard_watch;
 mod config;
 mod folder_watch;
 mod history;
+mod loading_shapes;
+mod m3shapes_data;
 mod msg_window;
+mod runtime_env;
 mod notif_watch;
 mod scrcpy;
 mod send_to_phone;
 mod settings;
+mod settings_spring;
 mod shutdown;
+mod spring;
 mod sunshine;
 mod syncthing;
 mod syncthing_api;
@@ -1999,6 +2004,7 @@ fn rebuild_folder_watcher(slot: &mut Option<FolderWatchHandle>, cfg: &AppConfig)
 fn center_settings_window(window: &SettingsWindow, cfg: &AppConfig) {
     let work = toast::screen_work_area();
     let scale = window.window().scale_factor().max(0.5);
+    runtime_env::log_window_scale(&app_base_dir(), "settings", scale);
     let max_w = (work.right - work.left).max(1);
     let max_h = (work.bottom - work.top).max(1);
     let min_w = ((680.0 * scale).round() as i32).clamp(1, max_w);
@@ -2104,6 +2110,8 @@ fn open_settings_window(
             return;
         }
     };
+    settings_spring::install(&window);
+    loading_shapes::install_settings(&window);
     theme::apply_to_settings(&window, &theme::snapshot());
     let startup_cfg = cfg.borrow().clone();
     settings::populate_window(&window, &startup_cfg, tray::autostart_enabled());
@@ -3739,22 +3747,26 @@ fn run_send_cli_mode(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 默认发行构建仅编入 femtovg；若旧文档遗留了 SLINT_BACKEND=software/sw 环境变量，忽略它以免后端选择失败。
-    #[cfg(all(feature = "renderer-femtovg", not(feature = "renderer-software")))]
-    {
-        if let Ok(backend) = std::env::var("SLINT_BACKEND") {
-            let lower = backend.to_ascii_lowercase();
-            if lower.contains("software") || lower == "sw" || lower.contains("-sw") {
-                // SAFETY: 此时尚未启动任何线程/事件循环。
-                unsafe { std::env::remove_var("SLINT_BACKEND") };
-            }
-        }
+    // 最早期（创建任何窗口之前）：DPI 感知双保险，同时配合 app.manifest 的 PerMonitorV2。
+    let dpi_init = runtime_env::init_dpi_awareness();
+    // 固定选用 winit + Skia 硬件加速抗锯齿后端；若旧文档遗留的 software 环境变量干扰，显式后端优先。
+    let backend_result = slint::BackendSelector::new()
+        .backend_name("winit".to_string())
+        .renderer_name("skia".to_string())
+        .select();
+    let (backend_ok, backend_err) = match &backend_result {
+        Ok(()) => (true, String::new()),
+        Err(err) => (false, err.to_string()),
+    };
+    if backend_result.is_err() {
+        // 极端情况下退回到编译期默认后端，保证应用仍可启动。
+        let _ = slint::BackendSelector::new().select();
     }
-    // 在创建任何按需窗口/CLI 发卡窗口之前先选定 Slint 后端，避免事件循环启动前 Component::new 失败静默丢卡片
-    let _ = slint::BackendSelector::new().select();
     // 启动时创建隐藏的 WS_POPUP owner 窗口（Toast / 关机胶囊永不进入任务栏与 Alt+Tab）
     theme::init_overlay_owner();
     let base_dir = app_base_dir();
+    let active_renderer = if backend_ok { "winit-skia".to_string() } else { system_font::active_renderer_name_for_log() };
+    runtime_env::write_startup_env_log(&base_dir, &dpi_init, backend_ok, &backend_err, &active_renderer);
     let initial_cfg = AppConfig::load_or_default(&base_dir);
     // 系统字体解析只在启动阶段执行一次并缓存；关闭时保持 Slint 原始默认字体
     let _ = system_font::initialize(initial_cfg.follow_system_font, &base_dir);
@@ -3938,6 +3950,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut notif_error_shown = false;
     let mut sendto_repaired = false;
     let mut editor_prewarmed = false;
+    let mut startup_memory_logged = false;
 
     poll_timer.start(
         TimerMode::Repeated,
@@ -3945,6 +3958,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move || {
             // 0. 系统深浅主题 / 阴影 / 设置页主题预设变化热更新（每2秒检查系统主题；设置页修改立即触发）
             theme_ticks = theme_ticks.wrapping_add(1);
+            if !startup_memory_logged && theme_ticks >= 8 {
+                startup_memory_logged = true;
+                runtime_env::log_memory(&poll_base_dir, "idle_2s");
+            }
             if theme_ticks % 8 == 0 || theme::take_dirty() {
                 let snap = theme::snapshot();
                 if snap != last_theme {
