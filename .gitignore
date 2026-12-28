@@ -6,3 +6,5 @@ run_hidden.vbs
 *.log
 /target
 /dist
+
+# 本地临时文件
