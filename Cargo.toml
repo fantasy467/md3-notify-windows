@@ -19,6 +19,10 @@ notify = "9.0.1"
 tray-icon = "0.28.0"
 image = { version = "0.25", default-features = false, features = ["ico"] }
 chrono = { version = "0.4", features = ["serde"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = "0.13"
+x509-cert = { version = "0.2", features = ["std"] }
+if-addrs = "0.14"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101.0", features = [

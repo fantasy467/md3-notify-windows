@@ -36,6 +36,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target\release\md3-notify.exe dist\md3-notify.exe
+          if (Test-Path target\release\kde-probe.exe) { Copy-Item target\release\kde-probe.exe dist\kde-probe.exe }
           Copy-Item assets\app_icon.ico dist\app_icon.ico
           Copy-Item assets\app_icon_hidden.ico dist\app_icon_hidden.ico
           if (Test-Path pixel_warm_soft.wav) { Copy-Item pixel_warm_soft.wav dist\pixel_warm_soft.wav }
@@ -54,6 +55,12 @@ jobs:
           $envLog = Get-Content -Raw -Encoding UTF8 'dist\startup_env.log'
           if ($envLog -notmatch 'dpi_context_is_v2=true') { throw 'PerMonitorV2 DPI context was not active' }
           if ($envLog -notmatch 'backend_select_ok=true') { throw 'Skia backend selection failed' }
+          if (Test-Path 'dist\kde-probe.exe') {
+            $k = Start-Process -FilePath (Resolve-Path 'dist\kde-probe.exe').Path -ArgumentList '--self-test' -PassThru -Wait
+            if ($k.ExitCode -ne 0) { throw "kde-probe self-test exited with $($k.ExitCode)" }
+          } else {
+            throw 'missing dist\kde-probe.exe'
+          }
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4

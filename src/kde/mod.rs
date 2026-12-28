@@ -1,0 +1,1668 @@
+//! 内置 KDE Connect 协议实现（Phase 1 最小链路验证）。
+//!
+//! 当前实现目标：UDP 发现、明文 identity 交换、自签证书 TLS 双向认证、
+//! 设备配对、通知/剪贴板接收、双向文件传输。最终会并入 MD3 Notify 主体。
+
+pub mod crypto;
+
+use crypto::{
+    certificate_common_name, load_or_generate_identity, make_client_config, make_server_config,
+    Identity, TlsClientStream, TlsServerStream,
+};
+use if_addrs::IfAddr;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const PROTOCOL_VERSION: u8 = 8;
+const UDP_PORT: u16 = 1716;
+const MIN_TCP_PORT: u16 = 1716;
+const MAX_TCP_PORT: u16 = 1764;
+const MAX_LINE_BYTES: usize = 256 * 1024;
+
+const CAPABILITIES_IN: &[&str] = &[
+    "kdeconnect.ping",
+    "kdeconnect.notification",
+    "kdeconnect.notification.request",
+    "kdeconnect.clipboard",
+    "kdeconnect.clipboard.connect",
+    "kdeconnect.share.request",
+    "kdeconnect.share.request.update",
+];
+
+const CAPABILITIES_OUT: &[&str] = &[
+    "kdeconnect.ping",
+    "kdeconnect.notification.request",
+    "kdeconnect.clipboard",
+    "kdeconnect.clipboard.connect",
+    "kdeconnect.share.request",
+    "kdeconnect.share.request.update",
+];
+
+#[derive(Debug, Clone)]
+pub struct ProbeOptions {
+    pub data_dir: PathBuf,
+    pub device_name: String,
+    pub auto_accept: bool,
+    pub auto_pair: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PeerInfo {
+    device_name: Option<String>,
+    device_type: Option<String>,
+    address: IpAddr,
+    tcp_port: u16,
+    last_seen: u64,
+    paired: bool,
+    connected: bool,
+    cert_der: Option<Vec<u8>>,
+}
+
+struct Shared {
+    opts: ProbeOptions,
+    identity: Identity,
+    devices: HashMap<String, PeerInfo>,
+    connections: HashMap<String, (u64, Sender<String>)>,
+    conn_seq: u64,
+    trusted: HashMap<String, Vec<u8>>,
+    pending_pair: HashMap<String, (u64, u64)>, // device_id -> (request timestamp, received at unix secs)
+    pair_requested_at: HashMap<String, u64>,
+    connecting: HashMap<String, u64>,
+}
+
+struct Logger {
+    file: Mutex<File>,
+}
+
+impl Logger {
+    fn new(path: &Path) -> io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        Ok(Self {
+            file: Mutex::new(file),
+        })
+    }
+
+    fn log(&self, msg: impl AsRef<str>) {
+        let now = chrono::Local::now().format("%H:%M:%S");
+        let line = format!("[{now}] {}", msg.as_ref());
+        println!("{line}");
+        let _ = writeln!(self.file.lock().unwrap(), "{line}");
+    }
+}
+
+fn unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn json_u64(value: Option<&Value>) -> Option<u64> {
+    match value? {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+fn trusted_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("trusted")
+}
+
+fn load_trusted(data_dir: &Path) -> HashMap<String, Vec<u8>> {
+    let mut map = HashMap::new();
+    let dir = trusted_dir(data_dir);
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("der") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if let Ok(bytes) = fs::read(&path) {
+                if !bytes.is_empty() {
+                    map.insert(id.to_string(), bytes);
+                }
+            }
+        }
+    }
+    map
+}
+
+fn save_trusted(shared: &mut Shared, logger: &Logger, device_id: &str, cert_der: &[u8]) {
+    let dir = trusted_dir(&shared.opts.data_dir);
+    if let Err(e) = fs::create_dir_all(&dir) {
+        logger.log(format!("保存信任证书失败（创建目录）：{e}"));
+        return;
+    }
+    let path = dir.join(format!("{device_id}.der"));
+    match fs::write(&path, cert_der) {
+        Ok(()) => {
+            shared.trusted.insert(device_id.to_string(), cert_der.to_vec());
+            if let Some(peer) = shared.devices.get_mut(device_id) {
+                peer.paired = true;
+                peer.cert_der = Some(cert_der.to_vec());
+            }
+            shared.pending_pair.remove(device_id);
+            logger.log(format!("已保存信任设备证书：{device_id}"));
+        }
+        Err(e) => logger.log(format!("保存信任证书失败：{e}")),
+    }
+}
+
+fn remove_trusted(shared: &mut Shared, logger: &Logger, device_id: &str) {
+    shared.trusted.remove(device_id);
+    if let Some(peer) = shared.devices.get_mut(device_id) {
+        peer.paired = false;
+        peer.cert_der = None;
+    }
+    shared.pending_pair.remove(device_id);
+    let path = trusted_dir(&shared.opts.data_dir).join(format!("{device_id}.der"));
+    if path.exists() {
+        if let Err(e) = fs::remove_file(&path) {
+            logger.log(format!("删除信任证书失败：{e}"));
+        }
+    }
+}
+
+fn identity_udp_packet(identity: &Identity, tcp_port: u16) -> Value {
+    json!({
+        "id": 0,
+        "type": "kdeconnect.identity",
+        "body": {
+            "deviceId": identity.device_id,
+            "protocolVersion": PROTOCOL_VERSION,
+            "tcpPort": tcp_port,
+        }
+    })
+}
+
+fn identity_connection_packet(identity: &Identity, target_id: &str) -> Value {
+    json!({
+        "id": 0,
+        "type": "kdeconnect.identity",
+        "body": {
+            "deviceId": identity.device_id,
+            "protocolVersion": PROTOCOL_VERSION,
+            "targetDeviceId": target_id,
+            "targetProtocolVersion": PROTOCOL_VERSION,
+        }
+    })
+}
+
+fn identity_full_packet(identity: &Identity) -> Value {
+    json!({
+        "id": 0,
+        "type": "kdeconnect.identity",
+        "body": {
+            "deviceId": identity.device_id,
+            "protocolVersion": PROTOCOL_VERSION,
+            "deviceName": identity.device_name,
+            "deviceType": "desktop",
+            "incomingCapabilities": CAPABILITIES_IN,
+            "outgoingCapabilities": CAPABILITIES_OUT,
+        }
+    })
+}
+
+fn write_line<W: Write>(writer: &mut W, value: &Value) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec(value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    bytes.push(b'\n');
+    writer.write_all(&bytes)?;
+    writer.flush()
+}
+
+fn read_plain_line(stream: &mut TcpStream, timeout: Duration) -> io::Result<Vec<u8>> {
+    stream.set_read_timeout(Some(timeout))?;
+    let deadline = Instant::now() + timeout;
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "读取明文 identity 超时"));
+        }
+        match stream.read(&mut byte) {
+            Ok(0) => {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "连接过早关闭"));
+            }
+            Ok(_) => {
+                if byte[0] == b'\n' {
+                    return Ok(line);
+                }
+                if byte[0] != b'\r' {
+                    line.push(byte[0]);
+                }
+                if line.len() > MAX_LINE_BYTES {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "identity 包过大"));
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn read_tls_line<S: Read>(stream: &mut S, timeout: Duration) -> Result<Vec<u8>, String> {
+    let deadline = Instant::now() + timeout;
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        if Instant::now() >= deadline {
+            return Err("等待加密 identity 包超时".to_string());
+        }
+        match stream.read(&mut byte) {
+            Ok(0) => return Err("连接过早关闭".to_string()),
+            Ok(_) => {
+                if byte[0] == b'\n' {
+                    return Ok(line);
+                }
+                if byte[0] != b'\r' {
+                    line.push(byte[0]);
+                }
+                if line.len() > MAX_LINE_BYTES {
+                    return Err("加密 identity 包过大".to_string());
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(format!("读取加密 identity 失败：{e}")),
+        }
+    }
+}
+
+fn parse_identity_body(line: &[u8]) -> Result<(String, Value), String> {
+    let text = std::str::from_utf8(line).map_err(|_| "identity 不是 UTF-8".to_string())?;
+    let value: Value = serde_json::from_str(text.trim()).map_err(|e| format!("identity JSON 解析失败：{e}"))?;
+    if value.get("type").and_then(Value::as_str) != Some("kdeconnect.identity") {
+        return Err("不是 kdeconnect.identity 包".to_string());
+    }
+    let body = value.get("body").cloned().unwrap_or(Value::Null);
+    let device_id = body
+        .get("deviceId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "identity 缺少 deviceId".to_string())?
+        .to_string();
+    if device_id.is_empty() {
+        return Err("identity 的 deviceId 为空".to_string());
+    }
+    Ok((device_id, body))
+}
+
+fn validate_protocol(body: &Value) -> Result<(), String> {
+    let version = json_u64(body.get("protocolVersion")).unwrap_or(0);
+    if version < PROTOCOL_VERSION as u64 {
+        return Err(format!("协议版本过旧：{version}（需要 >= {PROTOCOL_VERSION}）"));
+    }
+    Ok(())
+}
+
+fn sanitize_device_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | ',' | ';' | ':' | '.' | '!' | '?' | '(' | ')' | '[' | ']' | '<' | '>'))
+        .take(32)
+        .collect();
+    if cleaned.trim().is_empty() {
+        "KDE Device".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn update_peer_identity(shared: &mut Shared, peer_id: &str, body: &Value, address: IpAddr, tcp_port: u16) {
+    let name = body
+        .get("deviceName")
+        .and_then(Value::as_str)
+        .map(sanitize_device_name);
+    let device_type = body.get("deviceType").and_then(Value::as_str).map(ToString::to_string);
+    let paired = shared.trusted.contains_key(peer_id);
+    let now = unix_secs();
+    shared
+        .devices
+        .entry(peer_id.to_string())
+        .and_modify(|p| {
+            if name.is_some() {
+                p.device_name = name.clone();
+            }
+            if device_type.is_some() {
+                p.device_type = device_type.clone();
+            }
+            if !address.is_unspecified() {
+                p.address = address;
+            }
+            if tcp_port != 0 {
+                p.tcp_port = tcp_port;
+            }
+            p.last_seen = now;
+            p.paired = paired;
+        })
+        .or_insert_with(|| PeerInfo {
+            device_name: name,
+            device_type,
+            address,
+            tcp_port,
+            last_seen: now,
+            paired,
+            connected: false,
+            cert_der: shared.trusted.get(peer_id).cloned(),
+        });
+}
+
+fn log_value_preview(value: &str, max: usize) -> String {
+    let clean = value.replace(['\r', '\n'], " ");
+    if clean.chars().count() <= max {
+        clean
+    } else {
+        let mut s: String = clean.chars().take(max).collect();
+        s.push('…');
+        s
+    }
+}
+
+fn safe_filename(name: &str) -> String {
+    let file = Path::new(name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("received_file");
+    let cleaned: String = file
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c })
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').to_string();
+    if cleaned.is_empty() {
+        "received_file".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn unique_dest(dir: &Path, filename: &str) -> PathBuf {
+    let path = dir.join(filename);
+    if !path.exists() {
+        return path;
+    }
+    let stem = Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    for i in 1..10000 {
+        let candidate = dir.join(format!("{stem}_{i}{ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem}_copy{ext}"))
+}
+
+fn spawn_receive_payload(
+    peer_id: String,
+    peer_cert_der: Vec<u8>,
+    peer_ip: IpAddr,
+    port: u16,
+    size: u64,
+    filename: String,
+    shared: Arc<Mutex<Shared>>,
+    logger: Arc<Logger>,
+) {
+    thread::spawn(move || {
+        let (downloads, identity) = {
+            let st = shared.lock().unwrap();
+            (st.opts.data_dir.join("received"), st.identity.clone())
+        };
+        if let Err(e) = fs::create_dir_all(&downloads) {
+            logger.log(format!("创建接收目录失败：{e}"));
+            return;
+        }
+        let filename = safe_filename(&filename);
+        let dest = unique_dest(&downloads, &filename);
+        logger.log(format!(
+            "开始接收文件：{}（{} 字节，来自 {}:{}）",
+            filename, size, peer_ip, port
+        ));
+        let addr = SocketAddr::new(peer_ip, port);
+        let tcp = match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
+            Ok(s) => s,
+            Err(e) => {
+                logger.log(format!("连接文件载荷端口失败：{e}"));
+                return;
+            }
+        };
+        let _ = tcp.set_nodelay(true);
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(30)));
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(30)));
+        let config = make_client_config(&identity.cert_der, &identity.key_der, Some(peer_cert_der.clone()));
+        let server_name = match rustls::pki_types::ServerName::try_from(peer_id.clone()) {
+            Ok(n) => n,
+            Err(e) => {
+                logger.log(format!("文件载荷 TLS 名称无效：{e}"));
+                return;
+            }
+        };
+        let conn = match rustls::ClientConnection::new(Arc::new(config), server_name) {
+            Ok(c) => c,
+            Err(e) => {
+                logger.log(format!("创建文件载荷 TLS 客户端失败：{e}"));
+                return;
+            }
+        };
+        let mut tls = TlsClientStream::new(conn, tcp);
+        if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
+            logger.log(format!("文件载荷 TLS 握手失败：{e}"));
+            return;
+        }
+        let peer_cert = tls
+            .conn
+            .peer_certificates()
+            .and_then(|certs| certs.first())
+            .map(|c| c.as_ref().to_vec());
+        if peer_cert.as_deref() != Some(peer_cert_der.as_slice()) {
+            logger.log("文件载荷服务端证书与已配对设备不一致，已中止");
+            return;
+        }
+        let mut file = match File::create(&dest) {
+            Ok(f) => f,
+            Err(e) => {
+                logger.log(format!("创建接收文件失败：{e}"));
+                return;
+            }
+        };
+        let mut remaining = size;
+        let mut buf = [0u8; 64 * 1024];
+        let mut last_log = Instant::now();
+        let mut received = 0u64;
+        while remaining > 0 {
+            let want = remaining.min(buf.len() as u64) as usize;
+            match tls.read(&mut buf[..want]) {
+                Ok(0) => {
+                    logger.log(format!(
+                        "接收中断：{} 提前关闭（已收 {}/{} 字节）",
+                        filename, received, size
+                    ));
+                    let _ = fs::remove_file(&dest);
+                    return;
+                }
+                Ok(n) => {
+                    if let Err(e) = file.write_all(&buf[..n]) {
+                        logger.log(format!("写入接收文件失败：{e}"));
+                        return;
+                    }
+                    remaining -= n as u64;
+                    received += n as u64;
+                    if last_log.elapsed() >= Duration::from_secs(2) {
+                        last_log = Instant::now();
+                        let pct = if size > 0 { received * 100 / size } else { 100 };
+                        logger.log(format!("接收文件 {}：{pct}%（{received}/{size}）", filename));
+                    }
+                }
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                    logger.log(format!("接收文件超时：{filename}（{received}/{size}）"));
+                    let _ = fs::remove_file(&dest);
+                    return;
+                }
+                Err(e) => {
+                    logger.log(format!("接收文件失败：{e}"));
+                    let _ = fs::remove_file(&dest);
+                    return;
+                }
+            }
+        }
+        let _ = file.flush();
+        logger.log(format!(
+            "文件接收完成：{}（{} 字节）→ {}",
+            filename,
+            received,
+            dest.display()
+        ));
+    });
+}
+
+fn start_send_file(
+    path: &Path,
+    shared: &Arc<Mutex<Shared>>,
+    logger: &Arc<Logger>,
+) -> Result<(), String> {
+    let meta = fs::metadata(path).map_err(|e| format!("读取文件信息失败：{e}"))?;
+    if !meta.is_file() {
+        return Err("不是普通文件".to_string());
+    }
+    let size = meta.len();
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "无法获取文件名".to_string())?
+        .to_string();
+    let listener = TcpListener::bind(("0.0.0.0", 0)).map_err(|e| format!("监听载荷端口失败：{e}"))?;
+    let port = listener.local_addr().map_err(|e| format!("读取载荷端口失败：{e}"))?.port();
+    let (peer_id, sender, peer_cert_der, identity) = {
+        let shared = shared.lock().unwrap();
+        let Some((id, peer)) = shared
+            .devices
+            .iter()
+            .find(|(id, p)| p.connected && p.paired && shared.connections.contains_key(*id))
+            .or_else(|| {
+                shared
+                    .devices
+                    .iter()
+                    .find(|(id, p)| p.connected && shared.connections.contains_key(*id))
+            })
+        else {
+            return Err("没有已连接的设备".to_string());
+        };
+        let Some((_, tx)) = shared.connections.get(id) else {
+            return Err("设备连接已失效".to_string());
+        };
+        let Some(cert) = peer.cert_der.clone() else {
+            return Err("缺少对端证书，无法建立文件载荷 TLS 连接".to_string());
+        };
+        (id.clone(), tx.clone(), cert, shared.identity.clone())
+    };
+    let packet = json!({
+        "id": 0,
+        "type": "kdeconnect.share.request",
+        "body": { "filename": file_name },
+        "payloadSize": size,
+        "payloadTransferInfo": { "port": port }
+    });
+    sender
+        .send(packet.to_string())
+        .map_err(|_| "连接已断开，无法发送文件请求".to_string())?;
+    logger.log(format!(
+        "已向 {} 发送文件请求：{}（{} 字节），等待手机连接载荷端口 {}…",
+        peer_id, file_name, size, port
+    ));
+    let path = path.to_path_buf();
+    let logger_thread = Arc::clone(logger);
+    thread::spawn(move || {
+        // 给手机 30 秒连接载荷端口；std 无 accept 超时，借助 set_nonblocking 轮询。
+        if let Err(e) = listener.set_nonblocking(true) {
+            logger_thread.log(format!("发送文件失败：设置非阻塞失败 {e}"));
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let accepted = loop {
+            match listener.accept() {
+                Ok((stream, addr)) => break Ok((stream, addr)),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        break Err("等待手机连接载荷端口超时".to_string());
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => break Err(format!("accept 失败：{e}")),
+            }
+        };
+        let (stream, _addr) = match accepted {
+            Ok(v) => v,
+            Err(e) => {
+                logger_thread.log(format!("发送文件失败：{e}"));
+                return;
+            }
+        };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+        let config = make_server_config(&identity.cert_der, &identity.key_der, Some(peer_cert_der.clone()));
+        let conn = match rustls::ServerConnection::new(Arc::new(config)) {
+            Ok(c) => c,
+            Err(e) => {
+                logger_thread.log(format!("发送文件失败：创建载荷 TLS 服务端失败 {e}"));
+                return;
+            }
+        };
+        let mut tls = TlsServerStream::new(conn, stream);
+        if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
+            logger_thread.log(format!("发送文件载荷 TLS 握手失败：{e}"));
+            return;
+        }
+        let client_cert = tls
+            .conn
+            .peer_certificates()
+            .and_then(|certs| certs.first())
+            .map(|c| c.as_ref().to_vec());
+        if client_cert.as_deref() != Some(peer_cert_der.as_slice()) {
+            logger_thread.log("发送文件载荷的客户端证书与已配对设备不一致，已中止");
+            return;
+        }
+        let mut file = match File::open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                logger_thread.log(format!("发送文件失败：打开文件失败 {e}"));
+                return;
+            }
+        };
+        logger_thread.log(format!("手机已连接载荷端口，开始发送 {file_name}（{size} 字节）"));
+        let mut buf = [0u8; 64 * 1024];
+        let mut sent = 0u64;
+        let mut last_log = Instant::now();
+        loop {
+            let n = match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) => {
+                    logger_thread.log(format!("读取发送文件失败：{e}"));
+                    return;
+                }
+            };
+            if let Err(e) = tls.write_all(&buf[..n]) {
+                logger_thread.log(format!("发送文件失败：{e}"));
+                return;
+            }
+            sent += n as u64;
+            if last_log.elapsed() >= Duration::from_secs(2) {
+                last_log = Instant::now();
+                let pct = if size > 0 { sent * 100 / size } else { 100 };
+                logger_thread.log(format!("发送文件 {file_name}：{pct}%（{sent}/{size}）"));
+            }
+        }
+        let _ = tls.flush();
+        logger_thread.log(format!("文件发送完成：{file_name}（{sent} 字节）"));
+    });
+    Ok(())
+}
+
+fn handle_packet(
+    line: &[u8],
+    peer_id: &str,
+    peer_ip: IpAddr,
+    peer_cert_der: &[u8],
+    shared: &Arc<Mutex<Shared>>,
+    logger: &Arc<Logger>,
+) -> Vec<Value> {
+    let Ok(text) = std::str::from_utf8(line) else {
+        return Vec::new();
+    };
+    let Ok(packet) = serde_json::from_str::<Value>(text.trim()) else {
+        return Vec::new();
+    };
+    let packet_type = packet.get("type").and_then(Value::as_str).unwrap_or("");
+    let body = packet.get("body").cloned().unwrap_or(Value::Null);
+    let mut replies = Vec::new();
+    match packet_type {
+        "kdeconnect.pair" => {
+            let pair = body.get("pair").and_then(Value::as_bool).unwrap_or(false);
+            let timestamp = json_u64(body.get("timestamp"));
+            let mut shared_locked = shared.lock().unwrap();
+            update_peer_identity(&mut shared_locked, peer_id, &json!({}), peer_ip, 0);
+            if pair {
+                if let Some(ts) = timestamp {
+                    let now = unix_secs();
+                    if now.abs_diff(ts) > 1800 {
+                        logger.log("收到配对请求，但时间戳偏差超过 30 分钟，已忽略");
+                        return replies;
+                    }
+                    if shared_locked.opts.auto_accept {
+                        save_trusted(&mut shared_locked, logger, peer_id, peer_cert_der);
+                        if let Some(peer) = shared_locked.devices.get_mut(peer_id) {
+                            peer.paired = true;
+                            peer.cert_der = Some(peer_cert_der.to_vec());
+                        }
+                        logger.log(format!("已自动接受来自 {peer_id} 的配对请求"));
+                        replies.push(json!({
+                            "id": 0,
+                            "type": "kdeconnect.pair",
+                            "body": { "pair": true }
+                        }));
+                    } else {
+                        shared_locked
+                            .pending_pair
+                            .insert(peer_id.to_string(), (ts, now));
+                        logger.log(format!(
+                            "收到来自 {peer_id} 的配对请求；请输入 accept 接受，或 reject 拒绝"
+                        ));
+                    }
+                } else {
+                    save_trusted(&mut shared_locked, logger, peer_id, peer_cert_der);
+                    if let Some(peer) = shared_locked.devices.get_mut(peer_id) {
+                        peer.paired = true;
+                        peer.cert_der = Some(peer_cert_der.to_vec());
+                    }
+                    shared_locked.pair_requested_at.remove(peer_id);
+                    logger.log(format!("配对成功：{peer_id}"));
+                }
+            } else {
+                if shared_locked.trusted.contains_key(peer_id) {
+                    remove_trusted(&mut shared_locked, logger, peer_id);
+                    logger.log(format!("已取消与 {peer_id} 的配对"));
+                } else {
+                    shared_locked.pair_requested_at.remove(peer_id);
+                    logger.log(format!("{peer_id} 拒绝了配对请求"));
+                }
+            }
+        }
+        "kdeconnect.ping" => {
+            let msg = body.get("message").and_then(Value::as_str).unwrap_or("");
+            logger.log(format!("收到 PING（来自 {peer_id}）：{}", log_value_preview(msg, 120)));
+        }
+        "kdeconnect.clipboard" | "kdeconnect.clipboard.connect" => {
+            let content = body.get("content").and_then(Value::as_str).unwrap_or("");
+            logger.log(format!(
+                "收到{}剪贴板（来自 {peer_id}）：{}",
+                if packet_type.ends_with("connect") { "连接同步" } else { "" },
+                log_value_preview(content, 200)
+            ));
+            let shared = shared.lock().unwrap();
+            let path = shared.opts.data_dir.join("last_clipboard.txt");
+            let _ = fs::write(path, content);
+        }
+        "kdeconnect.notification" => {
+            let id = body.get("id").and_then(Value::as_str).unwrap_or("?");
+            let cancel = body.get("isCancel").and_then(Value::as_bool).unwrap_or(false);
+            let app = body.get("appName").and_then(Value::as_str).unwrap_or("");
+            let title = body.get("title").and_then(Value::as_str).unwrap_or("");
+            let text = body.get("text").and_then(Value::as_str).unwrap_or("");
+            if cancel {
+                logger.log(format!("通知已取消（来自 {peer_id}）：id={id} app={app}"));
+            } else {
+                let actions = body
+                    .get("actions")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    })
+                    .unwrap_or_default();
+                logger.log(format!(
+                    "收到通知（来自 {peer_id}）app={app} title={} text={} id={id}{}",
+                    log_value_preview(title, 60),
+                    log_value_preview(text, 160),
+                    if actions.is_empty() { String::new() } else { format!(" actions=[{actions}]") }
+                ));
+            }
+        }
+        "kdeconnect.share.request" => {
+            let filename = body.get("filename").and_then(Value::as_str).unwrap_or("").to_string();
+            let text = body.get("text").and_then(Value::as_str).unwrap_or("");
+            let url = body.get("url").and_then(Value::as_str).unwrap_or("");
+            let payload_size = json_u64(packet.get("payloadSize")).unwrap_or(0);
+            let transfer_port = json_u64(
+                packet
+                    .get("payloadTransferInfo")
+                    .or_else(|| packet.get("payloadInfo"))
+                    .and_then(|v| v.get("port")),
+            )
+            .unwrap_or(0) as u16;
+            if !filename.is_empty() && payload_size > 0 && transfer_port != 0 {
+                spawn_receive_payload(
+                    peer_id.to_string(),
+                    peer_cert_der.to_vec(),
+                    peer_ip,
+                    transfer_port,
+                    payload_size,
+                    filename,
+                    Arc::clone(shared),
+                    Arc::clone(logger),
+                );
+            } else if !text.is_empty() {
+                logger.log(format!("收到共享文本（来自 {peer_id}）：{}", log_value_preview(text, 200)));
+            } else if !url.is_empty() {
+                logger.log(format!("收到共享链接（来自 {peer_id}）：{}", log_value_preview(url, 200)));
+            } else if !filename.is_empty() {
+                logger.log(format!(
+                    "收到文件请求（来自 {peer_id}）：{filename}，但缺少 payload 信息（size={payload_size}, port={transfer_port}）"
+                ));
+            }
+        }
+        "kdeconnect.share.request.update" => {
+            logger.log(format!("收到文件传输更新（来自 {peer_id}）：{}", log_value_preview(&body.to_string(), 160)));
+        }
+        "kdeconnect.notification.request" => {
+            logger.log(format!("收到通知请求（来自 {peer_id}），当前探测版暂不转发本机通知"));
+        }
+        _ => {}
+    }
+    replies
+}
+
+fn register_connection(
+    shared: &Arc<Mutex<Shared>>,
+    peer_id: &str,
+    tx: Sender<String>,
+) -> u64 {
+    let mut shared = shared.lock().unwrap();
+    shared.conn_seq += 1;
+    let seq = shared.conn_seq;
+    shared
+        .connections
+        .insert(peer_id.to_string(), (seq, tx));
+    if let Some(peer) = shared.devices.get_mut(peer_id) {
+        peer.connected = true;
+    }
+    seq
+}
+
+fn unregister_connection(shared: &Arc<Mutex<Shared>>, peer_id: &str, seq: u64) {
+    let mut shared = shared.lock().unwrap();
+    if shared
+        .connections
+        .get(peer_id)
+        .is_some_and(|(current, _)| *current == seq)
+    {
+        shared.connections.remove(peer_id);
+        if let Some(peer) = shared.devices.get_mut(peer_id) {
+            peer.connected = false;
+        }
+    }
+}
+
+fn run_link<S: Read + Write>(
+    mut stream: S,
+    peer_id: String,
+    peer_ip: IpAddr,
+    peer_cert_der: Vec<u8>,
+    shared: Arc<Mutex<Shared>>,
+    logger: Arc<Logger>,
+) {
+    let (tx, rx) = mpsc::channel::<String>();
+    let seq = register_connection(&shared, &peer_id, tx.clone());
+    {
+        let mut st = shared.lock().unwrap();
+        let paired = st.trusted.contains_key(&peer_id);
+        if let Some(peer) = st.devices.get_mut(&peer_id) {
+            peer.connected = true;
+            peer.cert_der = Some(peer_cert_der.clone());
+            peer.paired = paired;
+        }
+    }
+
+    let is_paired = shared.lock().unwrap().trusted.contains_key(&peer_id);
+    let should_pair = {
+        let mut st = shared.lock().unwrap();
+        let now = unix_secs();
+        if !is_paired && st.opts.auto_pair {
+            let recent = st
+                .pair_requested_at
+                .get(&peer_id)
+                .is_some_and(|t| now.saturating_sub(*t) < 20);
+            if !recent {
+                st.pair_requested_at.insert(peer_id.clone(), now);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    };
+    if should_pair {
+        let request = json!({
+            "id": 0,
+            "type": "kdeconnect.pair",
+            "body": { "pair": true, "timestamp": unix_secs() }
+        });
+        if let Err(e) = write_line(&mut stream, &request) {
+            logger.log(format!("发送配对请求失败：{e}"));
+        } else {
+            logger.log(format!("已向 {peer_id} 发起配对请求，请在手机 KDE Connect 上点击接受"));
+        }
+    }
+
+    let mut line_buf: Vec<u8> = Vec::new();
+    let mut read_buf = [0u8; 8192];
+    let mut first_packet = true;
+    'outer: loop {
+        loop {
+            match rx.try_recv() {
+                Ok(line) => {
+                    let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if let Err(e) = write_line(&mut stream, &value) {
+                        logger.log(format!("发送数据失败：{e}"));
+                        break 'outer;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => break 'outer,
+            }
+        }
+        match stream.read(&mut read_buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                line_buf.extend_from_slice(&read_buf[..n]);
+                while let Some(pos) = line_buf.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = line_buf.drain(..=pos).collect();
+                    let line = &line[..line.len().saturating_sub(1)];
+                    let line = if line.last() == Some(&b'\r') { &line[..line.len() - 1] } else { line };
+                    if line.is_empty() {
+                        continue;
+                    }
+                    if first_packet {
+                        // 加密连接上的第一条必须是完整 identity；忽略/校验失败都不断开已有逻辑，
+                        // 只记录日志交给后续包处理。
+                        first_packet = false;
+                        if let Ok((id, body)) = parse_identity_body(line) {
+                            if id == peer_id {
+                                let mut st = shared.lock().unwrap();
+                                update_peer_identity(&mut st, &peer_id, &body, peer_ip, 0);
+                                let name = st
+                                    .devices
+                                    .get(&peer_id)
+                                    .and_then(|p| p.device_name.clone())
+                                    .unwrap_or_else(|| peer_id.clone());
+                                let paired = st.trusted.contains_key(&peer_id);
+                                drop(st);
+                                logger.log(format!(
+                                    "设备已连接：{name}（{peer_id}，{peer_ip}）{}",
+                                    if paired { " [已配对]" } else { " [未配对]" }
+                                ));
+                                continue;
+                            }
+                        }
+                    }
+                    let replies = handle_packet(line, &peer_id, peer_ip, &peer_cert_der, &shared, &logger);
+                    for reply in replies {
+                        if let Err(e) = write_line(&mut stream, &reply) {
+                            logger.log(format!("发送应答失败：{e}"));
+                            break 'outer;
+                        }
+                    }
+                }
+                if line_buf.len() > MAX_LINE_BYTES * 2 {
+                    logger.log("收到异常长的数据包，断开连接");
+                    break;
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => break,
+        }
+    }
+    unregister_connection(&shared, &peer_id, seq);
+    logger.log(format!("设备连接已断开：{peer_id}"));
+}
+
+fn verify_peer_cert_id(cert_der: &[u8], peer_id: &str) -> Result<(), String> {
+    let cn = certificate_common_name(cert_der).ok_or_else(|| "无法解析对端证书 CN".to_string())?;
+    if cn != peer_id {
+        return Err(format!("对端证书 CN（{cn}）与 identity 的 deviceId（{peer_id}）不一致"));
+    }
+    Ok(())
+}
+
+fn handle_incoming_connection(
+    mut tcp: TcpStream,
+    peer_addr: SocketAddr,
+    shared: Arc<Mutex<Shared>>,
+    logger: Arc<Logger>,
+) {
+    let plain = match read_plain_line(&mut tcp, Duration::from_secs(5)) {
+        Ok(line) => line,
+        Err(e) => {
+            logger.log(format!("入站连接读取明文 identity 失败：{e}"));
+            return;
+        }
+    };
+    let (peer_id, body) = match parse_identity_body(&plain) {
+        Ok(v) => v,
+        Err(e) => {
+            logger.log(format!("入站连接 identity 无效：{e}"));
+            return;
+        }
+    };
+    if let Err(e) = validate_protocol(&body) {
+        logger.log(format!("入站连接被拒绝：{e}"));
+        return;
+    }
+    let shared_identity = shared.lock().unwrap().identity.clone();
+    if peer_id == shared_identity.device_id {
+        return;
+    }
+    if let Some(target) = body.get("targetDeviceId").and_then(Value::as_str) {
+        if !target.is_empty() && target != shared_identity.device_id {
+            logger.log("入站连接 targetDeviceId 不匹配，已拒绝");
+            return;
+        }
+    }
+    let pinned = shared.lock().unwrap().trusted.get(&peer_id).cloned();
+    let config = make_client_config(&shared_identity.cert_der, &shared_identity.key_der, pinned);
+    let server_name = match rustls::pki_types::ServerName::try_from(peer_id.clone()) {
+        Ok(n) => n,
+        Err(e) => {
+            logger.log(format!("无效的 deviceId 作为 TLS ServerName：{e}"));
+            return;
+        }
+    };
+    let conn = match rustls::ClientConnection::new(Arc::new(config), server_name) {
+        Ok(c) => c,
+        Err(e) => {
+            logger.log(format!("创建 TLS 客户端失败：{e}"));
+            return;
+        }
+    };
+    let _ = tcp.set_nodelay(true);
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut tls = TlsClientStream::new(conn, tcp);
+    if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
+        logger.log(format!("入站 TLS 握手失败：{e}"));
+        return;
+    }
+    let peer_cert = tls
+        .conn
+        .peer_certificates()
+        .and_then(|certs| certs.first())
+        .map(|c| c.as_ref().to_vec());
+    let Some(peer_cert_der) = peer_cert else {
+        logger.log("入站 TLS 未取得对端证书");
+        return;
+    };
+    if let Err(e) = verify_peer_cert_id(&peer_cert_der, &peer_id) {
+        logger.log(format!("入站 TLS 校验失败：{e}"));
+        return;
+    }
+    if let Err(e) = write_line(&mut tls, &identity_full_packet(&shared_identity)) {
+        logger.log(format!("入站连接发送加密 identity 失败：{e}"));
+        return;
+    }
+    let encrypted = match read_tls_line(&mut tls, Duration::from_secs(5)) {
+        Ok(l) => l,
+        Err(e) => {
+            logger.log(format!("入站连接读取加密 identity 失败：{e}"));
+            return;
+        }
+    };
+    match parse_identity_body(&encrypted) {
+        Ok((id, full_body)) => {
+            if id != peer_id {
+                logger.log("入站加密 identity 的 deviceId 与明文不一致，断开");
+                return;
+            }
+            let mut st = shared.lock().unwrap();
+            update_peer_identity(&mut st, &peer_id, &full_body, peer_addr.ip(), 0);
+            if let Some(peer) = st.devices.get_mut(&peer_id) {
+                peer.cert_der = Some(peer_cert_der.clone());
+            }
+            drop(st);
+        }
+        Err(e) => {
+            logger.log(format!("入站加密 identity 无效：{e}"));
+            return;
+        }
+    }
+    let _ = tls.sock.set_read_timeout(Some(Duration::from_millis(150)));
+    run_link(tls, peer_id, peer_addr.ip(), peer_cert_der, shared, logger);
+}
+
+fn connect_to_peer(
+    peer_id: String,
+    address: IpAddr,
+    port: u16,
+    shared: Arc<Mutex<Shared>>,
+    logger: Arc<Logger>,
+) {
+    let addr = SocketAddr::new(address, port);
+    let mut tcp = match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+        Ok(s) => s,
+        Err(e) => {
+            logger.log(format!("连接 {address}:{port} 失败：{e}"));
+            return;
+        }
+    };
+    let _ = tcp.set_nodelay(true);
+    let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+    let shared_identity = shared.lock().unwrap().identity.clone();
+    if let Err(e) = write_line(&mut tcp, &identity_connection_packet(&shared_identity, &peer_id)) {
+        logger.log(format!("发送明文 identity 失败：{e}"));
+        return;
+    }
+    let pinned = shared.lock().unwrap().trusted.get(&peer_id).cloned();
+    let config = make_server_config(&shared_identity.cert_der, &shared_identity.key_der, pinned);
+    let conn = match rustls::ServerConnection::new(Arc::new(config)) {
+        Ok(c) => c,
+        Err(e) => {
+            logger.log(format!("创建 TLS 服务端失败：{e}"));
+            return;
+        }
+    };
+    let mut tls = TlsServerStream::new(conn, tcp);
+    if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
+        logger.log(format!("出站 TLS 握手失败：{e}"));
+        return;
+    }
+    let peer_cert = tls
+        .conn
+        .peer_certificates()
+        .and_then(|certs| certs.first())
+        .map(|c| c.as_ref().to_vec());
+    let Some(peer_cert_der) = peer_cert else {
+        logger.log("出站 TLS 未取得对端证书");
+        return;
+    };
+    if let Err(e) = verify_peer_cert_id(&peer_cert_der, &peer_id) {
+        logger.log(format!("出站 TLS 校验失败：{e}"));
+        return;
+    }
+    if let Err(e) = write_line(&mut tls, &identity_full_packet(&shared_identity)) {
+        logger.log(format!("出站连接发送加密 identity 失败：{e}"));
+        return;
+    }
+    let encrypted = match read_tls_line(&mut tls, Duration::from_secs(5)) {
+        Ok(l) => l,
+        Err(e) => {
+            logger.log(format!("出站连接读取加密 identity 失败：{e}"));
+            return;
+        }
+    };
+    match parse_identity_body(&encrypted) {
+        Ok((id, full_body)) => {
+            if id != peer_id {
+                logger.log("出站加密 identity 的 deviceId 与明文不一致，断开");
+                return;
+            }
+            let mut st = shared.lock().unwrap();
+            update_peer_identity(&mut st, &peer_id, &full_body, address, port);
+            if let Some(peer) = st.devices.get_mut(&peer_id) {
+                peer.cert_der = Some(peer_cert_der.clone());
+            }
+            drop(st);
+        }
+        Err(e) => {
+            logger.log(format!("出站加密 identity 无效：{e}"));
+            return;
+        }
+    }
+    let _ = tls.sock.set_read_timeout(Some(Duration::from_millis(150)));
+    run_link(tls, peer_id, address, peer_cert_der, shared, logger);
+}
+
+fn spawn_connect_if_needed(
+    peer_id: String,
+    address: IpAddr,
+    port: u16,
+    shared: Arc<Mutex<Shared>>,
+    logger: Arc<Logger>,
+) {
+    {
+        let mut st = shared.lock().unwrap();
+        let now = unix_secs();
+        if let Some(peer) = st.devices.get(&peer_id) {
+            if peer.connected {
+                return;
+            }
+        }
+        if st.connecting.get(&peer_id).is_some_and(|t| now.saturating_sub(*t) < 5) {
+            return;
+        }
+        st.connecting.insert(peer_id.clone(), now);
+    }
+    let shared_thread = Arc::clone(&shared);
+    let logger_thread = Arc::clone(&logger);
+    thread::spawn(move || {
+        // 每次 UDP 广播都可能触发重连尝试，失败后 5 秒冷却，避免刷屏。
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            connect_to_peer(peer_id.clone(), address, port, Arc::clone(&shared_thread), Arc::clone(&logger_thread));
+        }));
+        if result.is_err() {
+            logger_thread.log("连接线程发生异常");
+        }
+    });
+}
+
+pub fn run_probe(mut opts: ProbeOptions) -> Result<(), String> {
+    opts.device_name = sanitize_device_name(&opts.device_name);
+    fs::create_dir_all(&opts.data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    let logger = Arc::new(Logger::new(&opts.data_dir.join("kde-probe.log")).map_err(|e| format!("打开日志失败：{e}"))?);
+    let identity = load_or_generate_identity(&opts.data_dir, &opts.device_name)?;
+
+    let tcp_listener = {
+        let mut found = None;
+        let mut last_err = None;
+        for port in MIN_TCP_PORT..=MAX_TCP_PORT {
+            match TcpListener::bind(("0.0.0.0", port)) {
+                Ok(l) => {
+                    found = Some((l, port));
+                    break;
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        found.ok_or_else(|| format!("无法在 {MIN_TCP_PORT}–{MAX_TCP_PORT} 绑定 TCP 端口：{last_err:?}"))?
+    };
+    let (tcp_listener, tcp_port) = tcp_listener;
+    let udp = UdpSocket::bind(("0.0.0.0", UDP_PORT))
+        .map_err(|e| format!("绑定 UDP {UDP_PORT} 失败（是否已有 KDE Connect 在运行？）：{e}"))?;
+    udp.set_broadcast(true).map_err(|e| format!("启用 UDP 广播失败：{e}"))?;
+    udp.set_read_timeout(Some(Duration::from_millis(500)))
+        .map_err(|e| format!("设置 UDP 超时失败：{e}"))?;
+
+    let trusted = load_trusted(&opts.data_dir);
+    let shared = Arc::new(Mutex::new(Shared {
+        opts: opts.clone(),
+        identity: identity.clone(),
+        devices: HashMap::new(),
+        connections: HashMap::new(),
+        conn_seq: 0,
+        trusted,
+        pending_pair: HashMap::new(),
+        pair_requested_at: HashMap::new(),
+        connecting: HashMap::new(),
+    }));
+
+    logger.log(format!(
+        "内置 KDE Connect 探测已启动：名称=\"{}\" deviceId={}",
+        identity.device_name, identity.device_id
+    ));
+    logger.log(format!(
+        "监听 UDP {UDP_PORT}、TCP {tcp_port}；数据目录：{}",
+        opts.data_dir.display()
+    ));
+    if opts.auto_accept {
+        logger.log("自动接受配对已开启（仅用于本机测试）");
+    } else {
+        logger.log("自动接受配对未开启：手机发起配对时需在命令行输入 accept");
+    }
+    logger.log("命令：list / pair <id前缀> / accept [id前缀] / reject [id前缀] / ping <文本> / clip <文本> / send <文件路径> / quit");
+
+    // TCP 服务线程
+    {
+        let shared = Arc::clone(&shared);
+        let logger = Arc::clone(&logger);
+        thread::spawn(move || {
+            for incoming in tcp_listener.incoming() {
+                match incoming {
+                    Ok(stream) => {
+                        let Ok(addr) = stream.peer_addr() else {
+                            continue;
+                        };
+                        let shared = Arc::clone(&shared);
+                        let logger = Arc::clone(&logger);
+                        thread::spawn(move || handle_incoming_connection(stream, addr, shared, logger));
+                    }
+                    Err(e) => {
+                        logger.log(format!("TCP accept 失败：{e}"));
+                        thread::sleep(Duration::from_millis(200));
+                    }
+                }
+            }
+        });
+    }
+
+    // UDP 发现线程
+    {
+        let shared = Arc::clone(&shared);
+        let logger = Arc::clone(&logger);
+        let udp = Arc::new(udp);
+        let udp_thread = Arc::clone(&udp);
+        let identity = identity.clone();
+        thread::spawn(move || {
+            let mut last_broadcast = Instant::now() - Duration::from_secs(10);
+            let mut buf = [0u8; 8192];
+            loop {
+                if last_broadcast.elapsed() >= Duration::from_secs(3) {
+                    last_broadcast = Instant::now();
+                    let packet = identity_udp_packet(&identity, tcp_port);
+                    if let Ok(mut bytes) = serde_json::to_vec(&packet) {
+                        bytes.push(b'\n');
+                        let _ = udp_thread.send_to(&bytes, ("255.255.255.255", UDP_PORT));
+                        if let Ok(ifaces) = if_addrs::get_if_addrs() {
+                            for iface in ifaces {
+                                if let IfAddr::V4(v4) = iface.addr {
+                                    if v4.ip.is_loopback() || v4.ip.is_link_local() {
+                                        continue;
+                                    }
+                                    let bcast = v4.broadcast.unwrap_or_else(|| {
+                                        let ip = u32::from(v4.ip);
+                                        let mask = u32::from(v4.netmask);
+                                        Ipv4Addr::from(ip | !mask)
+                                    });
+                                    let _ = udp_thread.send_to(&bytes, (bcast, UDP_PORT));
+                                }
+                            }
+                        }
+                    }
+                }
+                match udp_thread.recv_from(&mut buf) {
+                    Ok((n, sender)) => {
+                        if sender.ip().is_loopback() {
+                            continue;
+                        }
+                        let Ok((peer_id, body)) = parse_identity_body(&buf[..n]) else {
+                            continue;
+                        };
+                        let own_id = shared.lock().unwrap().identity.device_id.clone();
+                        if peer_id == own_id {
+                            continue;
+                        }
+                        if validate_protocol(&body).is_err() {
+                            continue;
+                        }
+                        let peer_port = json_u64(body.get("tcpPort")).unwrap_or(0);
+                        if !(MIN_TCP_PORT as u64..=MAX_TCP_PORT as u64).contains(&peer_port) {
+                            continue;
+                        }
+                        let mut st = shared.lock().unwrap();
+                        let previously_seen = st
+                            .devices
+                            .get(&peer_id)
+                            .map(|p| unix_secs().saturating_sub(p.last_seen) <= 20)
+                            .unwrap_or(false);
+                        let already_connected = st.devices.get(&peer_id).is_some_and(|p| p.connected);
+                        update_peer_identity(&mut st, &peer_id, &body, sender.ip(), peer_port as u16);
+                        let name = st
+                            .devices
+                            .get(&peer_id)
+                            .and_then(|p| p.device_name.clone())
+                            .unwrap_or_else(|| peer_id.clone());
+                        drop(st);
+                        let _ = already_connected;
+                        if !previously_seen {
+                            logger.log(format!(
+                                "发现设备：{name}（{peer_id}，{}:{}）",
+                                sender.ip(),
+                                peer_port
+                            ));
+                        }
+                        // 回一个单播 UDP identity，帮助尚未发现本机的设备尽快响应
+                        let reply = identity_udp_packet(&identity, tcp_port);
+                        if let Ok(mut bytes) = serde_json::to_vec(&reply) {
+                            bytes.push(b'\n');
+                            let _ = udp_thread.send_to(&bytes, (sender.ip(), UDP_PORT));
+                        }
+                        spawn_connect_if_needed(peer_id, sender.ip(), peer_port as u16, Arc::clone(&shared), Arc::clone(&logger));
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(e) => {
+                        logger.log(format!("UDP 接收失败：{e}"));
+                        thread::sleep(Duration::from_millis(200));
+                    }
+                }
+            }
+        });
+    }
+
+    // 控制台命令循环
+    let stdin = io::stdin();
+    loop {
+        let mut line = String::new();
+        match stdin.read_line(&mut line) {
+            Ok(0) => {
+                logger.log("标准输入已关闭；探测程序继续运行，按 Ctrl+C 退出");
+                loop {
+                    thread::sleep(Duration::from_secs(3600));
+                }
+            }
+            Ok(_) => {
+                let cmd = line.trim();
+                if cmd.is_empty() {
+                    continue;
+                }
+                if let Err(e) = handle_command(cmd, &shared, &logger) {
+                    logger.log(format!("命令失败：{e}"));
+                }
+                if cmd == "quit" || cmd == "exit" {
+                    break;
+                }
+            }
+            Err(e) => {
+                logger.log(format!("读取标准输入失败：{e}"));
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 本地自检：生成两张自签证书，完成一次双向 TLS（含证书 pin 校验）握手并交换一行数据。
+/// CI 在 Windows runner 上运行它，确认 rustls/ring 与证书编解码在目标平台可用。
+pub fn self_test() -> Result<(), String> {
+    let dir = std::env::temp_dir().join(format!("md3-kde-selftest-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建自检目录失败：{e}"))?;
+    let a = load_or_generate_identity(&dir.join("a"), "SelfTestA")?;
+    let b = load_or_generate_identity(&dir.join("b"), "SelfTestB")?;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("自检绑定端口失败：{e}"))?;
+    let addr = listener.local_addr().map_err(|e| format!("自检读取端口失败：{e}"))?;
+    let a_server = a.clone();
+    let b_cert = b.cert_der.clone();
+    let server_thread = thread::spawn(move || -> Result<(), String> {
+        let (tcp, _) = listener.accept().map_err(|e| format!("自检 accept 失败：{e}"))?;
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+        let cfg = make_server_config(&a_server.cert_der, &a_server.key_der, Some(b_cert));
+        let conn = rustls::ServerConnection::new(Arc::new(cfg)).map_err(|e| e.to_string())?;
+        let mut tls = TlsServerStream::new(conn, tcp);
+        tls.conn.complete_io(&mut tls.sock).map_err(|e| format!("自检服务端 TLS 握手失败：{e}"))?;
+        let cert = tls
+            .conn
+            .peer_certificates()
+            .and_then(|certs| certs.first())
+            .map(|c| c.as_ref().to_vec())
+            .ok_or_else(|| "自检服务端未收到客户端证书".to_string())?;
+        let cn = certificate_common_name(&cert).ok_or_else(|| "自检服务端解析客户端 CN 失败".to_string())?;
+        if cn != b.device_id {
+            return Err(format!("自检服务端客户端 CN 不匹配：{cn} != {}", b.device_id));
+        }
+        write_line(&mut tls, &json!({"hello": "from-server"})).map_err(|e| e.to_string())?;
+        let line = read_tls_line(&mut tls, Duration::from_secs(5))?;
+        let value: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+        if value.get("hello").and_then(Value::as_str) != Some("from-client") {
+            return Err("自检服务端收到内容不匹配".to_string());
+        }
+        Ok(())
+    });
+    let tcp = TcpStream::connect(addr).map_err(|e| format!("自检连接失败：{e}"))?;
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+    let cfg = make_client_config(&b.cert_der, &b.key_der, Some(a.cert_der.clone()));
+    let server_name = rustls::pki_types::ServerName::try_from(a.device_id.clone()).map_err(|e| e.to_string())?;
+    let conn = rustls::ClientConnection::new(Arc::new(cfg), server_name).map_err(|e| e.to_string())?;
+    let mut tls = TlsClientStream::new(conn, tcp);
+    tls.conn.complete_io(&mut tls.sock).map_err(|e| format!("自检客户端 TLS 握手失败：{e}"))?;
+    let cert = tls
+        .conn
+        .peer_certificates()
+        .and_then(|certs| certs.first())
+        .map(|c| c.as_ref().to_vec())
+        .ok_or_else(|| "自检客户端未收到服务端证书".to_string())?;
+    let cn = certificate_common_name(&cert).ok_or_else(|| "自检客户端解析服务端 CN 失败".to_string())?;
+    if cn != a.device_id {
+        return Err(format!("自检客户端服务端 CN 不匹配：{cn} != {}", a.device_id));
+    }
+    write_line(&mut tls, &json!({"hello": "from-client"})).map_err(|e| e.to_string())?;
+    let line = read_tls_line(&mut tls, Duration::from_secs(5))?;
+    let value: Value = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+    if value.get("hello").and_then(Value::as_str) != Some("from-server") {
+        return Err("自检客户端收到内容不匹配".to_string());
+    }
+    let server_result = server_thread.join().map_err(|_| "自检服务端线程异常".to_string())?;
+    let _ = fs::remove_dir_all(&dir);
+    server_result?;
+    Ok(())
+}
+
+fn handle_command(cmd_line: &str, shared: &Arc<Mutex<Shared>>, logger: &Arc<Logger>) -> Result<(), String> {
+    let mut parts = cmd_line.splitn(2, char::is_whitespace);
+    let cmd = parts.next().unwrap_or("");
+    let arg = parts.next().unwrap_or("").trim();
+    match cmd {
+        "quit" | "exit" => Ok(()),
+        "help" => {
+            logger.log("命令：list / pair <id前缀> / accept [id前缀] / reject [id前缀] / ping <文本> / clip <文本> / send <文件路径> / quit");
+            Ok(())
+        }
+        "list" => {
+            let st = shared.lock().unwrap();
+            if st.devices.is_empty() {
+                logger.log("尚未发现设备。请确认手机和电脑在同一 Wi-Fi，且手机 KDE Connect 已打开。");
+                return Ok(());
+            }
+            for (id, p) in &st.devices {
+                logger.log(format!(
+                    "- {}{} name=\"{}\" type={} addr={}:{} paired={} connected={} pending={}",
+                    id.chars().take(8).collect::<String>(),
+                    if id.len() > 8 { "…" } else { "" },
+                    p.device_name.as_deref().unwrap_or("?"),
+                    p.device_type.as_deref().unwrap_or("?"),
+                    p.address,
+                    p.tcp_port,
+                    p.paired,
+                    p.connected,
+                    st.pending_pair.contains_key(id)
+                ));
+            }
+            Ok(())
+        }
+        "pair" => {
+            if arg.is_empty() {
+                return Err("用法：pair <id前缀>".to_string());
+            }
+            let st = shared.lock().unwrap();
+            let target = st
+                .devices
+                .keys()
+                .find(|id| id.starts_with(arg))
+                .cloned()
+                .ok_or_else(|| format!("找不到以 {arg} 开头的设备"))?;
+            let Some((_, tx)) = st.connections.get(&target) else {
+                return Err("设备尚未连接；等待发现/自动连接后再试".to_string());
+            };
+            let packet = json!({
+                "id": 0,
+                "type": "kdeconnect.pair",
+                "body": { "pair": true, "timestamp": unix_secs() }
+            });
+            tx.send(packet.to_string()).map_err(|_| "连接已断开".to_string())?;
+            drop(st);
+            shared.lock().unwrap().pair_requested_at.insert(target.clone(), unix_secs());
+            logger.log(format!("已向 {target} 发送配对请求，请在手机上确认"));
+            Ok(())
+        }
+        "accept" | "reject" => {
+            let mut st = shared.lock().unwrap();
+            let target = if arg.is_empty() {
+                st.pending_pair
+                    .keys()
+                    .next()
+                    .cloned()
+                    .ok_or_else(|| "没有待处理的配对请求".to_string())?
+            } else {
+                st.pending_pair
+                    .keys()
+                    .find(|id| id.starts_with(arg))
+                    .cloned()
+                    .ok_or_else(|| format!("找不到以 {arg} 开头的待处理配对请求"))?
+            };
+            let Some((_, tx)) = st.connections.get(&target).cloned() else {
+                return Err("该设备的连接已断开".to_string());
+            };
+            if cmd == "accept" {
+                let cert = st
+                    .devices
+                    .get(&target)
+                    .and_then(|p| p.cert_der.clone())
+                    .ok_or_else(|| "缺少对端证书，无法保存信任".to_string())?;
+                let packet = json!({
+                    "id": 0,
+                    "type": "kdeconnect.pair",
+                    "body": { "pair": true }
+                });
+                tx.send(packet.to_string()).map_err(|_| "连接已断开".to_string())?;
+                st.pending_pair.remove(&target);
+                save_trusted(&mut st, logger, &target, &cert);
+                logger.log(format!("已接受并保存配对：{target}"));
+            } else {
+                let packet = json!({
+                    "id": 0,
+                    "type": "kdeconnect.pair",
+                    "body": { "pair": false }
+                });
+                tx.send(packet.to_string()).map_err(|_| "连接已断开".to_string())?;
+                st.pending_pair.remove(&target);
+                logger.log(format!("已拒绝配对：{target}"));
+            }
+            Ok(())
+        }
+        "ping" => {
+            let st = shared.lock().unwrap();
+            let targets: Vec<(String, Sender<String>)> = st
+                .connections
+                .iter()
+                .map(|(id, (_, tx))| (id.clone(), tx.clone()))
+                .collect();
+            if targets.is_empty() {
+                return Err("没有已连接的设备".to_string());
+            }
+            let packet = json!({
+                "id": 0,
+                "type": "kdeconnect.ping",
+                "body": { "message": arg }
+            });
+            for (id, tx) in &targets {
+                let _ = tx.send(packet.to_string());
+                logger.log(format!("已向 {id} 发送 PING：{}", log_value_preview(arg, 80)));
+            }
+            Ok(())
+        }
+        "clip" | "clipboard" => {
+            if arg.is_empty() {
+                return Err("用法：clip <要发送的文本>".to_string());
+            }
+            let st = shared.lock().unwrap();
+            let targets: Vec<(String, Sender<String>)> = st
+                .connections
+                .iter()
+                .map(|(id, (_, tx))| (id.clone(), tx.clone()))
+                .collect();
+            if targets.is_empty() {
+                return Err("没有已连接的设备".to_string());
+            }
+            let packet = json!({
+                "id": 0,
+                "type": "kdeconnect.clipboard",
+                "body": { "content": arg }
+            });
+            for (id, tx) in &targets {
+                let _ = tx.send(packet.to_string());
+                logger.log(format!("已向 {id} 发送剪贴板：{}", log_value_preview(arg, 80)));
+            }
+            Ok(())
+        }
+        "send" => {
+            if arg.is_empty() {
+                return Err("用法：send <文件路径>".to_string());
+            }
+            start_send_file(Path::new(arg), shared, logger)
+        }
+        _ => Err(format!("未知命令：{cmd}（输入 help 查看命令）")),
+    }
+}
