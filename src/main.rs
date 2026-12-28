@@ -3332,7 +3332,7 @@ fn pump_kde_builtin_events(
                         kind: "notif".to_string(),
                         target_path: None,
                         full_text: Some(full_text),
-                        source,
+                        source: source.clone(),
                     },
                 );
             }
