@@ -28,18 +28,18 @@ export component MdExpressiveLoader inherits Rectangle {
         running: !root.loader-registered;
         triggered => {
             root.loader-registered = true;
-            LoadingShapes.set-active(root.loader-id, root.busy && root.animations-enabled);
+            LoadingShapes.set-active(root.loader-id, root.busy, root.animations-enabled);
         }
     }
 
     changed busy => {
         if (root.loader-registered) {
-            LoadingShapes.set-active(root.loader-id, root.busy && root.animations-enabled);
+            LoadingShapes.set-active(root.loader-id, root.busy, root.animations-enabled);
         }
     }
     changed animations-enabled => {
         if (root.loader-registered) {
-            LoadingShapes.set-active(root.loader-id, root.busy && root.animations-enabled);
+            LoadingShapes.set-active(root.loader-id, root.busy, root.animations-enabled);
         }
     }
 

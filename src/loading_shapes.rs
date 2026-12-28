@@ -36,6 +36,7 @@ struct LoaderState {
     morph_angle: f64,
     global_angle: f64,
     active: bool,
+    animate: bool,
 }
 
 impl LoaderState {
@@ -48,6 +49,7 @@ impl LoaderState {
             morph_angle: 0.0,
             global_angle: 0.0,
             active: false,
+            animate: false,
         }
     }
 
@@ -181,28 +183,31 @@ impl LoaderHost {
         );
     }
 
-    fn set_active(self: &Rc<Self>, id: i32, active: bool) {
+    fn set_active(self: &Rc<Self>, id: i32, active: bool, animate: bool) {
         if id < 0 {
             return;
         }
         let id = id as usize;
-        let any_active;
+        let any_animating;
         {
             let mut inner = self.inner.borrow_mut();
             inner.ensure_row(id);
             let became_active = active && !inner.loaders[id].active;
             inner.loaders[id].active = active;
+            inner.loaders[id].animate = active && animate;
             if became_active {
-                // Fresh animation starts from the canonical Cookie9Sided state.
+                // Fresh animation starts from the canonical Cookie9Sided state; even with
+                // animations disabled, the static official shape is rendered immediately.
                 inner.loaders[id] = LoaderState {
-                    active: true,
+                    active,
+                    animate: active && animate,
                     ..LoaderState::new()
                 };
                 inner.write_path(id);
             }
-            any_active = inner.loaders.iter().any(|l| l.active);
+            any_animating = inner.loaders.iter().any(|l| l.active && l.animate);
         }
-        if any_active {
+        if any_animating {
             self.start();
         } else {
             self.running.set(false);
@@ -212,7 +217,7 @@ impl LoaderHost {
 
     fn tick(&self) {
         let now = Instant::now();
-        let any_active;
+        let any_animating;
         {
             let mut inner = self.inner.borrow_mut();
             let dt = now
@@ -221,15 +226,15 @@ impl LoaderHost {
                 .clamp(0.001, 0.050);
             inner.last_tick = now;
             for id in 0..inner.loaders.len() {
-                if !inner.loaders[id].active {
+                if !inner.loaders[id].active || !inner.loaders[id].animate {
                     continue;
                 }
                 inner.loaders[id].advance(dt);
                 inner.write_path(id);
             }
-            any_active = inner.loaders.iter().any(|l| l.active);
+            any_animating = inner.loaders.iter().any(|l| l.active && l.animate);
         }
-        if !any_active {
+        if !any_animating {
             self.running.set(false);
             self.timer.stop();
         }
@@ -241,7 +246,7 @@ pub fn install_settings(window: &settings_ui::SettingsWindow) {
     let bus = window.global::<settings_ui::LoadingShapes>();
     bus.set_commands(ModelRc::from(host.inner.borrow().model.clone()));
     let h = Rc::clone(&host);
-    bus.on_set_active(move |id, active| h.set_active(id, active));
+    bus.on_set_active(move |id, active, animate| h.set_active(id, active, animate));
 }
 
 pub fn install_toast(window: &toast_ui::ToastStackWindow) {
@@ -249,5 +254,5 @@ pub fn install_toast(window: &toast_ui::ToastStackWindow) {
     let bus = window.global::<toast_ui::LoadingShapes>();
     bus.set_commands(ModelRc::from(host.inner.borrow().model.clone()));
     let h = Rc::clone(&host);
-    bus.on_set_active(move |id, active| h.set_active(id, active));
+    bus.on_set_active(move |id, active, animate| h.set_active(id, active, animate));
 }
