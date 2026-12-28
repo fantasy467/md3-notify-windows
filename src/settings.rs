@@ -1,4 +1,4 @@
-//! 6 标签页 MD3 设置窗口的配置 ↔ Slint 字段映射。
+//! 9 页面 MD3 设置窗口的配置 ↔ Slint 字段映射。
 //! 窗口本身只在点击托盘「设置」时由 `main.rs` 按需创建，本模块不持有任何 UI 实例。
 
 use crate::config::{AppConfig, SourceNotifyRule};
