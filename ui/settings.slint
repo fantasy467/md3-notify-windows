@@ -3556,6 +3556,7 @@ export component SettingsWindow inherits Window {
                                 title: "极速双向同步预设";
                                 subtitle: "fsWatcherEnabled · fsWatcherDelayS=1 · ignoreDelete=false · 无文件版本控制";
                                 checked <=> root.syncthing-folder-fast-preset;
+                                toggled(v) => { if (v) { root.syncthing-folder-ignore-delete = false; } }
                             }
                             SwitchCell {
                                 title: "忽略删除（ignoreDelete）";

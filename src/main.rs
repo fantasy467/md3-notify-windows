@@ -6081,6 +6081,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
                 match action.kind.as_str() {
+                    "link" => {
+                        let url = action
+                            .target_path
+                            .as_deref()
+                            .or(action.full_text.as_deref())
+                            .unwrap_or("")
+                            .trim();
+                        if url.is_empty() || !open_path_with_default(url) {
+                            poll_toasts.show_toned(
+                                "打开链接失败",
+                                "无法调用系统默认浏览器打开该链接",
+                                "error",
+                                2800,
+                                2,
+                            );
+                        }
+                    }
                     "folder" => {
                         let open_direct = poll_cfg
                             .borrow()

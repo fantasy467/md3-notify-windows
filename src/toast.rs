@@ -125,6 +125,7 @@ struct ToastItem {
     initialized: bool,
     action_requested: bool,
     dismiss_requested: bool,
+    button_action: Option<usize>,
 }
 
 struct ToastRuntime {
@@ -460,6 +461,7 @@ impl ToastManager {
             initialized: false,
             action_requested: false,
             dismiss_requested: false,
+            button_action: None,
         });
 
         // 超过最大可见数：让最旧的普通卡片进入退场（保留退出动画，不瞬间消失）
@@ -717,17 +719,7 @@ fn create_runtime(
                 else {
                     return;
                 };
-                let which = which.max(0) as usize;
-                let mut payload = st.items[idx].payload.clone();
-                payload.action_index = Some(which);
-                if !payload.kind.is_empty() {
-                    st.actions.push(payload);
-                }
-                // 动作按钮点击后卡片退场；回复按钮保留卡片，等发送成功或手机撤回通知
-                if which != 2 {
-                    begin_exit(&mut st.items[idx]);
-                    write_slot_full(&st, idx);
-                }
+                st.items[idx].button_action = Some(which.max(0) as usize);
             }
         });
     }
@@ -1409,6 +1401,18 @@ fn house_tick(
             begin_exit(&mut st.items[idx]);
             write_slot_full(&st, idx);
             started_exit = true;
+        } else if let Some(which) = st.items[idx].button_action.take() {
+            let mut payload = st.items[idx].payload.clone();
+            payload.action_index = Some(which);
+            if !payload.kind.is_empty() {
+                st.actions.push(payload);
+            }
+            // 动作按钮点击后卡片退场；回复按钮保留卡片，等发送成功或手机撤回通知
+            if which != 2 {
+                begin_exit(&mut st.items[idx]);
+                write_slot_full(&st, idx);
+                started_exit = true;
+            }
         } else if st.items[idx].dismiss_requested {
             st.items[idx].dismiss_requested = false;
             begin_exit(&mut st.items[idx]);

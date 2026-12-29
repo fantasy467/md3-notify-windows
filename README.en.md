@@ -28,7 +28,7 @@ If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross
 
 The traditional setup means installing **official KDE Connect desktop + SyncTrayzor (Syncthing wrapper) + scrcpy** separately, plus MD3 Notify: four apps, three tray/auto-start apps and a pile of background processes. Starting with 2.10.0, the Full installer takes over all of them:
 
-| Item | Traditional separate setup | MD3 Notify 2.10.0 Full | Saved |
+| Item | Traditional separate setup | MD3 Notify 2.11.0 Full | Saved |
 | --- | --- | --- | --- |
 | Download / installer size | KDE Connect 97.9 MB + SyncTrayzor 92.6 MB + scrcpy 11.6 MB + MD3 Notify Slim 10.6 MB ≈ 212.7 MB | Single Full installer **30.05 MB** | **~182 MB download** |
 | Actual disk usage | KDE Connect unpacked ~566 MB + SyncTrayzor extracted ~227 MB + scrcpy 26 MB + MD3 Notify 24 MB ≈ 843 MB | MD3 Notify 24 MB + bundled syncthing.exe 35 MB + scrcpy 26 MB ≈ 86 MB (built-in KDE adds no files) | **~750 MB disk** |
@@ -45,12 +45,12 @@ The traditional setup means installing **official KDE Connect desktop + SyncTray
 
 ## Download and install (Full vs Slim)
 
-Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.10.0`**).
+Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.11.0`**).
 
 | Edition | Installer | Who is it for? |
 | --- | --- | --- |
-| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.10.0.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box, while phone notifications / clipboard / file transfer use the built-in Rust KDE Connect enabled in Settings (no official desktop app required) |
-| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.10.0.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing / KDE Connect installed |
+| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.11.0.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box, while phone notifications / clipboard / file transfer use the built-in Rust KDE Connect enabled in Settings (no official desktop app required) |
+| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.11.0.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing / KDE Connect installed |
 
 * **No administrator rights needed**: installs to `%LOCALAPPDATA%\MD3Notify` by default and adds Explorer's right-click **Send to → Send to phone** entry.
 * **Painless upgrades and switching**: both editions share the same directory; overwriting or switching editions automatically closes the old process and **fully preserves configuration and history** (switching from Full to Slim automatically removes the bundled third-party tools).
@@ -67,7 +67,8 @@ Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to d
 * **Clicking a phone notification card connects the whole flow**:
   * If **mirroring is not running yet** → **automatically launches `scrcpy` and opens phone mirroring**;
   * If **mirroring is already running (even hidden in the background)** → **brings the mirroring window back and pins it to the top**!
-  * See an important message while at the PC, click the notification and reply directly with your keyboard and mouse.
+  * See an important message while at the PC, click the notification and reply directly with your keyboard and mouse; the card also shows the phone notification's own **action buttons** (up to two) and a **Reply** button that opens a quick reply window (Ctrl+Enter to send).
+* **Notification cancel & phone shares**: clearing a notification on the phone withdraws its card on the PC; text or links shared from the phone pop up as cards — click text to copy, click a link to open it in the default browser.
 
 ### 2. One-click mirroring control from the bottom-right tray (tri-color icon + full scrcpy settings)
 
@@ -87,17 +88,17 @@ Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to d
 
 * **PC → phone**: no need to open LocalSend and wait for device discovery! Right-click any file in Explorer → **Send to → Send to phone**:
   * **A persistent MD3E morphing loading card appears instantly at 0ms** (showing file name and size); submission runs silently and asynchronously in the background, with zero console windows and no spinning cursor;
-  * When submission completes, **the same card changes in place to a green success or red error message** (the exact transfer percentage is visible in the phone's notification shade).
+  * While sending, the card title updates in place with a live percentage (about every 2 seconds); on completion **the same card changes in place to a green success or red error message**.
 * **Phone → PC**: in the phone gallery, file manager or any app, tap **Share → KDE Connect → send to PC**, and the file arrives on the PC just as quickly.
-* The settings page detects paired online devices automatically and supports the Microsoft Store version of KDE Connect.
+* The built-in KDE page supports **accepting/rejecting pairing requests, paired-device management (send target, unpair), manual IP probe, device name, receive folder, restart, log and receive-folder shortcuts**; the external Microsoft Store KDE Connect fallback (`kdeconnect-cli`) stays collapsed under Advanced/fallback.
 
 ### 4. Two-way Syncthing folder sync (custom directories, no SyncTrayzor)
 
-* **Built-in Syncthing management page** talks directly to the local REST API (reads the API Key from `config.xml` automatically, no browser needed), fully replacing the old, bloated SyncTrayzor wrapper.
+* **Built-in Syncthing management page** talks directly to the local REST API (reads the API Key from `config.xml` automatically, no browser needed), fully replacing the old, bloated SyncTrayzor wrapper; the local Device ID has a **QR code** button so the Syncthing app can scan it to add the PC.
 * **Custom folders and paths**: add as many folders as you like, each with **a freely chosen name and local PC save path** (for example, sync **Phone Screenshots** to `E:\Screenshots` and **Phone Screen Recordings** to a folder on another drive); supports one-click rescan, pause/resume, edit, remove (removes from the configuration only, **never deletes files from disk**) and one-click acceptance of share requests from the phone.
 * **Two-way sync and fast default preset**: new or accepted folders use the **Fast two-way sync** preset by default (send & receive, `Fs Watcher Delay = 1s`, no versioning) — additions, edits and deletions on either side sync within seconds:
   * **Deleting files while offline or shut down is fine**: after reconnecting, earlier deletion markers are recognized and synced, so deleted files are **not** pulled back;
-  * **If you want “delete on PC → delete on phone, delete on phone → keep on PC”**: keep **Send & Receive** on both sides and simply enable **`Ignore Delete`** in **advanced settings on the PC side**.
+  * **If you want “delete on PC → delete on phone, delete on phone → keep on PC”**: keep **Send & Receive** on both sides and turn on **Ignore Delete (ignoreDelete)** while editing the folder on the PC (the fast preset turns it off).
 
 ### 5. Themed MD3E notifications, clipboard / TXT editing and desktop widgets
 
