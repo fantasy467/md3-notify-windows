@@ -24,6 +24,25 @@
 
 ---
 
+## 省了什么？一个 MD3 Notify 替代三个桌面软件
+
+传统装法要分别装 **官方 KDE Connect 桌面端 + SyncTrayzor（Syncthing 外壳）+ scrcpy**，再装 MD3 Notify：4 套程序、3 个托盘/自启软件、一堆常驻进程。2.9.0 起完整版一个安装包全接管：
+
+| 对比项 | 传统分开装 | MD3 Notify 2.9.0 完整版 | 省掉 |
+| --- | --- | --- | --- |
+| 安装包下载 | KDE Connect 97.9 MB + SyncTrayzor 92.6 MB + scrcpy 11.6 MB + MD3 Notify 精简版 10.6 MB ≈ 212.7 MB | 单个完整版 **30.05 MB** | **约 182 MB 下载** |
+| 实际磁盘占用 | KDE Connect 解包约 566 MB + SyncTrayzor 解压约 227 MB + scrcpy 26 MB + MD3 Notify 24 MB ≈ 843 MB | MD3 Notify 24 MB + 内置 syncthing.exe 35 MB + scrcpy 26 MB ≈ 86 MB（内置 KDE 无额外文件） | **约 750 MB 磁盘** |
+| 自启 / 托盘软件 | 官方 KDE Connect + SyncTrayzor + MD3 Notify = 3 个 | 只有 MD3 Notify 1 个 | **少 2 个自启软件、2 个托盘图标** |
+| 常驻进程 | 官方 KDE Connect 3 个（kdeconnectd / kdeconnect-indicator / dbus-daemon）+ SyncTrayzor 及其运行时 + MD3 Notify | 内置 KDE 直接跑在 MD3 Notify 进程里，**0 个额外 KDE 进程**；Syncthing 只在需要时由 MD3 Notify 拉起 1 个 syncthing.exe | **少 3 个 KDE 常驻进程和整套 SyncTrayzor** |
+
+- **用 Rust 重写了 KDE Connect 桌面端**：协议、配对、TLS、通知/剪贴板/文件互传全部原生实现，不再附带 97.9 MB 官方离线安装包，也不用安装占约 566 MB 的 Qt / KDE / DBus 桌面套件；设置页点一下开启即可，常驻进程和自启项都增加 0。
+- **内置 Syncthing 管理**：不用再装 SyncTrayzor（便携包 92.6 MB、解压约 227 MB）；只保留必需的 `syncthing.exe`（35 MB，已打进 30 MB 完整版安装包），由 MD3 Notify 直接调 REST API 管理，少下载 92.6 MB、少占约 190 MB 磁盘、少一个托盘自启软件。
+- **完整版一次打包 scrcpy + Syncthing + 内置 KDE**：不用分别下载、解压、填路径；scrcpy 和 Syncthing 只在用的时候启动，精简版更是只有 **10.6 MB**。
+- **没有浏览器内核和重型外壳**：纯 Rust + Slint，无 WebView2 / Electron / Tauri / Qt / .NET，主程序 exe 约 24 MB，免管理员安装，覆盖升级保留配置。
+- **顺带省掉的小工具**：TXT 查看/编辑可直接设为系统默认、剪贴板编辑、定时关机胶囊都内置；Sunshine 只做按需启动，不常驻、不自启。
+
+---
+
 ## 下载与安装（完整版 vs 精简版）
 
 前往 [Releases](https://github.com/fantasy467/md3-notify-windows/releases) 下载最新安装包（当前最新：**`v2.9.0`**）。

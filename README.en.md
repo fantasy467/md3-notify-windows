@@ -24,6 +24,25 @@ If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross
 
 ---
 
+## What does it save? One MD3 Notify replaces three desktop apps
+
+The traditional setup means installing **official KDE Connect desktop + SyncTrayzor (Syncthing wrapper) + scrcpy** separately, plus MD3 Notify: four apps, three tray/auto-start apps and a pile of background processes. Starting with 2.9.0, the Full installer takes over all of them:
+
+| Item | Traditional separate setup | MD3 Notify 2.9.0 Full | Saved |
+| --- | --- | --- | --- |
+| Download / installer size | KDE Connect 97.9 MB + SyncTrayzor 92.6 MB + scrcpy 11.6 MB + MD3 Notify Slim 10.6 MB ≈ 212.7 MB | Single Full installer **30.05 MB** | **~182 MB download** |
+| Actual disk usage | KDE Connect unpacked ~566 MB + SyncTrayzor extracted ~227 MB + scrcpy 26 MB + MD3 Notify 24 MB ≈ 843 MB | MD3 Notify 24 MB + bundled syncthing.exe 35 MB + scrcpy 26 MB ≈ 86 MB (built-in KDE adds no files) | **~750 MB disk** |
+| Auto-start / tray apps | Official KDE Connect + SyncTrayzor + MD3 Notify = 3 | Only MD3 Notify = 1 | **2 fewer auto-start apps and 2 fewer tray icons** |
+| Background processes | Official KDE Connect 3 processes (kdeconnectd / kdeconnect-indicator / dbus-daemon) + SyncTrayzor and its runtime + MD3 Notify | Built-in KDE runs inside the MD3 Notify process — **0 extra KDE processes**; Syncthing is launched on demand as a single syncthing.exe | **3 fewer KDE background processes and no SyncTrayzor at all** |
+
+- **KDE Connect desktop rewritten in Rust**: protocol, pairing, TLS, notifications, clipboard and file transfer are all native. No 97.9 MB official offline installer and no ~566 MB Qt / KDE / DBus desktop stack; just flip one switch in Settings, with 0 extra processes and 0 extra auto-start entries.
+- **Built-in Syncthing management**: no SyncTrayzor (92.6 MB portable package, ~227 MB extracted). Only the required `syncthing.exe` (35 MB) is bundled inside the 30 MB Full installer and managed directly over the Syncthing REST API — saving 92.6 MB download, ~190 MB disk and one tray auto-start app.
+- **scrcpy + Syncthing + built-in KDE in one Full installer**: no separate downloads, extraction or path setup; scrcpy and Syncthing only run when used, and the Slim installer is just **10.6 MB**.
+- **No browser engine or heavy shell**: pure Rust + Slint — no WebView2 / Electron / Tauri / Qt / .NET; main exe ~24 MB, no admin rights, upgrades keep your config.
+- **Small extras included**: a TXT viewer/editor that can be set as the Windows default, clipboard editor and shutdown timer capsule are all built in; Sunshine is started on demand only — never resident or auto-started.
+
+---
+
 ## Download and install (Full vs Slim)
 
 Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.9.0`**).
