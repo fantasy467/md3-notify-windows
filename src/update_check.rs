@@ -224,7 +224,7 @@ fn fetch_latest_release_json() -> Result<String, String> {
                     if WinHttpQueryHeaders(
                         request,
                         WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        PCWSTR(1 as *const u16),
+                        PCWSTR::null(),
                         Some(&mut status as *mut u32 as *mut c_void),
                         &mut status_len,
                         std::ptr::null_mut(),
