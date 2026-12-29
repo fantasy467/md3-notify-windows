@@ -24,6 +24,7 @@ mod theme;
 mod theme_presets;
 mod toast;
 mod tray;
+mod update_check;
 
 use clipboard_watch::ClipboardWatchHandle;
 use config::AppConfig;
@@ -543,6 +544,8 @@ struct SettingsAuxState {
     adb_loading: bool,
     adb_rx: Option<Receiver<(u64, Result<Vec<AdbDevice>, String>)>>,
     adb_devices: Vec<AdbDevice>,
+    update_checking: bool,
+    update_rx: Option<Receiver<Result<update_check::CheckOutcome, String>>>,
 }
 
 fn reset_kde_state(state: &Rc<RefCell<KdeDeviceState>>) {
@@ -2226,6 +2229,41 @@ fn trigger_adb_refresh(win: &SettingsWindow, aux: &Rc<RefCell<SettingsAuxState>>
     let _ = generation;
 }
 
+/// 关于页「检查更新」：后台线程通过 WinHTTP 请求 GitHub Releases latest，
+/// 结果由设置页轮询定时器消费并更新 UI。
+fn trigger_update_check(win: &SettingsWindow, aux: &Rc<RefCell<SettingsAuxState>>) {
+    {
+        let mut st = aux.borrow_mut();
+        if st.update_checking {
+            return;
+        }
+        st.update_checking = true;
+        let (tx, rx) = mpsc::channel::<Result<update_check::CheckOutcome, String>>();
+        st.update_rx = Some(rx);
+        drop(st);
+        let spawn = std::thread::Builder::new()
+            .name("update-check".to_string())
+            .spawn(move || {
+                let result = update_check::check_for_update(env!("CARGO_PKG_VERSION"));
+                let _ = tx.send(result);
+            });
+        if spawn.is_err() {
+            let mut st = aux.borrow_mut();
+            st.update_checking = false;
+            st.update_rx = None;
+            drop(st);
+            win.set_update_checking(false);
+            win.set_update_available(false);
+            win.set_update_status(SharedString::from("检查更新失败：无法启动检查线程"));
+            return;
+        }
+    }
+    win.set_update_checking(true);
+    win.set_update_available(false);
+    win.set_update_status(SharedString::from("正在检查更新…"));
+    win.set_update_release_url(SharedString::from(""));
+}
+
 /// 按需创建设置窗口（仅点击托盘「设置」时调用）；关闭后由 poll_timer 释放引用。
 #[allow(clippy::too_many_arguments)]
 fn open_settings_window(
@@ -2319,7 +2357,21 @@ fn open_settings_window(
         base_dir,
     );
     trigger_adb_refresh(&window, aux);
+    window.set_update_checking(false);
+    window.set_update_available(false);
+    window.set_update_status(SharedString::from("点「检查更新」获取最新版本"));
+    window.set_update_release_url(SharedString::from(""));
 
+    // 关于页：后台检查更新
+    {
+        let update_aux = Rc::clone(aux);
+        let update_weak = window.as_weak();
+        window.on_check_update(move || {
+            if let Some(win) = update_weak.upgrade() {
+                trigger_update_check(&win, &update_aux);
+            }
+        });
+    }
     // 关于页：打开外部项目/开源引用链接（仅允许 https）
     {
         let toasts = Rc::clone(toasts);
@@ -2356,7 +2408,7 @@ fn open_settings_window(
                     return;
                 }
             }
-            let url = "https://github.com/fantasy467/md3-notify-windows/blob/feat/rust-rewrite/THIRD_PARTY_NOTICES.md";
+            let url = "https://github.com/fantasy467/md3-notify-windows/blob/main/THIRD_PARTY_NOTICES.md";
             if let Err(err) = sunshine::open_url(url) {
                 toasts.show_toned("打开许可声明失败", &format!("无法打开 {url}：{err}"), "error", 3600, 2);
             }
@@ -5676,6 +5728,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     win.set_adb_device_index(-1);
                                     win.set_adb_device_count(0);
                                     win.set_adb_status(SharedString::from(err));
+                                }
+                            }
+                        }
+                    }
+                }
+                // 0.26 关于页：检查更新结果轮询
+                {
+                    let incoming = {
+                        let aux = poll_settings_aux.borrow();
+                        match aux.update_rx.as_ref().map(|rx| rx.try_recv()) {
+                            Some(Ok(result)) => Some(result),
+                            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                                Some(Err("检查更新线程意外中断".to_string()))
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(result) = incoming {
+                        let mut aux = poll_settings_aux.borrow_mut();
+                        aux.update_rx = None;
+                        aux.update_checking = false;
+                        drop(aux);
+                        if let Some(win) = poll_settings_window.borrow().as_ref() {
+                            win.set_update_checking(false);
+                            match result {
+                                Ok(update_check::CheckOutcome::UpToDate { current, latest }) => {
+                                    win.set_update_available(false);
+                                    win.set_update_release_url(SharedString::from(""));
+                                    let text = if current == latest {
+                                        format!("当前已是最新版本（v{current}）")
+                                    } else {
+                                        format!(
+                                            "当前已是最新版本（当前 v{current}，最新 v{latest}）"
+                                        )
+                                    };
+                                    win.set_update_status(SharedString::from(text));
+                                }
+                                Ok(update_check::CheckOutcome::UpdateAvailable(release)) => {
+                                    let tag = format!("v{}", release.version);
+                                    win.set_update_available(true);
+                                    win.set_update_release_url(SharedString::from(release.html_url));
+                                    win.set_update_status(SharedString::from(format!(
+                                        "发现新版本 {tag}，点击右侧「前往下载」"
+                                    )));
+                                }
+                                Err(err) => {
+                                    win.set_update_available(false);
+                                    win.set_update_release_url(SharedString::from(""));
+                                    win.set_update_status(SharedString::from(format!(
+                                        "检查更新失败：{err}"
+                                    )));
                                 }
                             }
                         }

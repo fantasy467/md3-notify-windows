@@ -1458,6 +1458,11 @@ export component SettingsWindow inherits Window {
     // ── 当前标签页（0..6 设置页；7 关于软件；8 赞赏支持）───────────────────────
     in-out property <int> current-tab: 0;
     in property <string> app-version: "v2.7.3";
+    // ── 关于页：检查更新状态 ──────────────────────────────────────────────
+    in property <string> update-status: "点「检查更新」获取最新版本";
+    in property <string> update-release-url: "";
+    in property <bool> update-checking: false;
+    in property <bool> update-available: false;
 
     // ── 投屏 ───────────────────────────────────────────────────────────────
     in-out property <string> primary-serial: "";
@@ -1769,6 +1774,7 @@ export component SettingsWindow inherits Window {
     callback syncthing-pending-folder-ignore(int);
     callback open-url(string);
     callback open-third-party-notices();
+    callback check-update();
 
     private property <[string]> render-driver-options: [
         "默认（自动）", "Direct3D (direct3d)", "Direct3D 11 (direct3d11)", "Direct3D 12 (direct3d12)",
@@ -3828,12 +3834,36 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                             ActionRow {
+                                title: "检查更新";
+                                subtitle: root.update-status;
+                                if root.update-available : SmallBtn {
+                                    width: 82px;
+                                    label: "前往下载";
+                                    clicked => { root.open-url(root.update-release-url); }
+                                }
+                                if !root.update-available : SmallBtn {
+                                    width: 82px;
+                                    label: root.update-checking ? "检查中…" : "检查更新";
+                                    enabled: !root.update-checking;
+                                    clicked => { root.check-update(); }
+                                }
+                            }
+                            ActionRow {
                                 title: "开源许可";
                                 subtitle: "本软件以 MIT License 开源；第三方组件许可见完整声明";
                                 SmallBtn {
                                     width: 82px;
                                     label: "查看声明";
                                     clicked => { root.open-third-party-notices(); }
+                                }
+                            }
+                            ActionRow {
+                                title: "GitHub Releases";
+                                subtitle: "查看历史版本与完整更新日志";
+                                SmallBtn {
+                                    width: 112px;
+                                    label: "打开 Releases";
+                                    clicked => { root.open-url("https://github.com/fantasy467/md3-notify-windows/releases"); }
                                 }
                             }
                             ActionRow {
