@@ -4,7 +4,7 @@
 //! - 所有函数均为同步阻塞函数，调用方必须放到后台线程，禁止在 UI 线程执行；
 //! - 不在日志或错误信息中输出 API Key。
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -61,6 +61,8 @@ pub struct SyncthingFolderInfo {
     pub devices_label: String,
     pub device_ids: Vec<String>,
     pub preset_ok: bool,
+    /// 文件夹配置里的 `ignoreDelete`：开启后忽略其他端的删除操作
+    pub ignore_delete: bool,
     /// `/rest/db/status` 的 `error` 简短原因（仅异常态非空）
     pub error_detail: String,
     /// 错误原因包含 folder marker missing，或本地 `.stfolder` 缺失：可一键恢复标记
@@ -126,22 +128,43 @@ pub struct SyncthingFolderDraft {
     pub folder_type: String,
     pub device_ids: Vec<String>,
     pub fast_preset: bool,
+    pub ignore_delete: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum SyncthingCommand {
     ScanFolder(String),
-    SetFolderPaused { id: String, paused: bool },
+    SetFolderPaused {
+        id: String,
+        paused: bool,
+    },
     RemoveFolder(String),
     SaveFolder(SyncthingFolderDraft),
     ApplyFastPreset(String),
-    AddDevice { device_id: String, name: String },
+    AddDevice {
+        device_id: String,
+        name: String,
+    },
     RemoveDevice(String),
-    AcceptPendingDevice { device_id: String, name: String, address: String },
+    AcceptPendingDevice {
+        device_id: String,
+        name: String,
+        address: String,
+    },
     IgnorePendingDevice(String),
-    AcceptPendingFolder { device_id: String, folder_id: String, label: String, path: String },
-    IgnorePendingFolder { device_id: String, folder_id: String },
-    RecoverFolderMarker { id: String },
+    AcceptPendingFolder {
+        device_id: String,
+        folder_id: String,
+        label: String,
+        path: String,
+    },
+    IgnorePendingFolder {
+        device_id: String,
+        folder_id: String,
+    },
+    RecoverFolderMarker {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -195,14 +218,22 @@ pub fn locate_config_xml(input: &SyncthingEndpointInput) -> Option<PathBuf> {
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(&local_appdata).join("Syncthing").join("config.xml"));
+        candidates.push(
+            PathBuf::from(&local_appdata)
+                .join("Syncthing")
+                .join("config.xml"),
+        );
     }
     candidates.push(input.base_dir.join("config.xml"));
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let root = PathBuf::from(appdata);
         candidates.push(root.join("Syncthing").join("config.xml"));
         candidates.push(root.join("SyncTrayzor").join("config").join("config.xml"));
-        candidates.push(root.join("SyncTrayzor").join("syncthing-config").join("config.xml"));
+        candidates.push(
+            root.join("SyncTrayzor")
+                .join("syncthing-config")
+                .join("config.xml"),
+        );
         candidates.push(root.join("SyncTrayzor").join("config.xml"));
     }
     candidates.into_iter().find(|p| p.is_file())
@@ -336,7 +367,9 @@ struct ParsedUrl {
 
 fn parse_http_url(url: &str) -> Result<ParsedUrl, ApiError> {
     let rest = url.strip_prefix("http://").ok_or_else(|| {
-        ApiError::Invalid("Syncthing Web 地址目前仅支持 http://（例如 http://127.0.0.1:8384）".to_string())
+        ApiError::Invalid(
+            "Syncthing Web 地址目前仅支持 http://（例如 http://127.0.0.1:8384）".to_string(),
+        )
     })?;
     let (host_port, base_path) = match rest.find('/') {
         Some(idx) => (&rest[..idx], rest[idx..].trim_end_matches('/').to_string()),
@@ -344,7 +377,9 @@ fn parse_http_url(url: &str) -> Result<ParsedUrl, ApiError> {
     };
     let host_port = host_port.rsplit('@').next().unwrap_or(host_port).trim();
     if host_port.is_empty() {
-        return Err(ApiError::Invalid("Syncthing Web 地址缺少主机名".to_string()));
+        return Err(ApiError::Invalid(
+            "Syncthing Web 地址缺少主机名".to_string(),
+        ));
     }
     let (host, port) = if let Some(inner) = host_port.strip_prefix('[') {
         if let Some(end) = inner.find(']') {
@@ -402,7 +437,9 @@ fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, ApiError> {
         let size_line = String::from_utf8_lossy(&data[..pos]);
         let size_hex = size_line.split(';').next().unwrap_or("").trim();
         let Ok(size) = usize::from_str_radix(size_hex, 16) else {
-            return Err(ApiError::Invalid("Syncthing 响应 chunked 格式无效".to_string()));
+            return Err(ApiError::Invalid(
+                "Syncthing 响应 chunked 格式无效".to_string(),
+            ));
         };
         data = &data[pos + 2..];
         if size == 0 {
@@ -606,10 +643,7 @@ fn folder_type_label(raw: &str) -> (String, i32) {
         "sendreceive" => ("发送与接收".to_string(), 0),
         "sendonly" => ("仅发送".to_string(), 1),
         "receiveonly" => ("仅接收".to_string(), 2),
-        "receiveencrypted" => (
-            "仅接收（加密）".to_string(),
-            2,
-        ),
+        "receiveencrypted" => ("仅接收（加密）".to_string(), 2),
         other => (other.to_string(), 0),
     }
 }
@@ -627,9 +661,18 @@ pub fn folder_type_str(code: i32) -> &'static str {
 }
 
 fn folder_has_fast_preset(value: &Value) -> bool {
-    let watcher = value.get("fsWatcherEnabled").and_then(Value::as_bool).unwrap_or(false);
-    let delay = value.get("fsWatcherDelayS").and_then(Value::as_u64).unwrap_or(10);
-    let ignore_delete = value.get("ignoreDelete").and_then(Value::as_bool).unwrap_or(false);
+    let watcher = value
+        .get("fsWatcherEnabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let delay = value
+        .get("fsWatcherDelayS")
+        .and_then(Value::as_u64)
+        .unwrap_or(10);
+    let ignore_delete = value
+        .get("ignoreDelete")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let versioning = value
         .get("versioning")
         .and_then(|v| v.get("type"))
@@ -685,10 +728,20 @@ fn default_pending_path(folder_id: &str) -> String {
         .unwrap_or_else(|| PathBuf::from("."));
     let safe_id: String = folder_id
         .chars()
-        .map(|c| if std::path::is_separator(c) || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .map(|c| {
+            if std::path::is_separator(c) || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     base.join("Syncthing")
-        .join(if safe_id.trim().is_empty() { "folder" } else { safe_id.trim() })
+        .join(if safe_id.trim().is_empty() {
+            "folder"
+        } else {
+            safe_id.trim()
+        })
         .to_string_lossy()
         .to_string()
 }
@@ -711,7 +764,11 @@ fn parse_pending_devices(value: &Value) -> Vec<SyncthingPendingDevice> {
             .unwrap_or("")
             .trim()
             .to_string();
-        let time = item.get("time").and_then(Value::as_str).unwrap_or("").to_string();
+        let time = item
+            .get("time")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         out.push(SyncthingPendingDevice {
             device_id: device_id.clone(),
             name: if name.is_empty() {
@@ -814,7 +871,8 @@ fn short_status_error(raw: &str) -> String {
 fn should_offer_marker_recovery(error_text: &str, folder_path: &str) -> bool {
     let lower = error_text.to_lowercase();
     lower.contains("folder marker missing")
-        || (!folder_path.trim().is_empty() && !Path::new(folder_path.trim()).join(".stfolder").exists())
+        || (!folder_path.trim().is_empty()
+            && !Path::new(folder_path.trim()).join(".stfolder").exists())
 }
 
 fn stfolder_path(folder_path: &Path) -> PathBuf {
@@ -827,11 +885,11 @@ pub fn protect_stfolder(folder_path: &Path) -> Result<bool, String> {
     let marker = stfolder_path(folder_path);
     #[cfg(windows)]
     {
-        use windows::core::HSTRING;
         use windows::Win32::Storage::FileSystem::{
             FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, FILE_FLAGS_AND_ATTRIBUTES,
             GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
         };
+        use windows::core::HSTRING;
         let wide = HSTRING::from(marker.as_os_str());
         let attrs = unsafe { GetFileAttributesW(&wide) };
         if attrs == INVALID_FILE_ATTRIBUTES {
@@ -864,7 +922,12 @@ pub fn ensure_stfolder(folder_path: &Path) -> Result<(), String> {
             fs::create_dir(&marker)
                 .map_err(|e| format!("创建 .stfolder 标记失败（{}）：{e}", marker.display()))?;
         }
-        Err(err) => return Err(format!("检查 .stfolder 标记失败（{}）：{err}", marker.display())),
+        Err(err) => {
+            return Err(format!(
+                "检查 .stfolder 标记失败（{}）：{err}",
+                marker.display()
+            ));
+        }
     }
     protect_stfolder(folder_path)?;
     Ok(())
@@ -915,7 +978,8 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
         snap.conn_state = ServiceConnState::NotRunning;
         snap.status_text = "未启动".to_string();
         snap.message = if endpoint.api_key.trim().is_empty() {
-            "未检测到运行中的 Syncthing Web 服务；可点击「启动」在后台拉起本地 syncthing.exe".to_string()
+            "未检测到运行中的 Syncthing Web 服务；可点击「启动」在后台拉起本地 syncthing.exe"
+                .to_string()
         } else {
             "未检测到运行中的 Syncthing Web 服务；可点击「启动」或「打开 Web 管理页」".to_string()
         };
@@ -965,16 +1029,26 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
             return snap;
         }
     };
-    let connections_json = api_get_json(&endpoint, "/rest/system/connections").unwrap_or(Value::Null);
+    let connections_json =
+        api_get_json(&endpoint, "/rest/system/connections").unwrap_or(Value::Null);
 
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     if let Some(arr) = devices_json.as_array() {
         for dev in arr {
-            let id = dev.get("deviceID").and_then(Value::as_str).unwrap_or("").trim();
+            let id = dev
+                .get("deviceID")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             if id.is_empty() {
                 continue;
             }
-            let name = dev.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let name = dev
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             names.insert(id.to_string(), name);
         }
     }
@@ -982,12 +1056,22 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
     // 已配对设备及在线状态
     if let Some(arr) = devices_json.as_array() {
         for dev in arr {
-            let id = dev.get("deviceID").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let id = dev
+                .get("deviceID")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if id.is_empty() {
                 continue;
             }
             let is_self = !snap.device_id.is_empty() && id.eq_ignore_ascii_case(&snap.device_id);
-            let configured_name = dev.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let configured_name = dev
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let name = if is_self && configured_name.is_empty() {
                 "本机".to_string()
             } else if configured_name.is_empty() {
@@ -995,9 +1079,7 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
             } else {
                 configured_name
             };
-            let conn = connections_json
-                .get("connections")
-                .and_then(|c| c.get(&id));
+            let conn = connections_json.get("connections").and_then(|c| c.get(&id));
             let connected = conn
                 .and_then(|c| c.get("connected"))
                 .and_then(Value::as_bool)
@@ -1031,7 +1113,12 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
         Ok(folders_json) => {
             if let Some(arr) = folders_json.as_array() {
                 for folder in arr {
-                    let id = folder.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    let id = folder
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
                     if id.is_empty() {
                         continue;
                     }
@@ -1047,9 +1134,15 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_string();
-                    let type_raw = folder.get("type").and_then(Value::as_str).unwrap_or("sendreceive");
+                    let type_raw = folder
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("sendreceive");
                     let (type_label, type_code) = folder_type_label(type_raw);
-                    let paused = folder.get("paused").and_then(Value::as_bool).unwrap_or(false);
+                    let paused = folder
+                        .get("paused")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     let device_ids = folder_devices_from_json(folder);
                     let remote_names: Vec<String> = device_ids
                         .iter()
@@ -1072,7 +1165,10 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                     let (state_label, state_tone) = if paused {
                         ("已暂停".to_string(), 2)
                     } else {
-                        match api_get_json(&endpoint, &format!("/rest/db/status?folder={}", percent_encode(&id))) {
+                        match api_get_json(
+                            &endpoint,
+                            &format!("/rest/db/status?folder={}", percent_encode(&id)),
+                        ) {
                             Ok(db) => {
                                 let state = db
                                     .get("state")
@@ -1084,9 +1180,11 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                                 } else if state.contains("scan") || state.contains("sync") {
                                     ("同步中".to_string(), 1)
                                 } else if state.contains("error") {
-                                    let reason_raw = db.get("error").and_then(Value::as_str).unwrap_or("");
+                                    let reason_raw =
+                                        db.get("error").and_then(Value::as_str).unwrap_or("");
                                     error_detail = short_status_error(reason_raw);
-                                    can_recover_marker = should_offer_marker_recovery(reason_raw, &path);
+                                    can_recover_marker =
+                                        should_offer_marker_recovery(reason_raw, &path);
                                     ("异常".to_string(), 3)
                                 } else if state.contains("pause") {
                                     ("已暂停".to_string(), 2)
@@ -1097,7 +1195,10 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                                 }
                             }
                             Err(err) => {
-                                error_detail = format!("读取同步状态失败：{}", truncate(&err.to_string(), 120));
+                                error_detail = format!(
+                                    "读取同步状态失败：{}",
+                                    truncate(&err.to_string(), 120)
+                                );
                                 ("异常".to_string(), 3)
                             }
                         }
@@ -1118,6 +1219,10 @@ pub fn fetch_snapshot(input: &SyncthingEndpointInput) -> SyncthingSnapshot {
                         devices_label,
                         device_ids,
                         preset_ok: folder_has_fast_preset(folder),
+                        ignore_delete: folder
+                            .get("ignoreDelete")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                         error_detail,
                         can_recover_marker,
                     });
@@ -1156,6 +1261,7 @@ fn build_fresh_folder_payload(
     device_ids: &[String],
     self_id: &str,
     fast_preset: bool,
+    ignore_delete: bool,
 ) -> Value {
     let mut devices: Vec<Value> = vec![json!({ "deviceID": self_id })];
     for dev in device_ids {
@@ -1179,7 +1285,7 @@ fn build_fresh_folder_payload(
         "rescanIntervalS": 3600,
         "fsWatcherEnabled": true,
         "fsWatcherDelayS": if fast_preset { 1 } else { 10 },
-        "ignoreDelete": false,
+        "ignoreDelete": ignore_delete,
         "versioning": { "type": "" },
         "paused": false,
         "ignorePerms": false,
@@ -1215,7 +1321,10 @@ fn validate_folder_input(id: &str, path: &str) -> Result<(), String> {
     if id.trim().is_empty() {
         return Err("Folder ID 不能为空".to_string());
     }
-    if id.chars().any(|c| c.is_whitespace() || c == '/' || c == '\\') {
+    if id
+        .chars()
+        .any(|c| c.is_whitespace() || c == '/' || c == '\\')
+    {
         return Err("Folder ID 不能包含空白或路径分隔符".to_string());
     }
     if path.trim().is_empty() {
@@ -1236,7 +1345,10 @@ fn validate_device_id(device_id: &str) -> Result<(), String> {
 }
 
 /// 执行配置修改类 REST 操作（后台线程调用）。成功返回中文提示。
-pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -> Result<String, String> {
+pub fn execute_command(
+    input: &SyncthingEndpointInput,
+    cmd: &SyncthingCommand,
+) -> Result<String, String> {
     let endpoint = resolve_endpoint(input);
     if !is_web_reachable(&endpoint.base_url) {
         return Err("Syncthing Web 接口不可达，请先启动 Syncthing".to_string());
@@ -1255,8 +1367,11 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
             Ok(format!("已触发文件夹「{id}」立即重扫"))
         }
         SyncthingCommand::SetFolderPaused { id, paused } => {
-            let mut folder = api_get_json(&endpoint, &format!("/rest/config/folders/{}", percent_encode(id)))
-                .map_err(|e| e.to_string())?;
+            let mut folder = api_get_json(
+                &endpoint,
+                &format!("/rest/config/folders/{}", percent_encode(id)),
+            )
+            .map_err(|e| e.to_string())?;
             let Some(obj) = folder.as_object_mut() else {
                 return Err("Syncthing 返回的文件夹配置格式无效".to_string());
             };
@@ -1275,13 +1390,21 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
             })
         }
         SyncthingCommand::RemoveFolder(id) => {
-            api_delete(&endpoint, &format!("/rest/config/folders/{}", percent_encode(id)))
-                .map_err(|e| e.to_string())?;
-            Ok(format!("已从 Syncthing 配置移除文件夹「{id}」（磁盘文件未删除）"))
+            api_delete(
+                &endpoint,
+                &format!("/rest/config/folders/{}", percent_encode(id)),
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(format!(
+                "已从 Syncthing 配置移除文件夹「{id}」（磁盘文件未删除）"
+            ))
         }
         SyncthingCommand::ApplyFastPreset(id) => {
-            let mut folder = api_get_json(&endpoint, &format!("/rest/config/folders/{}", percent_encode(id)))
-                .map_err(|e| e.to_string())?;
+            let mut folder = api_get_json(
+                &endpoint,
+                &format!("/rest/config/folders/{}", percent_encode(id)),
+            )
+            .map_err(|e| e.to_string())?;
             apply_fast_preset_to_value(&mut folder);
             api_send_json(
                 &endpoint,
@@ -1312,8 +1435,11 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                 } else {
                     draft.original_id.trim()
                 };
-                let mut folder = api_get_json(&endpoint, &format!("/rest/config/folders/{}", percent_encode(key)))
-                    .map_err(|e| e.to_string())?;
+                let mut folder = api_get_json(
+                    &endpoint,
+                    &format!("/rest/config/folders/{}", percent_encode(key)),
+                )
+                .map_err(|e| e.to_string())?;
                 let Some(obj) = folder.as_object_mut() else {
                     return Err("Syncthing 返回的文件夹配置格式无效".to_string());
                 };
@@ -1334,6 +1460,10 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                     }
                 }
                 obj.insert("devices".to_string(), json!(devices));
+                obj.insert(
+                    "ignoreDelete".to_string(),
+                    json!(draft.ignore_delete && !draft.fast_preset),
+                );
                 if draft.fast_preset {
                     obj.insert("fsWatcherEnabled".to_string(), json!(true));
                     obj.insert("fsWatcherDelayS".to_string(), json!(1));
@@ -1357,7 +1487,8 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                 let marker_note = protect_or_create_stfolder_after_config(path);
                 Ok(format!("已保存文件夹「{label}」{marker_note}"))
             } else {
-                let existing = api_get_json(&endpoint, "/rest/config/folders").map_err(|e| e.to_string())?;
+                let existing =
+                    api_get_json(&endpoint, "/rest/config/folders").map_err(|e| e.to_string())?;
                 if existing
                     .as_array()
                     .map(|arr| {
@@ -1376,6 +1507,7 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                     &draft.device_ids,
                     &self_id,
                     draft.fast_preset,
+                    draft.ignore_delete && !draft.fast_preset,
                 );
                 api_send_json(&endpoint, "POST", "/rest/config/folders", &payload)
                     .map_err(|e| e.to_string())?;
@@ -1390,7 +1522,8 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
             if id.eq_ignore_ascii_case(&self_id) {
                 return Err("不能添加本机 Device ID 为远程设备".to_string());
             }
-            let existing = api_get_json(&endpoint, "/rest/config/devices").map_err(|e| e.to_string())?;
+            let existing =
+                api_get_json(&endpoint, "/rest/config/devices").map_err(|e| e.to_string())?;
             if existing
                 .as_array()
                 .map(|arr| {
@@ -1399,32 +1532,54 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                 })
                 .unwrap_or(false)
             {
-                return Err(format!("设备「{}」已在已配对设备列表中", short_device_id(id)));
+                return Err(format!(
+                    "设备「{}」已在已配对设备列表中",
+                    short_device_id(id)
+                ));
             }
             let payload = build_fresh_device_payload(id, name.trim(), &[]);
-            api_send_json(&endpoint, "POST", "/rest/config/devices", &payload).map_err(|e| e.to_string())?;
-            Ok(format!("已添加设备「{}」", if name.trim().is_empty() { short_device_id(id) } else { name.trim().to_string() }))
+            api_send_json(&endpoint, "POST", "/rest/config/devices", &payload)
+                .map_err(|e| e.to_string())?;
+            Ok(format!(
+                "已添加设备「{}」",
+                if name.trim().is_empty() {
+                    short_device_id(id)
+                } else {
+                    name.trim().to_string()
+                }
+            ))
         }
         SyncthingCommand::RemoveDevice(id) => {
             let self_id = require_self_device_id(&endpoint).map_err(|e| e.to_string())?;
             if id.eq_ignore_ascii_case(&self_id) {
                 return Err("不能移除本机设备".to_string());
             }
-            api_delete(&endpoint, &format!("/rest/config/devices/{}", percent_encode(id)))
-                .map_err(|e| e.to_string())?;
+            api_delete(
+                &endpoint,
+                &format!("/rest/config/devices/{}", percent_encode(id)),
+            )
+            .map_err(|e| e.to_string())?;
             Ok(format!("已移除设备「{}」", short_device_id(id)))
         }
-        SyncthingCommand::AcceptPendingDevice { device_id, name, address } => {
+        SyncthingCommand::AcceptPendingDevice {
+            device_id,
+            name,
+            address,
+        } => {
             validate_device_id(device_id)?;
             let id = device_id.trim();
             let self_id = require_self_device_id(&endpoint).map_err(|e| e.to_string())?;
             if id.eq_ignore_ascii_case(&self_id) {
                 return Err("不能接受本机 Device ID".to_string());
             }
-            let existing = api_get_json(&endpoint, "/rest/config/devices").map_err(|e| e.to_string())?;
+            let existing =
+                api_get_json(&endpoint, "/rest/config/devices").map_err(|e| e.to_string())?;
             let already_configured = existing
                 .as_array()
-                .map(|arr| arr.iter().any(|d| d.get("deviceID").and_then(Value::as_str) == Some(id)))
+                .map(|arr| {
+                    arr.iter()
+                        .any(|d| d.get("deviceID").and_then(Value::as_str) == Some(id))
+                })
                 .unwrap_or(false);
             if !already_configured {
                 let addresses: Vec<String> = if address.trim().is_empty() {
@@ -1438,38 +1593,67 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                     }
                 };
                 let payload = build_fresh_device_payload(id, name.trim(), &addresses);
-                api_send_json(&endpoint, "POST", "/rest/config/devices", &payload).map_err(|e| e.to_string())?;
+                api_send_json(&endpoint, "POST", "/rest/config/devices", &payload)
+                    .map_err(|e| e.to_string())?;
             }
             let _ = api_delete(
                 &endpoint,
-                &format!("/rest/cluster/pending/devices?device={}", percent_encode(id)),
+                &format!(
+                    "/rest/cluster/pending/devices?device={}",
+                    percent_encode(id)
+                ),
             );
-            Ok(format!("已接受设备「{}」", if name.trim().is_empty() { short_device_id(id) } else { name.trim().to_string() }))
+            Ok(format!(
+                "已接受设备「{}」",
+                if name.trim().is_empty() {
+                    short_device_id(id)
+                } else {
+                    name.trim().to_string()
+                }
+            ))
         }
         SyncthingCommand::IgnorePendingDevice(id) => {
             api_delete(
                 &endpoint,
-                &format!("/rest/cluster/pending/devices?device={}", percent_encode(id)),
+                &format!(
+                    "/rest/cluster/pending/devices?device={}",
+                    percent_encode(id)
+                ),
             )
             .map_err(|e| e.to_string())?;
             Ok("已忽略待确认设备请求".to_string())
         }
-        SyncthingCommand::AcceptPendingFolder { device_id, folder_id, label, path } => {
+        SyncthingCommand::AcceptPendingFolder {
+            device_id,
+            folder_id,
+            label,
+            path,
+        } => {
             let path = path.trim();
             if path.is_empty() {
                 return Err("请先为待接收文件夹选择本地保存路径".to_string());
             }
             validate_folder_input(folder_id, path)?;
             let self_id = require_self_device_id(&endpoint).map_err(|e| e.to_string())?;
-            let existing = api_get_json(&endpoint, "/rest/config/folders").map_err(|e| e.to_string())?;
+            let existing =
+                api_get_json(&endpoint, "/rest/config/folders").map_err(|e| e.to_string())?;
             if existing
                 .as_array()
-                .map(|arr| arr.iter().any(|f| f.get("id").and_then(Value::as_str) == Some(folder_id.as_str())))
+                .map(|arr| {
+                    arr.iter()
+                        .any(|f| f.get("id").and_then(Value::as_str) == Some(folder_id.as_str()))
+                })
                 .unwrap_or(false)
             {
-                return Err(format!("Folder ID「{folder_id}」已存在，请先在 Syncthing 中处理冲突或忽略该请求"));
+                return Err(format!(
+                    "Folder ID「{folder_id}」已存在，请先在 Syncthing 中处理冲突或忽略该请求"
+                ));
             }
-            let label = if label.trim().is_empty() { folder_id.as_str() } else { label.trim() };
+            let label = if label.trim().is_empty() {
+                folder_id.as_str()
+            } else {
+                label.trim()
+            };
             let payload = build_fresh_folder_payload(
                 folder_id,
                 label,
@@ -1478,8 +1662,10 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                 &[device_id.clone()],
                 &self_id,
                 true,
+                false,
             );
-            api_send_json(&endpoint, "POST", "/rest/config/folders", &payload).map_err(|e| e.to_string())?;
+            api_send_json(&endpoint, "POST", "/rest/config/folders", &payload)
+                .map_err(|e| e.to_string())?;
             let _ = api_delete(
                 &endpoint,
                 &format!(
@@ -1489,9 +1675,14 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                 ),
             );
             let marker_note = protect_or_create_stfolder_after_config(path);
-            Ok(format!("已接受文件夹共享「{label}」并套用极速双向同步预设{marker_note}"))
+            Ok(format!(
+                "已接受文件夹共享「{label}」并套用极速双向同步预设{marker_note}"
+            ))
         }
-        SyncthingCommand::IgnorePendingFolder { device_id, folder_id } => {
+        SyncthingCommand::IgnorePendingFolder {
+            device_id,
+            folder_id,
+        } => {
             api_delete(
                 &endpoint,
                 &format!(
@@ -1504,9 +1695,16 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
             Ok("已忽略待接收文件夹请求".to_string())
         }
         SyncthingCommand::RecoverFolderMarker { id } => {
-            let folder = api_get_json(&endpoint, &format!("/rest/config/folders/{}", percent_encode(id)))
-                .map_err(|e| e.to_string())?;
-            let path = folder.get("path").and_then(Value::as_str).unwrap_or("").trim();
+            let folder = api_get_json(
+                &endpoint,
+                &format!("/rest/config/folders/{}", percent_encode(id)),
+            )
+            .map_err(|e| e.to_string())?;
+            let path = folder
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             if path.is_empty() {
                 return Err("无法读取该文件夹的本地路径，请检查 Syncthing 配置".to_string());
             }
@@ -1519,7 +1717,11 @@ pub fn execute_command(input: &SyncthingEndpointInput, cmd: &SyncthingCommand) -
                 30000,
             )
             .map_err(|e| format!(".stfolder 标记已恢复，但触发重扫失败：{e}"))?;
-            let label = folder.get("label").and_then(Value::as_str).unwrap_or("").trim();
+            let label = folder
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             Ok(format!(
                 "已恢复「{}」的 .stfolder 标记（隐藏 + 系统属性）并触发重扫",
                 if label.is_empty() { id.as_str() } else { label }
@@ -1575,6 +1777,37 @@ pub fn request_shutdown(input: &SyncthingEndpointInput) -> Result<String, String
     }
 }
 
+/// 把本机 Device ID 渲染成二维码位图（RGBA8）：白底黑码，4 模块静区，每模块 6px。
+/// 纯本地生成，不依赖 Syncthing Web 接口版本的 `/qr/` 端点，也不发起网络请求。
+pub fn render_device_id_qr(text: &str) -> Result<(usize, usize, Vec<u8>), String> {
+    let code = qrcode::QrCode::new(text.as_bytes()).map_err(|e| format!("生成二维码失败：{e}"))?;
+    let modules = code.width();
+    let colors = code.to_colors();
+    let scale = 6usize;
+    let quiet = 4usize;
+    let side = (modules + quiet * 2) * scale;
+    let mut rgba = vec![255u8; side * side * 4];
+    for (idx, color) in colors.iter().enumerate() {
+        if !matches!(color, qrcode::Color::Dark) {
+            continue;
+        }
+        let mx = idx % modules;
+        let my = idx / modules;
+        let x0 = (mx + quiet) * scale;
+        let y0 = (my + quiet) * scale;
+        for y in y0..(y0 + scale).min(side) {
+            for x in x0..(x0 + scale).min(side) {
+                let off = (y * side + x) * 4;
+                rgba[off] = 0;
+                rgba[off + 1] = 0;
+                rgba[off + 2] = 0;
+                rgba[off + 3] = 255;
+            }
+        }
+    }
+    Ok((side, side, rgba))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1585,7 +1818,10 @@ mod tests {
         let (key, addr) = extract_config_xml_fields(xml);
         assert_eq!(key.as_deref(), Some("secretKEY123"));
         assert_eq!(addr.as_deref(), Some("127.0.0.1:8384"));
-        assert_eq!(address_to_url("0.0.0.0:8385").as_deref(), Some("http://127.0.0.1:8385"));
+        assert_eq!(
+            address_to_url("0.0.0.0:8385").as_deref(),
+            Some("http://127.0.0.1:8385")
+        );
     }
 
     #[test]
@@ -1608,7 +1844,10 @@ mod tests {
         });
         let list = parse_pending_folders(&v, &names);
         assert_eq!(list.len(), 2);
-        assert!(list.iter().any(|p| p.folder_id == "photos" && p.label == "照片"));
+        assert!(
+            list.iter()
+                .any(|p| p.folder_id == "photos" && p.label == "照片")
+        );
         assert!(list.iter().any(|p| p.folder_id == "docs"));
     }
 
@@ -1622,6 +1861,7 @@ mod tests {
             &["REMOTE1".to_string()],
             "SELF",
             true,
+            false,
         );
         assert_eq!(payload["fsWatcherEnabled"], json!(true));
         assert_eq!(payload["fsWatcherDelayS"], json!(1));

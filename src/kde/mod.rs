@@ -8,11 +8,11 @@
 pub mod crypto;
 
 use crypto::{
-    certificate_common_name, load_or_generate_identity, make_client_config, make_server_config,
-    Identity, TlsClientStream, TlsServerStream,
+    Identity, TlsClientStream, TlsServerStream, certificate_common_name, load_or_generate_identity,
+    make_client_config, make_server_config,
 };
 use if_addrs::IfAddr;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -43,6 +43,8 @@ const CAPABILITIES_IN: &[&str] = &[
 const CAPABILITIES_OUT: &[&str] = &[
     "kdeconnect.ping",
     "kdeconnect.notification.request",
+    "kdeconnect.notification.action",
+    "kdeconnect.notification.reply",
     "kdeconnect.clipboard",
     "kdeconnect.clipboard.connect",
     "kdeconnect.share.request",
@@ -64,11 +66,22 @@ pub struct ProbeOptions {
 pub enum KdeEvent {
     Status(String),
     Notification {
+        device_id: String,
         app_name: String,
         title: String,
         text: String,
         id: String,
         actions: Vec<String>,
+        request_reply_id: Option<String>,
+    },
+    NotificationCancel {
+        device_id: String,
+        id: String,
+    },
+    Share {
+        device_id: String,
+        text: String,
+        url: String,
     },
     Clipboard {
         content: String,
@@ -82,6 +95,11 @@ pub enum KdeEvent {
         filename: String,
         path: PathBuf,
         result: Result<(), String>,
+    },
+    FileSendProgress {
+        filename: String,
+        sent: u64,
+        total: u64,
     },
     PairingRequest {
         device_id: String,
@@ -213,7 +231,9 @@ fn save_trusted(shared: &mut Shared, logger: &Logger, device_id: &str, cert_der:
     let path = dir.join(format!("{device_id}.der"));
     match fs::write(&path, cert_der) {
         Ok(()) => {
-            shared.trusted.insert(device_id.to_string(), cert_der.to_vec());
+            shared
+                .trusted
+                .insert(device_id.to_string(), cert_der.to_vec());
             if let Some(peer) = shared.devices.get_mut(device_id) {
                 peer.paired = true;
                 peer.cert_der = Some(cert_der.to_vec());
@@ -290,7 +310,8 @@ fn identity_full_packet(identity: &Identity) -> Value {
 }
 
 fn write_line<W: Write>(writer: &mut W, value: &Value) -> io::Result<()> {
-    let mut bytes = serde_json::to_vec(value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut bytes =
+        serde_json::to_vec(value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     bytes.push(b'\n');
     writer.write_all(&bytes)?;
     writer.flush()
@@ -303,7 +324,10 @@ fn read_plain_line(stream: &mut TcpStream, timeout: Duration) -> io::Result<Vec<
     let mut byte = [0u8; 1];
     loop {
         if Instant::now() >= deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "读取明文 identity 超时"));
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "读取明文 identity 超时",
+            ));
         }
         match stream.read(&mut byte) {
             Ok(0) => {
@@ -317,13 +341,18 @@ fn read_plain_line(stream: &mut TcpStream, timeout: Duration) -> io::Result<Vec<
                     line.push(byte[0]);
                 }
                 if line.len() > MAX_LINE_BYTES {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "identity 包过大"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "identity 包过大",
+                    ));
                 }
             }
             Err(e)
                 if matches!(
                     e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
                 ) =>
             {
                 continue;
@@ -357,7 +386,9 @@ fn read_tls_line<S: Read>(stream: &mut S, timeout: Duration) -> Result<Vec<u8>, 
             Err(e)
                 if matches!(
                     e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
                 ) =>
             {
                 continue;
@@ -369,7 +400,8 @@ fn read_tls_line<S: Read>(stream: &mut S, timeout: Duration) -> Result<Vec<u8>, 
 
 fn parse_identity_body(line: &[u8]) -> Result<(String, Value), String> {
     let text = std::str::from_utf8(line).map_err(|_| "identity 不是 UTF-8".to_string())?;
-    let value: Value = serde_json::from_str(text.trim()).map_err(|e| format!("identity JSON 解析失败：{e}"))?;
+    let value: Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("identity JSON 解析失败：{e}"))?;
     if value.get("type").and_then(Value::as_str) != Some("kdeconnect.identity") {
         return Err("不是 kdeconnect.identity 包".to_string());
     }
@@ -388,7 +420,9 @@ fn parse_identity_body(line: &[u8]) -> Result<(String, Value), String> {
 fn validate_protocol(body: &Value) -> Result<(), String> {
     let version = json_u64(body.get("protocolVersion")).unwrap_or(0);
     if version < PROTOCOL_VERSION as u64 {
-        return Err(format!("协议版本过旧：{version}（需要 >= {PROTOCOL_VERSION}）"));
+        return Err(format!(
+            "协议版本过旧：{version}（需要 >= {PROTOCOL_VERSION}）"
+        ));
     }
     Ok(())
 }
@@ -396,7 +430,12 @@ fn validate_protocol(body: &Value) -> Result<(), String> {
 fn sanitize_device_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
-        .filter(|c| !matches!(c, '"' | '\'' | ',' | ';' | ':' | '.' | '!' | '?' | '(' | ')' | '[' | ']' | '<' | '>'))
+        .filter(|c| {
+            !matches!(
+                c,
+                '"' | '\'' | ',' | ';' | ':' | '.' | '!' | '?' | '(' | ')' | '[' | ']' | '<' | '>'
+            )
+        })
         .take(32)
         .collect();
     if cleaned.trim().is_empty() {
@@ -406,12 +445,21 @@ fn sanitize_device_name(name: &str) -> String {
     }
 }
 
-fn update_peer_identity(shared: &mut Shared, peer_id: &str, body: &Value, address: IpAddr, tcp_port: u16) {
+fn update_peer_identity(
+    shared: &mut Shared,
+    peer_id: &str,
+    body: &Value,
+    address: IpAddr,
+    tcp_port: u16,
+) {
     let name = body
         .get("deviceName")
         .and_then(Value::as_str)
         .map(sanitize_device_name);
-    let device_type = body.get("deviceType").and_then(Value::as_str).map(ToString::to_string);
+    let device_type = body
+        .get("deviceType")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
     let paired = shared.trusted.contains_key(peer_id);
     let now = unix_secs();
     shared
@@ -463,7 +511,13 @@ fn safe_filename(name: &str) -> String {
         .unwrap_or("received_file");
     let cleaned: String = file
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let cleaned = cleaned.trim().trim_matches('.').to_string();
     if cleaned.is_empty() {
@@ -538,7 +592,11 @@ fn spawn_receive_payload(
         let _ = tcp.set_nodelay(true);
         let _ = tcp.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = tcp.set_write_timeout(Some(Duration::from_secs(30)));
-        let config = make_client_config(&identity.cert_der, &identity.key_der, Some(peer_cert_der.clone()));
+        let config = make_client_config(
+            &identity.cert_der,
+            &identity.key_der,
+            Some(peer_cert_der.clone()),
+        );
         let server_name = match rustls::pki_types::ServerName::try_from(peer_id.clone()) {
             Ok(n) => n,
             Err(e) => {
@@ -599,10 +657,18 @@ fn spawn_receive_payload(
                     if last_log.elapsed() >= Duration::from_secs(2) {
                         last_log = Instant::now();
                         let pct = if size > 0 { received * 100 / size } else { 100 };
-                        logger.log(format!("接收文件 {}：{pct}%（{received}/{size}）", filename));
+                        logger.log(format!(
+                            "接收文件 {}：{pct}%（{received}/{size}）",
+                            filename
+                        ));
                     }
                 }
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
                     logger.log(format!("接收文件超时：{filename}（{received}/{size}）"));
                     let _ = fs::remove_file(&dest);
                     return;
@@ -647,14 +713,21 @@ fn start_send_file(
         .and_then(|s| s.to_str())
         .ok_or_else(|| "无法获取文件名".to_string())?
         .to_string();
-    let listener = TcpListener::bind(("0.0.0.0", 0)).map_err(|e| format!("监听载荷端口失败：{e}"))?;
-    let port = listener.local_addr().map_err(|e| format!("读取载荷端口失败：{e}"))?.port();
+    let listener =
+        TcpListener::bind(("0.0.0.0", 0)).map_err(|e| format!("监听载荷端口失败：{e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("读取载荷端口失败：{e}"))?
+        .port();
     let (peer_id, sender, peer_cert_der, identity) = {
         let shared = shared.lock().unwrap();
         let chosen = if let Some(target) = target_id.filter(|t| !t.trim().is_empty()) {
             let target = target.trim();
             let found = shared.devices.iter().find(|(id, p)| {
-                id.as_str() == target && p.connected && p.paired && shared.connections.contains_key(*id)
+                id.as_str() == target
+                    && p.connected
+                    && p.paired
+                    && shared.connections.contains_key(*id)
             });
             if found.is_none() {
                 return Err(format!("指定的发送设备未连接：{target}"));
@@ -763,6 +836,14 @@ fn start_send_file(
                     last_log = Instant::now();
                     let pct = if size > 0 { sent * 100 / size } else { 100 };
                     logger_thread.log(format!("发送文件 {file_name}：{pct}%（{sent}/{size}）"));
+                    let _ = emit_event(
+                        &shared_thread,
+                        KdeEvent::FileSendProgress {
+                            filename: file_name.clone(),
+                            sent,
+                            total: size,
+                        },
+                    );
                 }
             }
             let _ = tls.flush();
@@ -830,7 +911,8 @@ fn handle_packet(
                         let tx = shared_locked.events.clone();
                         drop(shared_locked);
                         if let Some(tx) = tx {
-                            let _ = tx.send(KdeEvent::Status(format!("已自动接受配对：{dev_name}")));
+                            let _ =
+                                tx.send(KdeEvent::Status(format!("已自动接受配对：{dev_name}")));
                         }
                         replies.push(json!({
                             "id": 0,
@@ -889,13 +971,20 @@ fn handle_packet(
         }
         "kdeconnect.ping" => {
             let msg = body.get("message").and_then(Value::as_str).unwrap_or("");
-            logger.log(format!("收到 PING（来自 {peer_id}）：{}", log_value_preview(msg, 120)));
+            logger.log(format!(
+                "收到 PING（来自 {peer_id}）：{}",
+                log_value_preview(msg, 120)
+            ));
         }
         "kdeconnect.clipboard" | "kdeconnect.clipboard.connect" => {
             let content = body.get("content").and_then(Value::as_str).unwrap_or("");
             logger.log(format!(
                 "收到{}剪贴板（来自 {peer_id}）：{}",
-                if packet_type.ends_with("connect") { "连接同步" } else { "" },
+                if packet_type.ends_with("connect") {
+                    "连接同步"
+                } else {
+                    ""
+                },
                 log_value_preview(content, 200)
             ));
             emit_event(
@@ -911,39 +1000,77 @@ fn handle_packet(
         }
         "kdeconnect.notification" => {
             let id = body.get("id").and_then(Value::as_str).unwrap_or("?");
-            let cancel = body.get("isCancel").and_then(Value::as_bool).unwrap_or(false);
+            let cancel = body
+                .get("isCancel")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let app = body.get("appName").and_then(Value::as_str).unwrap_or("");
             let title = body.get("title").and_then(Value::as_str).unwrap_or("");
             let text = body.get("text").and_then(Value::as_str).unwrap_or("");
             if cancel {
                 logger.log(format!("通知已取消（来自 {peer_id}）：id={id} app={app}"));
+                emit_event(
+                    shared,
+                    KdeEvent::NotificationCancel {
+                        device_id: peer_id.to_string(),
+                        id: id.to_string(),
+                    },
+                );
             } else {
                 let action_list: Vec<String> = body
                     .get("actions")
                     .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).map(ToString::to_string).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string)
+                            .collect()
+                    })
                     .unwrap_or_default();
+                let request_reply_id = body
+                    .get("requestReplyId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string);
                 let actions = action_list.join(" | ");
                 logger.log(format!(
-                    "收到通知（来自 {peer_id}）app={app} title={} text={} id={id}{}",
+                    "收到通知（来自 {peer_id}）app={app} title={} text={} id={id}{}{}",
                     log_value_preview(title, 60),
                     log_value_preview(text, 160),
-                    if actions.is_empty() { String::new() } else { format!(" actions=[{actions}]") }
+                    if actions.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" actions=[{actions}]")
+                    },
+                    if request_reply_id.is_some() {
+                        " 可回复"
+                    } else {
+                        ""
+                    }
                 ));
                 emit_event(
                     shared,
                     KdeEvent::Notification {
+                        device_id: peer_id.to_string(),
                         app_name: app.to_string(),
                         title: title.to_string(),
                         text: text.to_string(),
                         id: id.to_string(),
                         actions: action_list,
+                        request_reply_id,
                     },
                 );
             }
         }
         "kdeconnect.share.request" => {
-            let filename = body.get("filename").and_then(Value::as_str).unwrap_or("").to_string();
+            let filename = body
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let text = body.get("text").and_then(Value::as_str).unwrap_or("");
             let url = body.get("url").and_then(Value::as_str).unwrap_or("");
             let payload_size = json_u64(packet.get("payloadSize")).unwrap_or(0);
@@ -965,10 +1092,26 @@ fn handle_packet(
                     Arc::clone(shared),
                     Arc::clone(logger),
                 );
-            } else if !text.is_empty() {
-                logger.log(format!("收到共享文本（来自 {peer_id}）：{}", log_value_preview(text, 200)));
-            } else if !url.is_empty() {
-                logger.log(format!("收到共享链接（来自 {peer_id}）：{}", log_value_preview(url, 200)));
+            } else if !text.is_empty() || !url.is_empty() {
+                if !text.is_empty() {
+                    logger.log(format!(
+                        "收到共享文本（来自 {peer_id}）：{}",
+                        log_value_preview(text, 200)
+                    ));
+                } else {
+                    logger.log(format!(
+                        "收到共享链接（来自 {peer_id}）：{}",
+                        log_value_preview(url, 200)
+                    ));
+                }
+                emit_event(
+                    shared,
+                    KdeEvent::Share {
+                        device_id: peer_id.to_string(),
+                        text: text.to_string(),
+                        url: url.to_string(),
+                    },
+                );
             } else if !filename.is_empty() {
                 logger.log(format!(
                     "收到文件请求（来自 {peer_id}）：{filename}，但缺少 payload 信息（size={payload_size}, port={transfer_port}）"
@@ -976,27 +1119,26 @@ fn handle_packet(
             }
         }
         "kdeconnect.share.request.update" => {
-            logger.log(format!("收到文件传输更新（来自 {peer_id}）：{}", log_value_preview(&body.to_string(), 160)));
+            logger.log(format!(
+                "收到文件传输更新（来自 {peer_id}）：{}",
+                log_value_preview(&body.to_string(), 160)
+            ));
         }
         "kdeconnect.notification.request" => {
-            logger.log(format!("收到通知请求（来自 {peer_id}），当前探测版暂不转发本机通知"));
+            logger.log(format!(
+                "收到通知请求（来自 {peer_id}），当前探测版暂不转发本机通知"
+            ));
         }
         _ => {}
     }
     replies
 }
 
-fn register_connection(
-    shared: &Arc<Mutex<Shared>>,
-    peer_id: &str,
-    tx: Sender<String>,
-) -> u64 {
+fn register_connection(shared: &Arc<Mutex<Shared>>, peer_id: &str, tx: Sender<String>) -> u64 {
     let mut shared = shared.lock().unwrap();
     shared.conn_seq += 1;
     let seq = shared.conn_seq;
-    shared
-        .connections
-        .insert(peer_id.to_string(), (seq, tx));
+    shared.connections.insert(peer_id.to_string(), (seq, tx));
     if let Some(peer) = shared.devices.get_mut(peer_id) {
         peer.connected = true;
     }
@@ -1049,7 +1191,11 @@ fn run_link<S: Read + Write>(
     };
     logger.log(format!(
         "设备已连接：{display_name}（{peer_id}，{peer_ip}）{}",
-        if is_paired { " [已配对]" } else { " [未配对]" }
+        if is_paired {
+            " [已配对]"
+        } else {
+            " [未配对]"
+        }
     ));
     emit_event(
         &shared,
@@ -1086,7 +1232,9 @@ fn run_link<S: Read + Write>(
         if let Err(e) = write_line(&mut stream, &request) {
             logger.log(format!("发送配对请求失败：{e}"));
         } else {
-            logger.log(format!("已向 {peer_id} 发起配对请求，请在手机 KDE Connect 上点击接受"));
+            logger.log(format!(
+                "已向 {peer_id} 发起配对请求，请在手机 KDE Connect 上点击接受"
+            ));
         }
     }
 
@@ -1126,11 +1274,16 @@ fn run_link<S: Read + Write>(
                 while let Some(pos) = line_buf.iter().position(|b| *b == b'\n') {
                     let line: Vec<u8> = line_buf.drain(..=pos).collect();
                     let line = &line[..line.len().saturating_sub(1)];
-                    let line = if line.last() == Some(&b'\r') { &line[..line.len() - 1] } else { line };
+                    let line = if line.last() == Some(&b'\r') {
+                        &line[..line.len() - 1]
+                    } else {
+                        line
+                    };
                     if line.is_empty() {
                         continue;
                     }
-                    let replies = handle_packet(line, &peer_id, peer_ip, &peer_cert_der, &shared, &logger);
+                    let replies =
+                        handle_packet(line, &peer_id, peer_ip, &peer_cert_der, &shared, &logger);
                     for reply in replies {
                         if let Err(e) = write_line(&mut stream, &reply) {
                             disconnect_reason = format!("发送应答失败：{e}");
@@ -1146,7 +1299,9 @@ fn run_link<S: Read + Write>(
             Err(e)
                 if matches!(
                     e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
                 ) =>
             {
                 continue;
@@ -1170,7 +1325,9 @@ fn run_link<S: Read + Write>(
 fn verify_peer_cert_id(cert_der: &[u8], peer_id: &str) -> Result<(), String> {
     let cn = certificate_common_name(cert_der).ok_or_else(|| "无法解析对端证书 CN".to_string())?;
     if cn != peer_id {
-        return Err(format!("对端证书 CN（{cn}）与 identity 的 deviceId（{peer_id}）不一致"));
+        return Err(format!(
+            "对端证书 CN（{cn}）与 identity 的 deviceId（{peer_id}）不一致"
+        ));
     }
     Ok(())
 }
@@ -1296,7 +1453,10 @@ fn connect_to_peer(
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
     let shared_identity = shared.lock().unwrap().identity.clone();
-    if let Err(e) = write_line(&mut tcp, &identity_connection_packet(&shared_identity, &peer_id)) {
+    if let Err(e) = write_line(
+        &mut tcp,
+        &identity_connection_packet(&shared_identity, &peer_id),
+    ) {
         logger.log(format!("发送明文 identity 失败：{e}"));
         return;
     }
@@ -1375,7 +1535,11 @@ fn spawn_connect_if_needed(
                 return;
             }
         }
-        if st.connecting.get(&peer_id).is_some_and(|t| now.saturating_sub(*t) < 5) {
+        if st
+            .connecting
+            .get(&peer_id)
+            .is_some_and(|t| now.saturating_sub(*t) < 5)
+        {
             return;
         }
         st.connecting.insert(peer_id.clone(), now);
@@ -1385,7 +1549,13 @@ fn spawn_connect_if_needed(
     thread::spawn(move || {
         // 每次 UDP 广播都可能触发重连尝试，失败后 5 秒冷却，避免刷屏。
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            connect_to_peer(peer_id.clone(), address, port, Arc::clone(&shared_thread), Arc::clone(&logger_thread));
+            connect_to_peer(
+                peer_id.clone(),
+                address,
+                port,
+                Arc::clone(&shared_thread),
+                Arc::clone(&logger_thread),
+            );
         }));
         if result.is_err() {
             logger_thread.log("连接线程发生异常");
@@ -1556,12 +1726,7 @@ fn start_node(
                 if !node_running(&shared) {
                     break;
                 }
-                let any_connected = shared
-                    .lock()
-                    .unwrap()
-                    .devices
-                    .values()
-                    .any(|p| p.connected);
+                let any_connected = shared.lock().unwrap().devices.values().any(|p| p.connected);
                 // 已连接时停止周期性 UDP 广播：Android 收到广播会主动重连并替换旧 socket，
                 // 3 秒一广播会导致每 3 秒重连一次。未连接时每 8 秒广播一次即可。
                 if !any_connected && last_broadcast.elapsed() >= Duration::from_secs(8) {
@@ -1587,7 +1752,8 @@ fn start_node(
                                 .unwrap_or(true);
                             if should_log {
                                 last_udp_error_log = Some(Instant::now());
-                                logger.log(format!("UDP 广播发送失败：{err}（检查防火墙/代理 TUN）"));
+                                logger
+                                    .log(format!("UDP 广播发送失败：{err}（检查防火墙/代理 TUN）"));
                             }
                         }
                     }
@@ -1617,7 +1783,13 @@ fn start_node(
                             .get(&peer_id)
                             .map(|p| unix_secs().saturating_sub(p.last_seen) <= 20)
                             .unwrap_or(false);
-                        update_peer_identity(&mut st, &peer_id, &body, sender.ip(), peer_port as u16);
+                        update_peer_identity(
+                            &mut st,
+                            &peer_id,
+                            &body,
+                            sender.ip(),
+                            peer_port as u16,
+                        );
                         let name = st
                             .devices
                             .get(&peer_id)
@@ -1637,12 +1809,20 @@ fn start_node(
                             bytes.push(b'\n');
                             let _ = udp_thread.send_to(&bytes, (sender.ip(), UDP_PORT));
                         }
-                        spawn_connect_if_needed(peer_id, sender.ip(), peer_port as u16, Arc::clone(&shared), Arc::clone(&logger));
+                        spawn_connect_if_needed(
+                            peer_id,
+                            sender.ip(),
+                            peer_port as u16,
+                            Arc::clone(&shared),
+                            Arc::clone(&logger),
+                        );
                     }
                     Err(e)
                         if matches!(
                             e.kind(),
-                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::Interrupted
                         ) => {}
                     Err(e) => {
                         logger.log(format!("UDP 接收失败：{e}"));
@@ -1726,19 +1906,74 @@ impl KdeService {
     }
 
     pub fn send_clipboard(&self, text: &str) -> Result<usize, String> {
-        broadcast_packet(&self.shared, &json!({
-            "id": 0,
-            "type": "kdeconnect.clipboard",
-            "body": { "content": text }
-        }))
+        broadcast_packet(
+            &self.shared,
+            &json!({
+                "id": 0,
+                "type": "kdeconnect.clipboard",
+                "body": { "content": text }
+            }),
+        )
+    }
+
+    /// 触发手机通知上的某个操作按钮（`actions` 里的原始标题）。
+    pub fn send_notification_action(
+        &self,
+        device_id: &str,
+        notification_key: &str,
+        action: &str,
+    ) -> Result<(), String> {
+        if device_id.trim().is_empty() {
+            return Err("缺少来源设备 ID".to_string());
+        }
+        self.send_to_peer(
+            device_id.trim(),
+            &json!({
+                "id": 0,
+                "type": "kdeconnect.notification.action",
+                "body": { "key": notification_key, "action": action }
+            }),
+        )?;
+        self.logger.log(format!(
+            "已向 {device_id} 发送通知动作：{action}（key={notification_key}）"
+        ));
+        Ok(())
+    }
+
+    /// 直接回复手机可回复通知（聊天类），使用通知里的 `requestReplyId`。
+    pub fn send_notification_reply(
+        &self,
+        device_id: &str,
+        request_reply_id: &str,
+        message: &str,
+    ) -> Result<(), String> {
+        if device_id.trim().is_empty() {
+            return Err("缺少来源设备 ID".to_string());
+        }
+        self.send_to_peer(
+            device_id.trim(),
+            &json!({
+                "id": 0,
+                "type": "kdeconnect.notification.reply",
+                "body": { "requestReplyId": request_reply_id, "message": message }
+            }),
+        )?;
+        self.logger.log(format!(
+            "已向 {device_id} 发送通知回复（replyId={request_reply_id}，{} 字）",
+            message.chars().count()
+        ));
+        Ok(())
     }
 
     pub fn ping(&self, text: &str) -> Result<usize, String> {
-        broadcast_packet(&self.shared, &json!({
-            "id": 0,
-            "type": "kdeconnect.ping",
-            "body": { "message": text }
-        }))
+        broadcast_packet(
+            &self.shared,
+            &json!({
+                "id": 0,
+                "type": "kdeconnect.ping",
+                "body": { "message": text }
+            }),
+        )
     }
 
     pub fn send_file(&self, path: &Path) -> Result<(), String> {
@@ -1882,7 +2117,8 @@ impl KdeService {
     }
 
     pub fn probe_ip(&self, ip: IpAddr, port: u16) -> Result<(), String> {
-        let sock = UdpSocket::bind(("0.0.0.0", 0)).map_err(|e| format!("创建 UDP 套接字失败：{e}"))?;
+        let sock =
+            UdpSocket::bind(("0.0.0.0", 0)).map_err(|e| format!("创建 UDP 套接字失败：{e}"))?;
         let packet = {
             let st = self.shared.lock().unwrap();
             identity_udp_packet(&st.identity, st.tcp_port)
@@ -1904,11 +2140,7 @@ impl Drop for KdeService {
 
 fn broadcast_packet(shared: &Arc<Mutex<Shared>>, packet: &Value) -> Result<usize, String> {
     let st = shared.lock().unwrap();
-    let targets: Vec<Sender<String>> = st
-        .connections
-        .values()
-        .map(|(_, tx)| tx.clone())
-        .collect();
+    let targets: Vec<Sender<String>> = st.connections.values().map(|(_, tx)| tx.clone()).collect();
     if targets.is_empty() {
         return Err("没有已连接的手机（请确认手机 KDE Connect 已打开且已配对）".to_string());
     }
@@ -1969,26 +2201,38 @@ pub fn self_test() -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| format!("创建自检目录失败：{e}"))?;
     let a = load_or_generate_identity(&dir.join("a"), "SelfTestA")?;
     let b = load_or_generate_identity(&dir.join("b"), "SelfTestB")?;
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("自检绑定端口失败：{e}"))?;
-    let addr = listener.local_addr().map_err(|e| format!("自检读取端口失败：{e}"))?;
+    let listener =
+        TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("自检绑定端口失败：{e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("自检读取端口失败：{e}"))?;
     let a_server = a.clone();
     let b_cert = b.cert_der.clone();
     let server_thread = thread::spawn(move || -> Result<(), String> {
-        let (tcp, _) = listener.accept().map_err(|e| format!("自检 accept 失败：{e}"))?;
-        tcp.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+        let (tcp, _) = listener
+            .accept()
+            .map_err(|e| format!("自检 accept 失败：{e}"))?;
+        tcp.set_read_timeout(Some(Duration::from_secs(5)))
+            .map_err(|e| e.to_string())?;
         let cfg = make_server_config(&a_server.cert_der, &a_server.key_der, Some(b_cert));
         let conn = rustls::ServerConnection::new(Arc::new(cfg)).map_err(|e| e.to_string())?;
         let mut tls = TlsServerStream::new(conn, tcp);
-        tls.conn.complete_io(&mut tls.sock).map_err(|e| format!("自检服务端 TLS 握手失败：{e}"))?;
+        tls.conn
+            .complete_io(&mut tls.sock)
+            .map_err(|e| format!("自检服务端 TLS 握手失败：{e}"))?;
         let cert = tls
             .conn
             .peer_certificates()
             .and_then(|certs| certs.first())
             .map(|c| c.as_ref().to_vec())
             .ok_or_else(|| "自检服务端未收到客户端证书".to_string())?;
-        let cn = certificate_common_name(&cert).ok_or_else(|| "自检服务端解析客户端 CN 失败".to_string())?;
+        let cn = certificate_common_name(&cert)
+            .ok_or_else(|| "自检服务端解析客户端 CN 失败".to_string())?;
         if cn != b.device_id {
-            return Err(format!("自检服务端客户端 CN 不匹配：{cn} != {}", b.device_id));
+            return Err(format!(
+                "自检服务端客户端 CN 不匹配：{cn} != {}",
+                b.device_id
+            ));
         }
         write_line(&mut tls, &json!({"hello": "from-server"})).map_err(|e| e.to_string())?;
         let line = read_tls_line(&mut tls, Duration::from_secs(5))?;
@@ -1999,21 +2243,30 @@ pub fn self_test() -> Result<(), String> {
         Ok(())
     });
     let tcp = TcpStream::connect(addr).map_err(|e| format!("自检连接失败：{e}"))?;
-    tcp.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+    tcp.set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|e| e.to_string())?;
     let cfg = make_client_config(&b.cert_der, &b.key_der, Some(a.cert_der.clone()));
-    let server_name = rustls::pki_types::ServerName::try_from(a.device_id.clone()).map_err(|e| e.to_string())?;
-    let conn = rustls::ClientConnection::new(Arc::new(cfg), server_name).map_err(|e| e.to_string())?;
+    let server_name =
+        rustls::pki_types::ServerName::try_from(a.device_id.clone()).map_err(|e| e.to_string())?;
+    let conn =
+        rustls::ClientConnection::new(Arc::new(cfg), server_name).map_err(|e| e.to_string())?;
     let mut tls = TlsClientStream::new(conn, tcp);
-    tls.conn.complete_io(&mut tls.sock).map_err(|e| format!("自检客户端 TLS 握手失败：{e}"))?;
+    tls.conn
+        .complete_io(&mut tls.sock)
+        .map_err(|e| format!("自检客户端 TLS 握手失败：{e}"))?;
     let cert = tls
         .conn
         .peer_certificates()
         .and_then(|certs| certs.first())
         .map(|c| c.as_ref().to_vec())
         .ok_or_else(|| "自检客户端未收到服务端证书".to_string())?;
-    let cn = certificate_common_name(&cert).ok_or_else(|| "自检客户端解析服务端 CN 失败".to_string())?;
+    let cn =
+        certificate_common_name(&cert).ok_or_else(|| "自检客户端解析服务端 CN 失败".to_string())?;
     if cn != a.device_id {
-        return Err(format!("自检客户端服务端 CN 不匹配：{cn} != {}", a.device_id));
+        return Err(format!(
+            "自检客户端服务端 CN 不匹配：{cn} != {}",
+            a.device_id
+        ));
     }
     write_line(&mut tls, &json!({"hello": "from-client"})).map_err(|e| e.to_string())?;
     let line = read_tls_line(&mut tls, Duration::from_secs(5))?;
@@ -2021,13 +2274,19 @@ pub fn self_test() -> Result<(), String> {
     if value.get("hello").and_then(Value::as_str) != Some("from-server") {
         return Err("自检客户端收到内容不匹配".to_string());
     }
-    let server_result = server_thread.join().map_err(|_| "自检服务端线程异常".to_string())?;
+    let server_result = server_thread
+        .join()
+        .map_err(|_| "自检服务端线程异常".to_string())?;
     let _ = fs::remove_dir_all(&dir);
     server_result?;
     Ok(())
 }
 
-fn handle_command(cmd_line: &str, shared: &Arc<Mutex<Shared>>, logger: &Arc<Logger>) -> Result<(), String> {
+fn handle_command(
+    cmd_line: &str,
+    shared: &Arc<Mutex<Shared>>,
+    logger: &Arc<Logger>,
+) -> Result<(), String> {
     let mut parts = cmd_line.splitn(2, char::is_whitespace);
     let cmd = parts.next().unwrap_or("");
     let arg = parts.next().unwrap_or("").trim();

@@ -1,0 +1,177 @@
+// 通知直接回复窗口：从手机 KDE 通知卡点「回复」打开，Ctrl+Enter 发送 / Esc 关闭
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme/tokens.slint";
+export { Theme }
+import { MdBarButton } from "components/button.slint";
+import { MdText } from "components/typography.slint";
+
+export component ReplyWindow inherits Window {
+    default-font-family: Theme.font-family;
+    title: "回复通知";
+    min-width: 360px;
+    min-height: 220px;
+    preferred-width: 460px;
+    preferred-height: 270px;
+    background: Theme.page-bg;
+
+    in property <string> context-title: "";
+    in property <string> context-body: "";
+    in-out property <string> reply-text: "";
+    in-out property <int> focus-request: 0;
+    callback cancel-clicked();
+    callback send-clicked();
+
+    changed focus-request => {
+        reply-scope.focus();
+        reply-input.focus();
+    }
+
+    TouchArea {
+        z: -10;
+        x: 0; y: 0;
+        width: parent.width; height: parent.height;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down) {
+                Theme.keyboard-focus-mode = false;
+            }
+        }
+    }
+
+    reply-scope := FocusScope {
+        x: 0px; y: 0px;
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancel-clicked();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.Return) {
+                root.send-clicked();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 16px;
+            padding-bottom: 16px;
+            spacing: 10px;
+
+            MdText {
+                text: "回复通知";
+                type-size: 15px;
+                type-line-height-factor: 1.3;
+                type-weight: Theme.type-title-medium-weight;
+                type-emph-weight: Theme.type-title-medium-emph-weight;
+                color: Theme.on-surface;
+            }
+            MdText {
+                text: root.context-title == "" ? "手机发来的消息" : root.context-title;
+                type-size: Theme.type-body-small-size;
+                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                type-weight: Theme.type-body-small-weight;
+                type-emph-weight: Theme.type-body-small-emph-weight;
+                type-letter-spacing: Theme.type-body-small-letter-spacing;
+                type-emph-letter-spacing: Theme.type-body-small-letter-spacing;
+                color: Theme.on-surface-variant;
+                overflow: elide;
+                wrap: word-wrap;
+                max-lines: 1;
+            }
+            if root.context-body != "" : MdText {
+                text: root.context-body;
+                type-size: Theme.type-body-small-size;
+                type-line-height-factor: Theme.type-body-small-line-height-factor;
+                type-weight: Theme.type-body-small-weight;
+                type-emph-weight: Theme.type-body-small-emph-weight;
+                color: Theme.on-surface-subtle;
+                overflow: elide;
+                wrap: word-wrap;
+                max-lines: 2;
+            }
+
+            card := Rectangle {
+                vertical-stretch: 1;
+                horizontal-stretch: 1;
+                background: Theme.card-bg;
+                border-radius: Theme.card-radius;
+
+                if root.reply-text == "" : MdText {
+                    x: 14px;
+                    y: 14px;
+                    text: "输入回复内容…";
+                    type-size: Theme.type-body-medium-size;
+                    type-line-height-factor: Theme.type-body-medium-line-height-factor;
+                    type-weight: Theme.type-body-medium-weight;
+                    type-emph-weight: Theme.type-body-medium-emph-weight;
+                    color: Theme.on-surface-subtle;
+                }
+                scroll := ScrollView {
+                    x: 12px;
+                    y: 10px;
+                    width: parent.width - 24px;
+                    height: parent.height - 20px;
+                    content-width: self.visible-width;
+                    content-height: max(self.visible-height, reply-input.preferred-height);
+
+                    reply-input := TextInput {
+                        text <=> root.reply-text;
+                        single-line: false;
+                        wrap: word-wrap;
+                        horizontal-alignment: left;
+                        color: Theme.on-surface;
+                        font-size: Theme.type-body-medium-size;
+                        font-weight: Theme.type-body-medium-weight;
+                        letter-spacing: Theme.type-body-medium-letter-spacing;
+                        line-height-factor: Theme.type-body-medium-line-height-factor;
+                        selection-foreground-color: Theme.on-primary;
+                        selection-background-color: Theme.primary;
+                        page-height: scroll.visible-height;
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                root.cancel-clicked();
+                                return accept;
+                            }
+                            if (event.modifiers.control && event.text == Key.Return) {
+                                root.send-clicked();
+                                return accept;
+                            }
+                            if (event.text != "" || (!event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta)) {
+                                Theme.keyboard-focus-mode = true;
+                            }
+                            return reject;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                cross-axis-alignment: center;
+                MdText {
+                    text: "Ctrl+Enter 发送 · Esc 关闭";
+                    type-size: 11px;
+                    type-line-height-factor: 1.3;
+                    type-weight: Theme.type-body-small-weight;
+                    type-emph-weight: Theme.type-body-small-emph-weight;
+                    color: Theme.on-surface-subtle;
+                    vertical-alignment: center;
+                }
+                MdBarButton {
+                    label: "取消";
+                    variant: 0;
+                    clicked => { root.cancel-clicked(); }
+                }
+                MdBarButton {
+                    label: "发送";
+                    variant: 2;
+                    clicked => { root.send-clicked(); }
+                }
+            }
+        }
+    }
+}

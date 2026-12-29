@@ -45,6 +45,13 @@ pub struct ToastPayload {
     pub target_path: Option<String>,
     pub full_text: Option<String>,
     pub source: String,
+    /// KDE 通知按钮动作/回复所需的来源设备与通知元数据（其他卡片留空）
+    pub device_id: Option<String>,
+    pub notification_id: Option<String>,
+    pub request_reply_id: Option<String>,
+    pub actions: Vec<String>,
+    /// 用户点了哪个动作按钮（0/1=通知动作，2=回复）；None 表示点击卡片主体
+    pub action_index: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -224,9 +231,12 @@ impl ToastManager {
             write_slot_full(&st, idx);
         }
         if let Some(rt) = st.runtime.as_ref() {
-            rt.win.set_card_radius(new_settings.corner_radius.max(0) as f32);
-            rt.win.set_font_scale(new_settings.notif_font_size_px.clamp(10, 24) as f32 / 12.0);
-            rt.win.set_animations_enabled(!new_settings.disable_animations);
+            rt.win
+                .set_card_radius(new_settings.corner_radius.max(0) as f32);
+            rt.win
+                .set_font_scale(new_settings.notif_font_size_px.clamp(10, 24) as f32 / 12.0);
+            rt.win
+                .set_animations_enabled(!new_settings.disable_animations);
         }
         *self.settings.borrow_mut() = new_settings;
         let settings = self.settings.borrow().clone();
@@ -238,7 +248,12 @@ impl ToastManager {
 
     #[allow(dead_code)]
     pub fn active_count(&self) -> usize {
-        self.state.borrow().items.iter().filter(|i| !i.exiting).count()
+        self.state
+            .borrow()
+            .items
+            .iter()
+            .filter(|i| !i.exiting)
+            .count()
     }
 
     pub fn drain_actions(&self) -> Vec<ToastPayload> {
@@ -246,7 +261,14 @@ impl ToastManager {
     }
 
     pub fn show(&self, title: &str, body: &str, badge: &str, duration_ms: u64) {
-        self.show_with(title, body, icon_for_badge(badge), duration_ms, 0, ToastOptions::default());
+        self.show_with(
+            title,
+            body,
+            icon_for_badge(badge),
+            duration_ms,
+            0,
+            ToastOptions::default(),
+        );
     }
 
     pub fn show_actionable(
@@ -263,12 +285,22 @@ impl ToastManager {
             icon_for_badge(badge),
             duration_ms,
             0,
-            ToastOptions { payload, ..Default::default() },
+            ToastOptions {
+                payload,
+                ..Default::default()
+            },
         );
     }
 
     pub fn show_toned(&self, title: &str, body: &str, icon: &str, duration_ms: u64, tone: i32) {
-        self.show_with(title, body, icon, duration_ms, tone, ToastOptions::default());
+        self.show_with(
+            title,
+            body,
+            icon,
+            duration_ms,
+            tone,
+            ToastOptions::default(),
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -314,7 +346,12 @@ impl ToastManager {
         let mut st = self.state.borrow_mut();
         let now = Instant::now();
         if st.runtime.is_none() {
-            match create_runtime(Rc::clone(&self.state), Rc::clone(&self.heights), &theme_snap, &settings) {
+            match create_runtime(
+                Rc::clone(&self.state),
+                Rc::clone(&self.heights),
+                &theme_snap,
+                &settings,
+            ) {
                 Ok(rt) => st.runtime = Some(rt),
                 Err(err) => {
                     log_line(&format!("ToastStackWindow 创建失败：{err}"));
@@ -334,7 +371,11 @@ impl ToastManager {
                     let item = &mut st.items[idx];
                     item.sticky = opts.sticky;
                     item.payload = opts.payload;
-                    item.remaining_ms = if opts.loading { 0.0 } else { duration_ms.max(300) as f64 };
+                    item.remaining_ms = if opts.loading {
+                        0.0
+                    } else {
+                        duration_ms.max(300) as f64
+                    };
                     item.dismiss_requested = false;
                     item.action_requested = false;
                     item.pending_content = Some(PendingContent {
@@ -386,7 +427,11 @@ impl ToastManager {
             opts.payload.kind == "notif",
             settings.notif_font_size_px,
         );
-        let duration = if opts.loading { 0.0 } else { duration_ms.max(600) as f64 };
+        let duration = if opts.loading {
+            0.0
+        } else {
+            duration_ms.max(600) as f64
+        };
         st.items.push(ToastItem {
             id,
             slot,
@@ -490,7 +535,57 @@ impl ToastManager {
             ensure_house_timer(self, &mut st);
         } else {
             drop(st);
-            self.show_keyed(title, body, icon, duration_ms, tone, key, false, false, false);
+            self.show_keyed(
+                title,
+                body,
+                icon,
+                duration_ms,
+                tone,
+                key,
+                false,
+                false,
+                false,
+            );
+        }
+    }
+
+    /// 手机撤回通知：按 replace_key 直接让对应卡片退场（不播放内容切换，不重新弹出）。
+    pub fn dismiss_by_key(&self, key: &str) {
+        let mut st = self.state.borrow_mut();
+        let mut changed = false;
+        for idx in 0..st.items.len() {
+            if !st.items[idx].exiting && st.items[idx].replace_key.as_deref() == Some(key) {
+                begin_exit(&mut st.items[idx]);
+                write_slot_full(&st, idx);
+                changed = true;
+            }
+        }
+        if changed {
+            ensure_anim_timer(self, &mut st);
+            ensure_house_timer(self, &mut st);
+        }
+    }
+
+    /// 原地更新加载中卡片的标题/正文（发送进度百分比用），不触发两态淡出切换。
+    pub fn update_loading_by_key(&self, key: &str, title: &str, body: &str) {
+        let mut st = self.state.borrow_mut();
+        if let Some(idx) = st
+            .items
+            .iter()
+            .position(|it| !it.exiting && it.replace_key.as_deref() == Some(key))
+        {
+            let same = st.items[idx].title == title && st.items[idx].body == body;
+            if same {
+                return;
+            }
+            st.items[idx].title = title.to_string();
+            st.items[idx].body = body.to_string();
+            st.items[idx].pending_content = None;
+            st.items[idx].content_visible = true;
+            write_slot_full(&st, idx);
+        } else {
+            drop(st);
+            self.show_keyed(title, body, "send", 0, 0, key, true, true, true);
         }
     }
 }
@@ -498,7 +593,11 @@ impl ToastManager {
 fn log_line(message: &str) {
     use std::io::Write;
     let path = std::env::temp_dir().join("md3-notify-rust.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(f, "{message}");
     }
 }
@@ -517,7 +616,17 @@ fn ensure_anim_timer(mgr: &ToastManager, st: &mut StackState) {
         mgr.anim_timer.start(
             TimerMode::Repeated,
             Duration::from_millis(TICK_MS),
-            move || anim_tick(&state, &settings, &timer, &running, &heights, &house_timer, &house_running),
+            move || {
+                anim_tick(
+                    &state,
+                    &settings,
+                    &timer,
+                    &running,
+                    &heights,
+                    &house_timer,
+                    &house_running,
+                )
+            },
         );
     }
 }
@@ -536,7 +645,17 @@ fn ensure_house_timer(mgr: &ToastManager, st: &mut StackState) {
         mgr.house_timer.start(
             TimerMode::Repeated,
             Duration::from_millis(HOUSE_MS),
-            move || house_tick(&state, &settings, &house_timer, &house_running, &anim_timer, &anim_running, &heights),
+            move || {
+                house_tick(
+                    &state,
+                    &settings,
+                    &house_timer,
+                    &house_running,
+                    &anim_timer,
+                    &anim_running,
+                    &heights,
+                )
+            },
         );
     }
 }
@@ -576,7 +695,11 @@ fn create_runtime(
         let state = Rc::clone(&state);
         win.on_card_clicked(move |id| {
             if let Ok(mut st) = state.try_borrow_mut() {
-                if let Some(item) = st.items.iter_mut().find(|i| i.id as i32 == id && !i.exiting) {
+                if let Some(item) = st
+                    .items
+                    .iter_mut()
+                    .find(|i| i.id as i32 == id && !i.exiting)
+                {
                     item.action_requested = true;
                     item.dismiss_requested = true;
                 }
@@ -585,9 +708,38 @@ fn create_runtime(
     }
     {
         let state = Rc::clone(&state);
+        win.on_card_action(move |id, which| {
+            if let Ok(mut st) = state.try_borrow_mut() {
+                let Some(idx) = st
+                    .items
+                    .iter()
+                    .position(|i| i.id as i32 == id && !i.exiting)
+                else {
+                    return;
+                };
+                let which = which.max(0) as usize;
+                let mut payload = st.items[idx].payload.clone();
+                payload.action_index = Some(which);
+                if !payload.kind.is_empty() {
+                    st.actions.push(payload);
+                }
+                // 动作按钮点击后卡片退场；回复按钮保留卡片，等发送成功或手机撤回通知
+                if which != 2 {
+                    begin_exit(&mut st.items[idx]);
+                    write_slot_full(&st, idx);
+                }
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
         win.on_card_dismissed(move |id| {
             if let Ok(mut st) = state.try_borrow_mut() {
-                if let Some(item) = st.items.iter_mut().find(|i| i.id as i32 == id && !i.exiting) {
+                if let Some(item) = st
+                    .items
+                    .iter_mut()
+                    .find(|i| i.id as i32 == id && !i.exiting)
+                {
                     item.dismiss_requested = true;
                 }
             }
@@ -621,6 +773,9 @@ fn empty_slot_info() -> ToastSlotInfo {
         hovered: false,
         long_body: false,
         min_height: 0.0,
+        action1: SharedString::from(""),
+        action2: SharedString::from(""),
+        reply_available: false,
     }
 }
 
@@ -639,6 +794,21 @@ fn slot_info_from_item(item: &ToastItem) -> ToastSlotInfo {
         hovered: item.hovered,
         long_body: item.payload.kind == "notif",
         min_height: item.locked_height,
+        action1: SharedString::from(
+            item.payload
+                .actions
+                .get(0)
+                .map(String::as_str)
+                .unwrap_or(""),
+        ),
+        action2: SharedString::from(
+            item.payload
+                .actions
+                .get(1)
+                .map(String::as_str)
+                .unwrap_or(""),
+        ),
+        reply_available: item.payload.request_reply_id.is_some(),
     }
 }
 
@@ -655,12 +825,7 @@ fn set_slot_info_in_win(win: &ToastStackWindow, slot: usize, info: ToastSlotInfo
     }
 }
 
-fn set_slot_anim_in_win(
-    win: &ToastStackWindow,
-    slot: usize,
-    current_y: f32,
-    current_opacity: f32,
-) {
+fn set_slot_anim_in_win(win: &ToastStackWindow, slot: usize, current_y: f32, current_opacity: f32) {
     match slot {
         0 => {
             win.set_s0_current_y(current_y);
@@ -704,35 +869,33 @@ fn deactivate_slot_in_win(win: &ToastStackWindow, slot: usize) {
 
 /// 写入整张卡片（info + 动画状态）；用于状态/内容/布局变化，不用于每帧动画。
 fn write_slot_full(st: &StackState, item_idx: usize) {
-    let Some(rt) = st.runtime.as_ref() else { return };
-    let Some(item) = st.items.get(item_idx) else { return };
+    let Some(rt) = st.runtime.as_ref() else {
+        return;
+    };
+    let Some(item) = st.items.get(item_idx) else {
+        return;
+    };
     if item.slot >= SLOT_COUNT {
         return;
     }
     set_slot_info_in_win(&rt.win, item.slot, slot_info_from_item(item));
-    set_slot_anim_in_win(
-        &rt.win,
-        item.slot,
-        item.current_y,
-        item.current_opacity,
-    );
+    set_slot_anim_in_win(&rt.win, item.slot, item.current_y, item.current_opacity);
 }
 
 /// 仅更新槽位内容信息（hover / 两态切换等），保留当前动画位置。
 fn write_slot_info_only(st: &StackState, item_idx: usize) {
-    let Some(rt) = st.runtime.as_ref() else { return };
-    let Some(item) = st.items.get(item_idx) else { return };
+    let Some(rt) = st.runtime.as_ref() else {
+        return;
+    };
+    let Some(item) = st.items.get(item_idx) else {
+        return;
+    };
     if item.slot < SLOT_COUNT {
         set_slot_info_in_win(&rt.win, item.slot, slot_info_from_item(item));
     }
 }
 
-fn estimate_card_height(
-    body: &str,
-    visual_w: f32,
-    long_body: bool,
-    font_px: i32,
-) -> f32 {
+fn estimate_card_height(body: &str, visual_w: f32, long_body: bool, font_px: i32) -> f32 {
     let scale = font_px.clamp(10, 24) as f32 / 12.0;
     // 与 ui/toast.slint 的自然布局高度一致：
     // 单行标题 + 单行正文 = 29 + 52*scale；每多一行正文 +23*scale。
@@ -752,7 +915,11 @@ fn estimate_card_height(
             }
             continue;
         }
-        let char_w = if ch.is_ascii() { 6.8 * scale } else { 12.2 * scale };
+        let char_w = if ch.is_ascii() {
+            6.8 * scale
+        } else {
+            12.2 * scale
+        };
         if width + char_w > text_width && lines < max_lines {
             lines += 1;
             width = char_w;
@@ -822,12 +989,19 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
     let wb = work.bottom as f32 / scale;
     let work_h = (wb - wt).max(160.0);
     // 顶部留 MARGIN（阴影），底部留 BOTTOM_ENTER_RUNWAY（阴影 + 从下往上入场滑行跑道）
-    let reserve_h = (MARGIN + BOTTOM_ENTER_RUNWAY + reserve_cards * MAX_CARD_HEIGHT_LOGICAL + (reserve_cards - 1.0) * gap)
+    let reserve_h = (MARGIN
+        + BOTTOM_ENTER_RUNWAY
+        + reserve_cards * MAX_CARD_HEIGHT_LOGICAL
+        + (reserve_cards - 1.0) * gap)
         .min(work_h)
         .max(MARGIN + BOTTOM_ENTER_RUNWAY + MAX_CARD_HEIGHT_LOGICAL);
     let edge = settings.edge_offset_px.max(0) as f32;
 
-    let x_raw = if anchor_left { wl + edge - MARGIN } else { wr - edge - visual_w - MARGIN };
+    let x_raw = if anchor_left {
+        wl + edge - MARGIN
+    } else {
+        wr - edge - visual_w - MARGIN
+    };
     let win_x = x_raw.clamp(wl, (wr - win_w).max(wl));
     let win_y = if anchor_top {
         let raw = wt + settings.top_offset_px.max(0) as f32 - MARGIN;
@@ -845,7 +1019,11 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
         if pin_sticky {
             order.sort_by_key(|&i| {
                 let it = &st.items[i];
-                if it.sticky { (1u8, it.seq as i64) } else { (0u8, -(it.seq as i64)) }
+                if it.sticky {
+                    (1u8, it.seq as i64)
+                } else {
+                    (0u8, -(it.seq as i64))
+                }
             });
         } else {
             order.sort_by_key(|&i| std::cmp::Reverse(st.items[i].seq));
@@ -861,7 +1039,11 @@ fn compute_plan(st: &StackState, settings: &ToastSettings, work: WorkArea, scale
         if pin_sticky {
             order.sort_by_key(|&i| {
                 let it = &st.items[i];
-                if it.sticky { (0u8, it.seq as i64) } else { (1u8, -(it.seq as i64)) }
+                if it.sticky {
+                    (0u8, it.seq as i64)
+                } else {
+                    (1u8, -(it.seq as i64))
+                }
             });
         } else {
             order.sort_by_key(|&i| std::cmp::Reverse(st.items[i].seq));
@@ -892,8 +1074,11 @@ fn apply_window_geometry(
 ) {
     let visual_w = settings.visual_width_px.clamp(280.0, 640.0);
     rt.win.set_card_width(visual_w);
-    rt.win.set_stack_height((plan.win_h - MARGIN * 2.0).max(0.0));
-    rt.win.window().set_size(LogicalSize::new(plan.win_w, plan.win_h));
+    rt.win
+        .set_stack_height((plan.win_h - MARGIN * 2.0).max(0.0));
+    rt.win
+        .window()
+        .set_size(LogicalSize::new(plan.win_w, plan.win_h));
     let px = (plan.win_x * plan.scale).round() as i32;
     let py = (plan.win_y * plan.scale).round() as i32;
     rt.win.window().set_position(PhysicalPosition::new(px, py));
@@ -921,7 +1106,12 @@ fn refresh_hit_regions(st: &StackState, settings: &ToastSettings) {
         let top = (st.win_y + low) * scale;
         let right = (st.win_x + MARGIN + visual_w + 4.0) * scale;
         let bottom = (st.win_y + high) * scale;
-        rects.push((left.floor() as i32, top.floor() as i32, right.ceil() as i32, bottom.ceil() as i32));
+        rects.push((
+            left.floor() as i32,
+            top.floor() as i32,
+            right.ceil() as i32,
+            bottom.ceil() as i32,
+        ));
     }
     theme::set_toast_hit_regions(rects);
 }
@@ -1092,7 +1282,8 @@ fn anim_tick(
             let item = &mut st.items[idx];
             if animate {
                 item.current_y += (item.target_y - item.current_y) * factor_y;
-                item.current_opacity += (item.target_opacity - item.current_opacity) * factor_opacity;
+                item.current_opacity +=
+                    (item.target_opacity - item.current_opacity) * factor_opacity;
                 if (item.current_y - item.target_y).abs() < 0.05 {
                     item.current_y = item.target_y;
                 }
@@ -1155,8 +1346,7 @@ fn anim_tick(
             if item.current_y != item.target_y || item.current_opacity != item.target_opacity {
                 item.current_y = item.target_y;
                 item.current_opacity = item.target_opacity;
-                let (slot, cy, co) =
-                    (item.slot, item.current_y, item.current_opacity);
+                let (slot, cy, co) = (item.slot, item.current_y, item.current_opacity);
                 if let Some(rt) = st.runtime.as_ref() {
                     set_slot_anim_in_win(&rt.win, slot, cy, co);
                 }
@@ -1240,7 +1430,8 @@ fn house_tick(
                 && cx <= right + 2
                 && st.items.iter().any(|item| {
                     let top = ((st.win_y + item.current_y - 6.0) * scale).floor() as i32;
-                    let bottom = ((st.win_y + item.current_y + item.height_log + 10.0) * scale).ceil() as i32;
+                    let bottom = ((st.win_y + item.current_y + item.height_log + 10.0) * scale)
+                        .ceil() as i32;
                     cy >= top && cy <= bottom
                 })
         }
@@ -1366,10 +1557,10 @@ pub(crate) fn cursor_position() -> Option<(i32, i32)> {
 pub(crate) fn screen_work_area() -> WorkArea {
     use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        GetCursorPos, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
     };
     unsafe {
         let mut pt = POINT::default();
@@ -1384,7 +1575,12 @@ pub(crate) fn screen_work_area() -> WorkArea {
         if GetMonitorInfoW(monitor, &mut info).as_bool() {
             let r = info.rcWork;
             if r.right > r.left && r.bottom > r.top {
-                return WorkArea { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+                return WorkArea {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: r.bottom,
+                };
             }
         }
         let mut rect = RECT::default();
@@ -1398,15 +1594,30 @@ pub(crate) fn screen_work_area() -> WorkArea {
             && rect.right > rect.left
             && rect.bottom > rect.top
         {
-            return WorkArea { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+            return WorkArea {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+            };
         }
     }
-    WorkArea { left: 0, top: 0, right: 1920, bottom: 1040 }
+    WorkArea {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    }
 }
 
 #[cfg(not(windows))]
 pub(crate) fn screen_work_area() -> WorkArea {
-    WorkArea { left: 0, top: 0, right: 1920, bottom: 1040 }
+    WorkArea {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    }
 }
 
 #[cfg(test)]
@@ -1416,7 +1627,12 @@ mod tests {
     #[test]
     fn estimate_height_grows_for_two_lines() {
         let one = estimate_card_height("short", 360.0, false, 12);
-        let two = estimate_card_height("这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容", 360.0, false, 12);
+        let two = estimate_card_height(
+            "这是一段非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常非常长的正文内容",
+            360.0,
+            false,
+            12,
+        );
         let long = estimate_card_height("第一行\n第二行\n第三行\n第四行\n第五行", 360.0, true, 12);
         assert_eq!(one, 81.0);
         assert_eq!(two, 104.0);

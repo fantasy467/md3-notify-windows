@@ -10,6 +10,7 @@ fn main() {
         ("settings_ui.rs", "ui/settings.slint"),
         ("shutdown_pill_ui.rs", "ui/shutdown_pill.slint"),
         ("editor_ui.rs", "ui/editor.slint"),
+        ("reply_ui.rs", "ui/reply.slint"),
     ];
     for (output_name, input_rel) in targets {
         let input = manifest_dir.join(input_rel);

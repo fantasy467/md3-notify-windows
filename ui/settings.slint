@@ -1692,6 +1692,9 @@ export component SettingsWindow inherits Window {
     in-out property <string> syncthing-folder-path: "";
     in-out property <int> syncthing-folder-type-index: 0;
     in-out property <bool> syncthing-folder-fast-preset: true;
+    in-out property <bool> syncthing-folder-ignore-delete: false;
+    in-out property <bool> syncthing-qr-open: false;
+    in-out property <image> syncthing-qr-image;
     in property <[SyncthingShareItem]> syncthing-share-devices: [];
     in-out property <string> syncthing-new-device-id: "";
     in-out property <string> syncthing-new-device-name: "";
@@ -1741,6 +1744,7 @@ export component SettingsWindow inherits Window {
     callback syncthing-service-refresh();
     callback syncthing-open-web();
     callback syncthing-copy-device-id();
+    callback syncthing-show-qr();
     callback browse-syncthing-home();
     callback syncthing-folder-add();
     callback syncthing-folder-cancel();
@@ -3364,17 +3368,23 @@ export component SettingsWindow inherits Window {
                             title: "手机和电脑双向同步文件夹";
                             steps: [
                                 "手机安装 Syncthing（推荐 Syncthing-Fork）；电脑用完整版已自带 syncthing.exe，精简版请先安装 Syncthing，或在上方「服务与路径」填写 syncthing.exe 路径。",
-                                "在「服务与路径」确认 Syncthing 已运行，点「复制 ID」复制本机 Device ID；在手机 Syncthing 的「设备」页面添加这个 ID 发起配对。",
+                                "在「服务与路径」确认 Syncthing 已运行，点「二维码」让手机 Syncthing 扫码添加，或点「复制 ID」后到手机「设备 → +」粘贴本机 Device ID 发起配对。",
                                 "回到本页下方「待确认的新设备配对请求」点接受；如需双向可见，再把手机的 Device ID 用「手动填写」加入。",
                                 "点「+ 添加文件夹」选电脑本地路径并保存；在「共享给已配对设备」勾选手机；手机端接受共享的文件夹并选择保存路径，即可双向同步。"
                             ];
-                            tip: "不需要 SyncTrayzor。手机和电脑各自选一个文件夹并互相共享即可；断网期间删除文件后重连也会同步删除。想保留电脑删除的文件，可在 Syncthing Web 管理页的高级设置里开启 Ignore Delete。";
+                            tip: "不需要 SyncTrayzor。手机和电脑各自选一个文件夹并互相共享即可；断网期间删除文件后重连也会同步删除。想保留一端删除的文件不被另一端的删除同步掉，可在编辑文件夹时打开「忽略删除（ignoreDelete）」。";
                         }
                         ActionRow {
                             outer-bl: true;
                             outer-br: true;
                             title: "快速操作";
                             subtitle: "复制本机 ID 后到手机添加；服务控制见下方";
+                            SmallBtn {
+                                width: 60px;
+                                label: "二维码";
+                                enabled: root.syncthing-device-id != "";
+                                clicked => { root.syncthing-show-qr(); }
+                            }
                             SmallBtn {
                                 width: 78px;
                                 label: "复制 ID";
@@ -3406,6 +3416,12 @@ export component SettingsWindow inherits Window {
                             ActionRow {
                                 title: "本机 Device ID";
                                 subtitle: root.syncthing-device-id != "" ? root.syncthing-device-id : "连接后自动显示本机 Device ID";
+                                SmallBtn {
+                                    width: 60px;
+                                    label: "二维码";
+                                    enabled: root.syncthing-device-id != "";
+                                    clicked => { root.syncthing-show-qr(); }
+                                }
                                 SmallBtn {
                                     width: 66px;
                                     label: "复制 ID";
@@ -3540,6 +3556,12 @@ export component SettingsWindow inherits Window {
                                 title: "极速双向同步预设";
                                 subtitle: "fsWatcherEnabled · fsWatcherDelayS=1 · ignoreDelete=false · 无文件版本控制";
                                 checked <=> root.syncthing-folder-fast-preset;
+                            }
+                            SwitchCell {
+                                title: "忽略删除（ignoreDelete）";
+                                subtitle: "开启后任一端删除文件不会同步删除到本机；极速预设固定关闭此项";
+                                enabled: !root.syncthing-folder-fast-preset;
+                                checked <=> root.syncthing-folder-ignore-delete;
                             }
                             if root.syncthing-folder-editing : ActionRow {
                                 title: "一键应用极速预设";
@@ -4040,6 +4062,109 @@ export component SettingsWindow inherits Window {
                     FooterBtn { label: "取消"; variant: 0; clicked => { root.cancel-clicked(); } }
                     FooterBtn { label: "应用"; variant: 1; clicked => { root.apply-clicked(); } }
                     FooterBtn { label: "保存"; variant: 2; clicked => { root.save-clicked(); } }
+                }
+            }
+        }
+    }
+
+    // 本机 Device ID 二维码（手机 Syncthing 扫码添加；纯本地生成，不依赖网络）
+    if root.syncthing-qr-open : Rectangle {
+        z: 210;
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #66000000;
+
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            clicked => { root.syncthing-qr-open = false; }
+        }
+
+        qr-card := Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 296px;
+            height: qr-body.preferred-height + 28px;
+            border-radius: 16px;
+            background: Theme.floating-bg;
+            drop-shadow-color: Theme.enable-shadows ? Theme.floating-shadow-color : transparent;
+            drop-shadow-blur: Theme.enable-shadows ? Theme.floating-shadow-blur : 0px;
+            drop-shadow-offset-y: Theme.enable-shadows ? Theme.floating-shadow-y : 0px;
+            drop-shadow-offset-x: 0px;
+
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+            }
+
+            qr-body := VerticalLayout {
+                x: 16px;
+                y: 14px;
+                width: parent.width - 32px;
+                height: parent.height - 28px;
+                alignment: start;
+                spacing: 8px;
+
+                MdText {
+                    text: "手机扫码添加本机";
+                    type-size: 15px;
+                    type-line-height-factor: 1.3;
+                    type-weight: Theme.type-title-medium-weight;
+                    type-emph-weight: Theme.type-title-medium-emph-weight;
+                    color: Theme.on-surface;
+                    horizontal-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 224px;
+                    border-radius: 12px;
+                    background: #FFFFFF;
+
+                    Image {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 208px;
+                        height: 208px;
+                        source: root.syncthing-qr-image;
+                        image-fit: contain;
+                    }
+                }
+                MdText {
+                    text: root.syncthing-device-id;
+                    type-size: 10px;
+                    type-line-height-factor: 1.35;
+                    type-weight: Theme.type-label-small-weight;
+                    type-emph-weight: Theme.type-label-small-emph-weight;
+                    color: Theme.on-surface-variant;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                MdText {
+                    text: "手机 Syncthing → 设备 → + → 扫码；或复制上面 ID 粘贴";
+                    type-size: 11px;
+                    type-line-height-factor: 1.4;
+                    type-weight: Theme.type-body-small-weight;
+                    type-emph-weight: Theme.type-body-small-emph-weight;
+                    color: Theme.on-surface-subtle;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    cross-axis-alignment: center;
+
+                    SmallBtn {
+                        width: 64px;
+                        label: "关闭";
+                        clicked => { root.syncthing-qr-open = false; }
+                    }
                 }
             }
         }

@@ -89,9 +89,7 @@ pub fn apps_light_value_to_dark(value: u32) -> bool {
 #[cfg(windows)]
 fn read_apps_use_light_theme() -> Option<u32> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
-    use windows::Win32::System::Registry::{
-        HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW,
-    };
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
     use windows::core::w;
 
     let mut value: u32 = 0;
@@ -235,6 +233,10 @@ pub fn apply_to_editor(win: &crate::editor_ui::EditorWindow, snap: &ThemeSnapsho
     inject_theme!(win.global::<crate::editor_ui::Theme>(), snap);
 }
 
+pub fn apply_to_reply(win: &crate::reply_ui::ReplyWindow, snap: &ThemeSnapshot) {
+    inject_theme!(win.global::<crate::reply_ui::Theme>(), snap);
+}
+
 pub fn apply_to_pill(win: &crate::shutdown_pill_ui::ShutdownPillWindow, snap: &ThemeSnapshot) {
     inject_theme!(win.global::<crate::shutdown_pill_ui::Theme>(), snap);
 }
@@ -246,7 +248,7 @@ pub fn apply_dwm_round_corners<H: ComponentHandle>(handle: &H) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
     };
 
     let window_handle = handle.window().window_handle();
@@ -287,13 +289,13 @@ pub fn bring_window_to_front<H: ComponentHandle>(handle: &H) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, SetActiveWindow, SetFocus, KEYEVENTF_KEYUP, VK_MENU,
+        KEYEVENTF_KEYUP, SetActiveWindow, SetFocus, VK_MENU, keybd_event,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow,
-        ShowWindowAsync, SwitchToThisWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, HWND_NOTOPMOST,
+        HWND_TOPMOST, IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+        ShowWindow, ShowWindowAsync, SwitchToThisWindow,
     };
 
     // 先清除 Slint/winit 内部的最小化状态，否则后续 show() 可能仍保持 minimized
@@ -429,9 +431,7 @@ pub fn install_pass_through_hit_test<H: ComponentHandle>(handle: &H) -> bool {
     match raw.as_raw() {
         RawWindowHandle::Win32(win) => {
             let hwnd = HWND(win.hwnd.get() as *mut core::ffi::c_void);
-            unsafe {
-                SetWindowSubclass(hwnd, Some(toast_hit_subclass_proc), 0x4D33, 0).as_bool()
-            }
+            unsafe { SetWindowSubclass(hwnd, Some(toast_hit_subclass_proc), 0x4D33, 0).as_bool() }
         }
         _ => false,
     }
@@ -452,15 +452,15 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
     use std::collections::HashMap;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::{Mutex, OnceLock};
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HMODULE, HWND};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, LoadIconW, LoadImageW, SetClassLongPtrW, SetWindowPos, HICON, ICON_BIG,
-        ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE, SM_CXICON,
+        GCLP_HICON, GCLP_HICONSM, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+        LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE, LoadIconW, LoadImageW, SM_CXICON,
         SM_CXSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        GCLP_HICON, GCLP_HICONSM,
+        SetClassLongPtrW, SetWindowPos,
     };
+    use windows::core::PCWSTR;
 
     type IconCache = HashMap<(i32, i32), (isize, Option<isize>)>;
     static ICON_CACHE: OnceLock<Mutex<IconCache>> = OnceLock::new();
@@ -621,10 +621,7 @@ pub fn apply_default_window_icon<H: ComponentHandle>(handle: &H) -> bool {
             let Some(icons) = load_icons(module, big_w, small_w) else {
                 return false;
             };
-            if let Ok(mut cache) = ICON_CACHE
-                .get_or_init(|| Mutex::new(HashMap::new()))
-                .lock()
-            {
+            if let Ok(mut cache) = ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
                 cache.insert(key, (icons.big, icons.small));
             }
             apply_icons(hwnd, icons);
@@ -646,13 +643,13 @@ static OVERLAY_OWNER_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::A
 #[cfg(windows)]
 pub fn init_overlay_owner() {
     use std::sync::atomic::Ordering;
-    use windows::core::w;
     use windows::Win32::Foundation::HINSTANCE;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, ShowWindow, SW_HIDE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        CreateWindowExW, SW_HIDE, ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
         WS_POPUP,
     };
+    use windows::core::w;
 
     if OVERLAY_OWNER_HWND.load(Ordering::SeqCst) != 0 {
         return;
@@ -698,7 +695,7 @@ fn overlay_owner_hwnd() -> Option<windows::Win32::Foundation::HWND> {
 #[cfg(windows)]
 fn ensure_com_initialized() -> bool {
     use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
     let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     hr == S_OK || hr == S_FALSE || hr == RPC_E_CHANGED_MODE
 }
@@ -758,13 +755,13 @@ fn apply_overlay_window_style<H: ComponentHandle>(
 ) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{COLORREF, HWND};
-    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-        GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindowLongPtrW, HWND_TOPMOST, LWA_ALPHA, SW_HIDE,
+        SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_APPWINDOW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     let window_handle = handle.window().window_handle();
@@ -879,15 +876,16 @@ pub fn apply_click_through_tool_window<H: ComponentHandle>(_handle: &H) -> bool 
 }
 
 #[cfg(not(windows))]
-pub fn apply_toast_overlay_window<H: ComponentHandle>(_handle: &H, _mouse_transparent: bool) -> bool {
+pub fn apply_toast_overlay_window<H: ComponentHandle>(
+    _handle: &H,
+    _mouse_transparent: bool,
+) -> bool {
     false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-
 
     #[test]
     fn apps_light_value_maps_dark() {

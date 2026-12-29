@@ -32,10 +32,47 @@ export struct ToastSlotInfo {
     long-body: bool,
     /// 原地替换卡片（replace_key）从已有态继承的最小高度（逻辑像素）：内容变短时不缩小，保证切换前后位置一致。
     min-height: float,
+    action1: string,
+    action2: string,
+    reply-available: bool,
+}
+
+// Toast 卡片底部动作按钮（最多两个通知动作 + 回复）
+component ToastActionButton inherits Rectangle {
+    in property <string> label: "";
+    callback clicked();
+    height: 30px;
+    width: Math.min(148px, Math.max(56px, action-label.preferred-width + 24px));
+    border-radius: 8px;
+    background: Theme.secondary-container;
+    clip: true;
+
+    action-label := MdText {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.label;
+        type-size: 12px;
+        type-line-height-factor: Theme.type-label-medium-line-height-factor;
+        type-weight: Theme.type-label-medium-weight;
+        type-emph-weight: Theme.type-label-medium-emph-weight;
+        type-letter-spacing: Theme.type-label-medium-letter-spacing;
+        type-emph-letter-spacing: Theme.type-label-medium-letter-spacing;
+        color: Theme.on-secondary-container;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        x: 0px; y: 0px;
+        width: parent.width;
+        height: parent.height;
+        clicked => { root.clicked(); }
+    }
 }
 
 component ToastSlotCard inherits Rectangle {
-    in property <ToastSlotInfo> info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, long-body: false, min-height: 0.0 };
+    in property <ToastSlotInfo> info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, long-body: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <bool> animations-enabled: true;
     in property <float> current-y: 0.0;
     in property <float> current-opacity: 0.0;
@@ -45,6 +82,7 @@ component ToastSlotCard inherits Rectangle {
 
     callback card-clicked(int);
     callback card-dismissed(int);
+    callback card-action(int, int);
     callback card-height-changed(int, float);
 
     // 固定常驻槽位：仅做直接属性绑定，绝不对 y / opacity 叠加 animate
@@ -219,13 +257,35 @@ component ToastSlotCard inherits Rectangle {
                     }
                 }
             }
+
+            if root.info.action1 != "" || root.info.action2 != "" || root.info.reply-available : HorizontalLayout {
+                width: parent.width - 32px;
+                height: 30px;
+                spacing: 6px;
+                alignment: start;
+
+                if root.info.action1 != "" : ToastActionButton {
+                    label: root.info.action1;
+                    clicked => { root.card-action(root.info.id, 0); }
+                }
+                if root.info.action2 != "" : ToastActionButton {
+                    label: root.info.action2;
+                    clicked => { root.card-action(root.info.id, 1); }
+                }
+                if root.info.reply-available : ToastActionButton {
+                    label: "回复";
+                    clicked => { root.card-action(root.info.id, 2); }
+                }
+            }
         }
 
-        // 卡片主体点击区域
+        // 卡片主体点击区域（有动作按钮时让出底部按钮行，避免主体点击吞掉按钮事件）
         TouchArea {
             x: 0px; y: 0px;
             width: parent.width;
-            height: parent.height;
+            height: (root.info.action1 != "" || root.info.action2 != "" || root.info.reply-available)
+                ? Math.max(0px, card-layout.preferred-height - 38px)
+                : parent.height;
             enabled: !root.info.exiting;
             mouse-cursor: pointer;
             pointer-event(ev) => {
@@ -282,40 +342,41 @@ export component ToastStackWindow inherits Window {
     in property <bool> animations-enabled: true;
     in property <float> font-scale: 1.0;
 
-    in property <ToastSlotInfo> s0-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
+    in property <ToastSlotInfo> s0-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <float> s0-current-y: 0.0;
     in property <float> s0-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s1-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
+    in property <ToastSlotInfo> s1-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <float> s1-current-y: 0.0;
     in property <float> s1-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s2-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
+    in property <ToastSlotInfo> s2-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <float> s2-current-y: 0.0;
     in property <float> s2-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s3-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
+    in property <ToastSlotInfo> s3-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <float> s3-current-y: 0.0;
     in property <float> s3-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s4-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
+    in property <ToastSlotInfo> s4-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <float> s4-current-y: 0.0;
     in property <float> s4-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s5-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
+    in property <ToastSlotInfo> s5-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <float> s5-current-y: 0.0;
     in property <float> s5-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s6-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
+    in property <ToastSlotInfo> s6-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <float> s6-current-y: 0.0;
     in property <float> s6-current-opacity: 0.0;
 
-    in property <ToastSlotInfo> s7-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0 };
+    in property <ToastSlotInfo> s7-info: { id: -1, active: false, exiting: false, sticky: false, title: "", body: "", icon: "", tone: 0, loading: false, content-visible: true, hovered: false, min-height: 0.0, action1: "", action2: "", reply-available: false };
     in property <float> s7-current-y: 0.0;
     in property <float> s7-current-opacity: 0.0;
 
     callback card-clicked(int);
     callback card-dismissed(int);
+    callback card-action(int, int);
     callback card-height-changed(int, float);
 
     width: root.card-width + 32px;
@@ -334,6 +395,7 @@ export component ToastStackWindow inherits Window {
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
+        card-action(id, which) => { root.card-action(id, which); }
         card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
     ToastSlotCard {
@@ -346,6 +408,7 @@ export component ToastStackWindow inherits Window {
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
+        card-action(id, which) => { root.card-action(id, which); }
         card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
     ToastSlotCard {
@@ -358,6 +421,7 @@ export component ToastStackWindow inherits Window {
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
+        card-action(id, which) => { root.card-action(id, which); }
         card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
     ToastSlotCard {
@@ -370,6 +434,7 @@ export component ToastStackWindow inherits Window {
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
+        card-action(id, which) => { root.card-action(id, which); }
         card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
     ToastSlotCard {
@@ -382,6 +447,7 @@ export component ToastStackWindow inherits Window {
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
+        card-action(id, which) => { root.card-action(id, which); }
         card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
     ToastSlotCard {
@@ -394,6 +460,7 @@ export component ToastStackWindow inherits Window {
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
+        card-action(id, which) => { root.card-action(id, which); }
         card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
     ToastSlotCard {
@@ -406,6 +473,7 @@ export component ToastStackWindow inherits Window {
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
+        card-action(id, which) => { root.card-action(id, which); }
         card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
     ToastSlotCard {
@@ -418,6 +486,7 @@ export component ToastStackWindow inherits Window {
         animations-enabled: root.animations-enabled;
         card-clicked(id) => { root.card-clicked(id); }
         card-dismissed(id) => { root.card-dismissed(id); }
+        card-action(id, which) => { root.card-action(id, which); }
         card-height-changed(id, h) => { root.card-height-changed(id, h); }
     }
 }
