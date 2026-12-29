@@ -55,6 +55,8 @@ pub struct ProbeOptions {
     pub device_name: String,
     pub auto_accept: bool,
     pub auto_pair: bool,
+    /// 接收手机文件时的保存目录；None 使用 `<data_dir>/received`
+    pub receive_dir: Option<PathBuf>,
 }
 
 /// 内置 KDE Connect 服务向 MD3 Notify 主程序投递的事件。
@@ -507,7 +509,13 @@ fn spawn_receive_payload(
     thread::spawn(move || {
         let (downloads, identity) = {
             let st = shared.lock().unwrap();
-            (st.opts.data_dir.join("received"), st.identity.clone())
+            (
+                st.opts
+                    .receive_dir
+                    .clone()
+                    .unwrap_or_else(|| st.opts.data_dir.join("received")),
+                st.identity.clone(),
+            )
         };
         if let Err(e) = fs::create_dir_all(&downloads) {
             logger.log(format!("创建接收目录失败：{e}"));
@@ -627,6 +635,7 @@ fn start_send_file(
     path: &Path,
     shared: &Arc<Mutex<Shared>>,
     logger: &Arc<Logger>,
+    target_id: Option<&str>,
 ) -> Result<(), String> {
     let meta = fs::metadata(path).map_err(|e| format!("读取文件信息失败：{e}"))?;
     if !meta.is_file() {
@@ -642,17 +651,28 @@ fn start_send_file(
     let port = listener.local_addr().map_err(|e| format!("读取载荷端口失败：{e}"))?.port();
     let (peer_id, sender, peer_cert_der, identity) = {
         let shared = shared.lock().unwrap();
-        let Some((id, peer)) = shared
-            .devices
-            .iter()
-            .find(|(id, p)| p.connected && p.paired && shared.connections.contains_key(*id))
-            .or_else(|| {
-                shared
-                    .devices
-                    .iter()
-                    .find(|(id, p)| p.connected && shared.connections.contains_key(*id))
-            })
-        else {
+        let chosen = if let Some(target) = target_id.filter(|t| !t.trim().is_empty()) {
+            let target = target.trim();
+            let found = shared.devices.iter().find(|(id, p)| {
+                id.as_str() == target && p.connected && p.paired && shared.connections.contains_key(*id)
+            });
+            if found.is_none() {
+                return Err(format!("指定的发送设备未连接：{target}"));
+            }
+            found
+        } else {
+            shared
+                .devices
+                .iter()
+                .find(|(id, p)| p.connected && p.paired && shared.connections.contains_key(*id))
+                .or_else(|| {
+                    shared
+                        .devices
+                        .iter()
+                        .find(|(id, p)| p.connected && shared.connections.contains_key(*id))
+                })
+        };
+        let Some((id, peer)) = chosen else {
             return Err("没有已连接的设备".to_string());
         };
         let Some((_, tx)) = shared.connections.get(id) else {
@@ -1722,7 +1742,143 @@ impl KdeService {
     }
 
     pub fn send_file(&self, path: &Path) -> Result<(), String> {
-        start_send_file(path, &self.shared, &self.logger)
+        start_send_file(path, &self.shared, &self.logger, None)
+    }
+
+    pub fn send_file_to(&self, target_id: Option<&str>, path: &Path) -> Result<(), String> {
+        start_send_file(path, &self.shared, &self.logger, target_id)
+    }
+
+    /// 已配对设备：返回 (id, 名称, 是否已连接)。
+    pub fn paired_devices(&self) -> Vec<(String, String, bool)> {
+        let st = self.shared.lock().unwrap();
+        let mut list: Vec<(String, String, bool)> = st
+            .trusted
+            .keys()
+            .map(|id| {
+                let peer = st.devices.get(id);
+                let name = peer
+                    .and_then(|p| p.device_name.clone())
+                    .unwrap_or_else(|| id.clone());
+                let connected = peer
+                    .map(|p| p.connected && st.connections.contains_key(id))
+                    .unwrap_or(false);
+                (id.clone(), name, connected)
+            })
+            .collect();
+        list.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        list
+    }
+
+    /// 待确认的手机发起配对请求：返回 (id, 名称)。
+    pub fn pending_pairings(&self) -> Vec<(String, String)> {
+        let st = self.shared.lock().unwrap();
+        st.pending_pair
+            .keys()
+            .map(|id| {
+                let name = st
+                    .devices
+                    .get(id)
+                    .and_then(|p| p.device_name.clone())
+                    .unwrap_or_else(|| id.clone());
+                (id.clone(), name)
+            })
+            .collect()
+    }
+
+    fn send_to_peer(&self, device_id: &str, packet: &Value) -> Result<(), String> {
+        let line = packet.to_string();
+        let st = self.shared.lock().unwrap();
+        let Some((_, tx)) = st.connections.get(device_id) else {
+            return Err("设备连接已失效".to_string());
+        };
+        tx.send(line).map_err(|e| format!("发送数据包失败：{e}"))
+    }
+
+    pub fn accept_pairing(&self, device_id: &str) -> Result<(), String> {
+        let cert = {
+            let mut st = self.shared.lock().unwrap();
+            let Some(cert) = st.devices.get(device_id).and_then(|p| p.cert_der.clone()) else {
+                return Err("缺少对方设备证书，请等待手机重新发起配对".to_string());
+            };
+            save_trusted(&mut st, &self.logger, device_id, &cert);
+            st.pair_requested_at.remove(device_id);
+            cert
+        };
+        let _ = cert;
+        self.logger.log(format!("已接受配对请求：{device_id}"));
+        let _ = self.send_to_peer(
+            device_id,
+            &json!({
+                "id": 0,
+                "type": "kdeconnect.pair",
+                "body": { "pair": true }
+            }),
+        );
+        let name = {
+            let st = self.shared.lock().unwrap();
+            st.devices
+                .get(device_id)
+                .and_then(|p| p.device_name.clone())
+                .unwrap_or_else(|| device_id.to_string())
+        };
+        emit_event(
+            &self.shared,
+            KdeEvent::Status(format!("已接受配对：{name}")),
+        );
+        Ok(())
+    }
+
+    pub fn reject_pairing(&self, device_id: &str) -> Result<(), String> {
+        {
+            let mut st = self.shared.lock().unwrap();
+            st.pending_pair.remove(device_id);
+            st.pair_requested_at.remove(device_id);
+        }
+        self.logger.log(format!("已拒绝配对请求：{device_id}"));
+        let _ = self.send_to_peer(
+            device_id,
+            &json!({
+                "id": 0,
+                "type": "kdeconnect.pair",
+                "body": { "pair": false }
+            }),
+        );
+        Ok(())
+    }
+
+    pub fn forget_device(&self, device_id: &str) -> Result<(), String> {
+        let name = {
+            let mut st = self.shared.lock().unwrap();
+            let name = st
+                .devices
+                .get(device_id)
+                .and_then(|p| p.device_name.clone())
+                .unwrap_or_else(|| device_id.to_string());
+            remove_trusted(&mut st, &self.logger, device_id);
+            name
+        };
+        let _ = self.send_to_peer(
+            device_id,
+            &json!({
+                "id": 0,
+                "type": "kdeconnect.pair",
+                "body": { "pair": false }
+            }),
+        );
+        emit_event(
+            &self.shared,
+            KdeEvent::Status(format!("已取消配对：{name}")),
+        );
+        Ok(())
+    }
+
+    pub fn receive_dir(&self, fallback: &Path) -> PathBuf {
+        let st = self.shared.lock().unwrap();
+        st.opts
+            .receive_dir
+            .clone()
+            .unwrap_or_else(|| fallback.join("received"))
     }
 
     pub fn probe_ip(&self, ip: IpAddr, port: u16) -> Result<(), String> {
@@ -2055,7 +2211,7 @@ fn handle_command(cmd_line: &str, shared: &Arc<Mutex<Shared>>, logger: &Arc<Logg
             if arg.is_empty() {
                 return Err("用法：send <文件路径>".to_string());
             }
-            start_send_file(Path::new(arg), shared, logger)
+            start_send_file(Path::new(arg), shared, logger, None)
         }
         _ if cmd.starts_with('.') || cmd.ends_with(".exe") => Err(
             "这里已经是 kde-probe 的命令行；不要再输入 .\\kde-probe.exe。要重启请先输入 quit，再在外层 PowerShell 运行"

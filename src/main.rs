@@ -36,8 +36,9 @@ use notif_watch::{NotifAccessState, NotifMsg, NotifWatchHandle};
 use scrcpy::{AdbDevice, HotkeyHandle, ScrcpyController, ToggleOutcome};
 use send_to_phone::KdeDevice;
 use settings_ui::{
-    SettingsWindow, SyncthingDeviceItem, SyncthingFolderItem, SyncthingPendingDeviceItem,
-    SyncthingPendingFolderItem, SyncthingShareItem,
+    KdeBuiltinDeviceItem, KdePendingPairItem, SettingsWindow, SyncthingDeviceItem,
+    SyncthingFolderItem, SyncthingPendingDeviceItem, SyncthingPendingFolderItem,
+    SyncthingShareItem,
 };
 use shutdown::ShutdownManager;
 use slint::{
@@ -2079,6 +2080,9 @@ fn open_settings_window(
     cfg: &Rc<RefCell<AppConfig>>,
     toasts: &Rc<ToastManager>,
     notif_handle: &Rc<NotifWatchHandle>,
+    kde_builtin: &Rc<RefCell<Option<KdeService>>>,
+    kde_builtin_status: &Rc<RefCell<String>>,
+    kde_ipc_port: u16,
     base_dir: &Path,
 ) {
     let mut guard = slot.borrow_mut();
@@ -2421,6 +2425,201 @@ fn open_settings_window(
             };
             if let (Some(serial), Some(win)) = (serial, weak.upgrade()) {
                 win.set_primary_serial(SharedString::from(serial));
+            }
+        });
+    }
+
+    // 内置 KDE Connect：设备管理 / 配对请求 / 目标选择 / 重启 / 接收目录与日志
+    {
+        let service = Rc::clone(kde_builtin);
+        let toasts = Rc::clone(toasts);
+        window.on_kde_builtin_accept_pair(move |id| {
+            let id = id.to_string();
+            let result = {
+                let guard = service.borrow();
+                match guard.as_ref() {
+                    Some(svc) => svc.accept_pairing(&id),
+                    None => Err("内置 KDE Connect 未启用".to_string()),
+                }
+            };
+            if let Err(err) = result {
+                toasts.show_toned("接受配对失败", &err, "error", 3600, 2);
+            }
+        });
+    }
+    {
+        let service = Rc::clone(kde_builtin);
+        let toasts = Rc::clone(toasts);
+        window.on_kde_builtin_reject_pair(move |id| {
+            let id = id.to_string();
+            let result = {
+                let guard = service.borrow();
+                match guard.as_ref() {
+                    Some(svc) => svc.reject_pairing(&id),
+                    None => Err("内置 KDE Connect 未启用".to_string()),
+                }
+            };
+            if let Err(err) = result {
+                toasts.show_toned("拒绝配对失败", &err, "error", 3600, 2);
+            }
+        });
+    }
+    {
+        let service = Rc::clone(kde_builtin);
+        let cfg_rc = Rc::clone(cfg);
+        let toasts = Rc::clone(toasts);
+        let base_dir_owned = base_dir.to_path_buf();
+        let weak = weak.clone();
+        window.on_kde_builtin_forget(move |id| {
+            let id = id.to_string();
+            let result = {
+                let guard = service.borrow();
+                match guard.as_ref() {
+                    Some(svc) => svc.forget_device(&id),
+                    None => Err("内置 KDE Connect 未启用".to_string()),
+                }
+            };
+            match result {
+                Ok(()) => {
+                    if cfg_rc.borrow().kde_builtin_target_id.trim() == id.as_str() {
+                        {
+                            let mut c = cfg_rc.borrow_mut();
+                            c.kde_builtin_target_id.clear();
+                            let _ = c.save(&base_dir_owned);
+                        }
+                        if let Some(win) = weak.upgrade() {
+                            win.set_kde_builtin_target_id(SharedString::from(""));
+                        }
+                    }
+                }
+                Err(err) => toasts.show_toned("取消配对失败", &err, "error", 3600, 2),
+            }
+        });
+    }
+    {
+        let cfg_rc = Rc::clone(cfg);
+        let base_dir_owned = base_dir.to_path_buf();
+        let weak = weak.clone();
+        window.on_kde_builtin_select_target(move |id| {
+            let id = id.trim().to_string();
+            if let Some(win) = weak.upgrade() {
+                win.set_kde_builtin_target_id(SharedString::from(id.as_str()));
+            }
+            {
+                let mut c = cfg_rc.borrow_mut();
+                c.kde_builtin_target_id = id;
+                let _ = c.save(&base_dir_owned);
+            }
+        });
+    }
+    {
+        let service = Rc::clone(kde_builtin);
+        let weak = weak.clone();
+        let toasts = Rc::clone(toasts);
+        window.on_kde_builtin_probe(move || {
+            let Some(win) = weak.upgrade() else { return };
+            let raw = win.get_kde_builtin_probe_ip().trim().to_string();
+            if raw.is_empty() {
+                toasts.show_toned("请输入手机 IP", "例如 192.168.2.183 或 192.168.2.183:1716", "通知", 3200, 0);
+                return;
+            }
+            let (ip_part, port) = match raw.split_once(':') {
+                Some((ip, p)) => (ip, p.parse::<u16>().unwrap_or(1716)),
+                None => (raw.as_str(), 1716),
+            };
+            let ip: std::net::IpAddr = match ip_part.parse() {
+                Ok(ip) => ip,
+                Err(_) => {
+                    toasts.show_toned("IP 格式不正确", "请输入类似 192.168.2.183 的局域网 IP", "error", 3200, 2);
+                    return;
+                }
+            };
+            let result = {
+                let guard = service.borrow();
+                match guard.as_ref() {
+                    Some(svc) => svc.probe_ip(ip, port),
+                    None => Err("内置 KDE Connect 未启用，请先开启并点应用/保存".to_string()),
+                }
+            };
+            match result {
+                Ok(()) => toasts.show_toned(
+                    "已发送探测包",
+                    &format!("已向 {ip}:{port} 发送连接探测，请保持手机 KDE Connect 打开"),
+                    "check",
+                    3200,
+                    1,
+                ),
+                Err(err) => toasts.show_toned("探测失败", &err, "error", 3600, 2),
+            }
+        });
+    }
+    {
+        let service = Rc::clone(kde_builtin);
+        let status = Rc::clone(kde_builtin_status);
+        let cfg_rc = Rc::clone(cfg);
+        let toasts = Rc::clone(toasts);
+        let base_dir_owned = base_dir.to_path_buf();
+        let weak = weak.clone();
+        window.on_kde_builtin_restart(move || {
+            let cfg_now = cfg_rc.borrow().clone();
+            restart_kde_builtin_service(
+                &service,
+                &status,
+                &cfg_now,
+                &base_dir_owned,
+                &toasts,
+                kde_ipc_port,
+            );
+            if let Some(win) = weak.upgrade() {
+                win.set_kde_builtin_status(SharedString::from(status.borrow().as_str()));
+                sync_kde_builtin_ui(
+                    &win,
+                    service.borrow().as_ref(),
+                    &cfg_now,
+                    &base_dir_owned,
+                );
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        window.on_browse_kde_receive_dir(move || {
+            let Some(path) = pick_folder_dialog() else { return };
+            if let Some(win) = weak.upgrade() {
+                win.set_kde_builtin_receive_dir(SharedString::from(path));
+            }
+        });
+    }
+    {
+        let weak = weak.clone();
+        let toasts = Rc::clone(toasts);
+        let base_dir_owned = base_dir.to_path_buf();
+        window.on_open_kde_receive_dir(move || {
+            let dir = weak
+                .upgrade()
+                .map(|w| w.get_kde_builtin_receive_dir().trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| base_dir_owned.join("kde").join("received"));
+            let _ = std::fs::create_dir_all(&dir);
+            let dir_text = dir.to_string_lossy().to_string();
+            if !open_path_with_default(&dir_text) {
+                toasts.show_toned("打开接收目录失败", &dir_text, "error", 3600, 2);
+            }
+        });
+    }
+    {
+        let toasts = Rc::clone(toasts);
+        let base_dir_owned = base_dir.to_path_buf();
+        window.on_open_kde_log(move || {
+            let path = base_dir_owned.join("kde").join("kde.log");
+            if !path.exists() {
+                toasts.show_toned("暂无日志", "启用内置 KDE Connect 后才会生成 kde.log", "通知", 3200, 0);
+                return;
+            }
+            let path_text = path.to_string_lossy().to_string();
+            if !open_path_with_default(&path_text) {
+                toasts.show_toned("打开日志失败", &path_text, "error", 3600, 2);
             }
         });
     }
@@ -3319,6 +3518,54 @@ fn try_send_files_via_ipc(base_dir: &Path, files: &[String]) -> bool {
         .unwrap_or(false)
 }
 
+fn sync_kde_builtin_ui(
+    window: &SettingsWindow,
+    service: Option<&KdeService>,
+    cfg: &AppConfig,
+    base_dir: &Path,
+) {
+    let target_id = cfg.kde_builtin_target_id.trim();
+    let devices: Vec<KdeBuiltinDeviceItem> = service
+        .map(|svc| {
+            svc.paired_devices()
+                .into_iter()
+                .map(|(id, name, connected)| KdeBuiltinDeviceItem {
+                    selected: !target_id.is_empty() && id == target_id,
+                    status: SharedString::from(if connected { "已连接" } else { "已配对，离线" }),
+                    id: SharedString::from(id),
+                    name: SharedString::from(name),
+                    connected,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let pending: Vec<KdePendingPairItem> = service
+        .map(|svc| {
+            svc.pending_pairings()
+                .into_iter()
+                .map(|(id, name)| KdePendingPairItem {
+                    id: SharedString::from(id),
+                    name: SharedString::from(name),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let effective = service
+        .map(|svc| svc.receive_dir(&base_dir.join("kde")))
+        .unwrap_or_else(|| {
+            if cfg.kde_builtin_receive_dir.trim().is_empty() {
+                base_dir.join("kde").join("received")
+            } else {
+                PathBuf::from(cfg.kde_builtin_receive_dir.trim())
+            }
+        });
+    window.set_kde_builtin_devices(ModelRc::new(VecModel::from(devices)));
+    window.set_kde_builtin_pending(ModelRc::new(VecModel::from(pending)));
+    window.set_kde_builtin_receive_dir_effective(SharedString::from(
+        effective.to_string_lossy().as_ref(),
+    ));
+}
+
 fn restart_kde_builtin_service(
     service: &Rc<RefCell<Option<KdeService>>>,
     status: &Rc<RefCell<String>>,
@@ -3338,11 +3585,21 @@ fn restart_kde_builtin_service(
         return;
     }
     *status.borrow_mut() = "正在启动…".to_string();
+    let device_name = if cfg.kde_builtin_device_name.trim().is_empty() {
+        "MD3 Notify".to_string()
+    } else {
+        cfg.kde_builtin_device_name.trim().to_string()
+    };
     let opts = ProbeOptions {
         data_dir: base_dir.join("kde"),
-        device_name: "MD3 Notify".to_string(),
+        device_name,
         auto_accept: cfg.kde_builtin_auto_accept,
         auto_pair: true,
+        receive_dir: if cfg.kde_builtin_receive_dir.trim().is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(cfg.kde_builtin_receive_dir.trim()))
+        },
     };
     match KdeService::start(opts) {
         Ok(svc) => {
@@ -3353,8 +3610,14 @@ fn restart_kde_builtin_service(
             }
         }
         Err(err) => {
-            *status.borrow_mut() = format!("启动失败：{err}");
-            toasts.show_toned("内置 KDE Connect 启动失败", &err, "error", 4600, 2);
+            let hint = if err.contains("绑定 UDP") || err.contains("绑定 TCP") {
+                "（请确认已退出/卸载官方 KDE Connect，且没有其他 kde-probe 占用 1716 端口）"
+            } else {
+                ""
+            };
+            let msg = format!("{err}{hint}");
+            *status.borrow_mut() = format!("启动失败：{msg}");
+            toasts.show_toned("内置 KDE Connect 启动失败", &msg, "error", 5200, 2);
         }
     }
 }
@@ -3387,11 +3650,18 @@ fn handle_kde_ipc_send(
         return;
     }
     let cfg_now = cfg.borrow().clone();
-    let label = if cfg_now.device_label.trim().is_empty() {
-        "手机".to_string()
+    let target_id = cfg_now.kde_builtin_target_id.trim();
+    let target_opt = if target_id.is_empty() {
+        None
     } else {
-        cfg_now.device_label.trim().to_string()
+        Some(target_id)
     };
+    let label = svc
+        .paired_devices()
+        .into_iter()
+        .find(|(id, _, _)| target_opt.map(|t| t == id).unwrap_or(true))
+        .map(|(_, name, _)| name)
+        .unwrap_or_else(|| "手机".to_string());
     let summary = send_to_phone::send_file_summary(&files)
         .map(|(body, _)| body)
         .unwrap_or_else(|_| format!("共 {} 个文件", files.len()));
@@ -3409,7 +3679,7 @@ fn handle_kde_ipc_send(
         );
     }
     for file in &files {
-        if let Err(err) = svc.send_file(Path::new(file)) {
+        if let Err(err) = svc.send_file_to(target_opt, Path::new(file)) {
             if cfg_now.send_notify_enabled {
                 toasts.finish_by_key(
                     "kde_builtin_send",
@@ -3627,10 +3897,10 @@ fn pump_kde_builtin_events(
                 toasts.show_toned(
                     "手机请求配对",
                     &format!(
-                        "{device_name} 请求配对：可在手机端接受电脑发起的配对，或在设置中开启「自动接受手机发起的配对」"
+                        "{device_name} 请求配对：请到 设置 → KDE Connect →「配对与设备」点接受，或开启「自动接受手机发起的配对」"
                     ),
                     "通知",
-                    4200,
+                    4600,
                     1,
                 );
             }
@@ -4526,9 +4796,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &poll_notif_handle,
                         ) {
                             Ok(new_cfg) => {
-                                if old_cfg_snapshot.kde_builtin_enabled != new_cfg.kde_builtin_enabled
+                                let kde_restart_needed = old_cfg_snapshot.kde_builtin_enabled
+                                    != new_cfg.kde_builtin_enabled
                                     || old_cfg_snapshot.kde_builtin_auto_accept
                                         != new_cfg.kde_builtin_auto_accept
+                                    || old_cfg_snapshot.kde_builtin_device_name
+                                        != new_cfg.kde_builtin_device_name
+                                    || old_cfg_snapshot.kde_builtin_receive_dir
+                                        != new_cfg.kde_builtin_receive_dir;
+                                if kde_restart_needed
+                                    || (new_cfg.kde_builtin_enabled
+                                        && poll_kde_builtin.borrow().is_none())
                                 {
                                     restart_kde_builtin_service(
                                         &poll_kde_builtin,
@@ -4542,6 +4820,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         poll_kde_builtin_status.borrow().as_str(),
                                     ));
                                 }
+                                sync_kde_builtin_ui(
+                                    &window,
+                                    poll_kde_builtin.borrow().as_ref(),
+                                    &new_cfg,
+                                    &poll_base_dir,
+                                );
                                 app_tray.sync_from_config(&new_cfg);
                                 adb_next_refresh = 0;
                                 poll_syncthing_page.borrow_mut().next_refresh = Some(Instant::now());
@@ -4751,6 +5035,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         win.set_kde_builtin_status(SharedString::from(status.as_str()));
                     }
                 }
+                if theme_ticks % 4 == 0 {
+                    if let Some(win) = poll_settings_window.borrow().as_ref() {
+                        let cfg_now = poll_cfg.borrow();
+                        sync_kde_builtin_ui(&win, guard.as_ref(), &cfg_now, &poll_base_dir);
+                    }
+                }
             }
             // 0.2 KDE 设备懒加载结果轮询（只在设置窗口存在时）
             {
@@ -4891,6 +5181,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &poll_cfg,
                         &poll_toasts,
                         &poll_notif_handle,
+                        &poll_kde_builtin,
+                        &poll_kde_builtin_status,
+                        kde_ipc_port,
                         &poll_base_dir,
                     );
                 } else if ev.id == toggle_id {
@@ -5299,7 +5592,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if suppressed {
                         continue;
                     }
-                    let (preview, sound_enabled, sound_preset, sound_file, display_ms, paused) = {
+                    let (
+                        preview,
+                        sound_enabled,
+                        sound_preset,
+                        sound_file,
+                        display_ms,
+                        paused,
+                        kde_clipboard_sync,
+                    ) = {
                         let cfg_now = poll_cfg.borrow();
                         (
                             preview_text(&text, 120),
@@ -5308,8 +5609,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             cfg_now.notif_sound_file.clone(),
                             cfg_now.clip_display_ms,
                             cfg_now.pause_clipboard_notifications,
+                            cfg_now.kde_builtin_enabled && cfg_now.kde_builtin_clipboard_sync,
                         )
                     };
+                    if kde_clipboard_sync {
+                        if let Some(svc) = poll_kde_builtin.borrow().as_ref() {
+                            if svc.has_connection() {
+                                let _ = svc.send_clipboard(&text);
+                            }
+                        }
+                    }
                     if paused {
                         continue;
                     }

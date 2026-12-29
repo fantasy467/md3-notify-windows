@@ -171,6 +171,14 @@ pub struct AppConfig {
     pub kde_builtin_enabled: bool,
     /// 自动接受手机发起的配对请求（默认关闭；由手机端接受电脑发起的配对更安全）
     pub kde_builtin_auto_accept: bool,
+    /// 内置 KDE 设备名（显示在手机 KDE Connect 的设备列表中）
+    pub kde_builtin_device_name: String,
+    /// 内置 KDE 接收手机文件的保存目录（留空使用数据目录下 received）
+    pub kde_builtin_receive_dir: String,
+    /// 电脑剪贴板改动自动同步到手机（双向剪贴板的电脑→手机方向）
+    pub kde_builtin_clipboard_sync: bool,
+    /// 内置 KDE 发送文件时优先使用的已配对设备 ID（留空自动选第一台已连接设备）
+    pub kde_builtin_target_id: String,
     /// 设置窗口上次关闭时的大小（物理像素），下次打开恢复并居中
     pub settings_window_w: Option<i32>,
     pub settings_window_h: Option<i32>,
@@ -345,6 +353,10 @@ impl Default for AppConfig {
             kdeconnect_cli_path: String::new(),
             kde_builtin_enabled: false,
             kde_builtin_auto_accept: false,
+            kde_builtin_device_name: "MD3 Notify".to_string(),
+            kde_builtin_receive_dir: String::new(),
+            kde_builtin_clipboard_sync: true,
+            kde_builtin_target_id: String::new(),
             settings_window_w: None,
             settings_window_h: None,
             editor_window_w: None,

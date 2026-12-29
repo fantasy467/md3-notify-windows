@@ -436,6 +436,10 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_kdeconnect_cli_path(SharedString::from(cfg.kdeconnect_cli_path.as_str()));
     window.set_kde_builtin_enabled(cfg.kde_builtin_enabled);
     window.set_kde_builtin_auto_accept(cfg.kde_builtin_auto_accept);
+    window.set_kde_builtin_device_name(SharedString::from(cfg.kde_builtin_device_name.as_str()));
+    window.set_kde_builtin_receive_dir(SharedString::from(cfg.kde_builtin_receive_dir.as_str()));
+    window.set_kde_builtin_clipboard_sync(cfg.kde_builtin_clipboard_sync);
+    window.set_kde_builtin_target_id(SharedString::from(cfg.kde_builtin_target_id.as_str()));
 
     window.set_kde_device_labels(slint::ModelRc::new(slint::VecModel::from(Vec::<SharedString>::new())));
     window.set_kde_device_index(-1);
@@ -723,6 +727,14 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.kdeconnect_cli_path = text(window.get_kdeconnect_cli_path()).trim().to_string();
     cfg.kde_builtin_enabled = window.get_kde_builtin_enabled();
     cfg.kde_builtin_auto_accept = window.get_kde_builtin_auto_accept();
+    cfg.kde_builtin_device_name = if text(window.get_kde_builtin_device_name()).trim().is_empty() {
+        "MD3 Notify".to_string()
+    } else {
+        text(window.get_kde_builtin_device_name()).trim().to_string()
+    };
+    cfg.kde_builtin_receive_dir = text(window.get_kde_builtin_receive_dir()).trim().to_string();
+    cfg.kde_builtin_clipboard_sync = window.get_kde_builtin_clipboard_sync();
+    cfg.kde_builtin_target_id = text(window.get_kde_builtin_target_id()).trim().to_string();
 
     cfg
 }

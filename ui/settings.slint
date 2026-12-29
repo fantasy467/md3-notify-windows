@@ -62,6 +62,19 @@ export struct SyncthingShareItem {
     selected: bool,
 }
 
+export struct KdeBuiltinDeviceItem {
+    id: string,
+    name: string,
+    status: string,
+    connected: bool,
+    selected: bool,
+}
+
+export struct KdePendingPairItem {
+    id: string,
+    name: string,
+}
+
 // 桌面紧凑设置窗口：9 个页面 / 4 个导航分组，纯白无框极轻分组样式。
 // 普通文本不写 font-family，统一由 Window.default-font-family: Theme.font-family 根入口继承。
 
@@ -256,6 +269,73 @@ component SettingGroup inherits VerticalLayout {
 
     GroupTitle { label: root.title; }
     @children
+}
+
+// 页内新手引导卡片：浅主题底 + 编号步骤 + 补充提示，不额外弹窗打断用户
+component GuideCard inherits Rectangle {
+    in property <string> title: "第一次用？";
+    in property <[string]> steps: [];
+    in property <string> tip: "";
+    horizontal-stretch: 1;
+    height: guide-layout.preferred-height;
+    background: Theme.secondary-container;
+    border-radius: 12px;
+    border-width: 0px;
+    clip: true;
+
+    guide-layout := VerticalLayout {
+        x: 0px; y: 0px;
+        width: parent.width;
+        height: parent.height;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 7px;
+
+        MdText {
+            text: root.title;
+            type-size: 13px;
+            type-weight: Theme.type-label-large-weight;
+            color: Theme.on-secondary-container;
+            wrap: no-wrap;
+        }
+        for step[idx] in root.steps : HorizontalLayout {
+            spacing: 8px;
+            height: step-text.preferred-height;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.primary;
+                MdText {
+                    width: 20px;
+                    height: 20px;
+                    text: (idx + 1);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    type-size: 11px;
+                    type-weight: Theme.type-label-medium-weight;
+                    color: Theme.on-primary;
+                }
+            }
+            step-text := MdText {
+                horizontal-stretch: 1;
+                text: step;
+                type-size: 12px;
+                color: Theme.on-secondary-container;
+                wrap: word-wrap;
+                horizontal-alignment: left;
+            }
+        }
+        if root.tip != "" : MdText {
+            text: root.tip;
+            type-size: 11px;
+            color: Theme.on-secondary-container;
+            wrap: word-wrap;
+            horizontal-alignment: left;
+        }
+    }
 }
 
 component GroupBox inherits VerticalLayout {
@@ -1576,6 +1656,15 @@ export component SettingsWindow inherits Window {
     in-out property <string> kde-status-short: "未加载";
     in-out property <bool> kde-builtin-enabled: false;
     in-out property <bool> kde-builtin-auto-accept: false;
+    in-out property <bool> kde-builtin-clipboard-sync: true;
+    in-out property <string> kde-builtin-device-name: "MD3 Notify";
+    in-out property <string> kde-builtin-receive-dir: "";
+    in property <string> kde-builtin-receive-dir-effective: "";
+    in-out property <string> kde-builtin-target-id: "";
+    in-out property <string> kde-builtin-probe-ip: "";
+    in property <[KdeBuiltinDeviceItem]> kde-builtin-devices: [];
+    in property <[KdePendingPairItem]> kde-builtin-pending: [];
+    in-out property <bool> kde-show-legacy-cli: false;
     in property <string> kde-builtin-status: "未启用";
     in property <string> sendto-status-text: "正在检测右键「发送到手机」快捷方式…";
     in property <bool> sendto-status-ok: false;
@@ -1618,6 +1707,15 @@ export component SettingsWindow inherits Window {
     callback tab-changed(int);
     callback kde-device-picked(int);
     callback kde-refresh();
+    callback kde-builtin-accept-pair(string);
+    callback kde-builtin-reject-pair(string);
+    callback kde-builtin-forget(string);
+    callback kde-builtin-select-target(string);
+    callback kde-builtin-probe();
+    callback kde-builtin-restart();
+    callback browse-kde-receive-dir();
+    callback open-kde-receive-dir();
+    callback open-kde-log();
     callback pick-watch-folder();
     callback refresh-adb();
     callback adb-device-picked(int);
@@ -1831,6 +1929,31 @@ export component SettingsWindow inherits Window {
                 if root.current-tab == 0 : VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 10px;
+
+                    SettingGroup {
+                        title: "第一次用？三步搞定";
+                        GuideCard {
+                            title: "从零开始把手机投到电脑";
+                            steps: [
+                                "手机打开「设置 → 关于手机」，连续点击「版本号」7 次开启开发者选项；再进入「开发者选项」打开「USB 调试」。",
+                                "用数据线连接电脑，手机弹出「允许 USB 调试」时勾选「始终允许」并点确定；回到本页点下方「刷新设备」，应能看到已连接设备。",
+                                "确认 scrcpy.exe / adb.exe 留空自动检测（精简版未安装时会提示），点右下角「应用」或「保存」；之后点托盘图标或右键托盘「开启投屏」即可投屏。"
+                            ];
+                            tip: "无线调试（Android 11+）：先在手机「开发者选项 → 无线调试」完成一次配对（系统 adb pair 或先 USB 连接执行 adb tcpip），再到「窗口与控制」把 --tcpip 填 auto 或 手机IP:端口。找不到设备时先点刷新；仍无设备请检查驱动/数据线/USB 调试授权。";
+                        }
+                        ActionRow {
+                            outer-bl: true;
+                            outer-br: true;
+                            title: "连接检查";
+                            subtitle: root.adb-status;
+                            SmallBtn {
+                                width: 88px;
+                                label: root.adb-loading ? "刷新中…" : "刷新设备";
+                                enabled: !root.adb-loading;
+                                clicked => { root.refresh-adb(); }
+                            }
+                        }
+                    }
 
                     SettingGroup {
                         title: "连接与设备";
@@ -2917,42 +3040,110 @@ export component SettingsWindow inherits Window {
                     spacing: 10px;
 
                     SettingGroup {
-                        title: "内置 KDE Connect（Rust 实验）";
+                        title: "第一次用？三步搞定";
+                        GuideCard {
+                            title: "不用装官方桌面版，直接用手机 KDE Connect";
+                            steps: [
+                                "手机安装官方 KDE Connect（推荐 Shizuku 版，支持 Android 10+ 后台同步剪贴板）。电脑不要再启动官方 KDE Connect 桌面版：如果装过，请退出或卸载，避免占用 UDP 1716。",
+                                "手机和电脑连同一个 Wi-Fi，勾选下方「启用内置 KDE Connect」，点右下角「应用」或「保存」。Windows 防火墙弹窗时点「允许访问」。",
+                                "手机 KDE Connect 会自动发现「MD3 Notify」并发起配对，在手机上点接受；如果手机先发起，会在下方「待确认配对请求」出现，点「接受」即可。配对后即可收通知、同步剪贴板、互传文件。"
+                            ];
+                            tip: "找不到手机先检查：同一 Wi-Fi、防火墙已放行 md3-notify.exe、官方 KDE Connect 已退出；广播被路由器挡住时，可在下方填手机 IP 手动探测。手机通知权限需在手机 KDE Connect 中开启。";
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "内置 KDE Connect（Rust 原生，无需官方桌面版）";
                         GroupBox {
                             SwitchCell {
                                 title: "启用内置 KDE Connect";
-                                subtitle: "直接与手机官方 KDE Connect App 通信，不需要官方桌面版；与官方桌面版二选一";
+                                subtitle: "直接与手机官方 KDE Connect App 通信；与官方桌面版二选一";
                                 checked <=> root.kde-builtin-enabled;
                             }
                             SwitchCell {
                                 title: "自动接受手机发起的配对";
-                                subtitle: "默认关闭；建议在手机上接受电脑发起的配对请求";
+                                subtitle: "默认关闭；建议优先在手机上接受电脑发起的配对请求";
                                 checked <=> root.kde-builtin-auto-accept;
+                            }
+                            SwitchCell {
+                                title: "电脑 → 手机剪贴板同步";
+                                subtitle: "电脑复制文字自动发到手机；手机 → 电脑剪贴板始终自动同步";
+                                checked <=> root.kde-builtin-clipboard-sync;
+                            }
+                            FieldRow {
+                                title: "设备名称";
+                                subtitle: "显示在手机 KDE Connect 设备列表中";
+                                FieldInput { text <=> root.kde-builtin-device-name; placeholder: "MD3 Notify"; }
                             }
                             ActionRow {
                                 outer-bl: true;
                                 outer-br: true;
                                 title: "内置服务状态";
                                 subtitle: root.kde-builtin-status;
+                                SmallBtn {
+                                    width: 88px;
+                                    label: "重启服务";
+                                    clicked => { root.kde-builtin-restart(); }
+                                }
                             }
                         }
                     }
 
                     SettingGroup {
-                        title: "设备";
+                        title: "配对与设备";
                         GroupBox {
-                            // 已配对设备：全宽紧凑单行（标签 + Select flex-1 + 刷新 72px + 简短状态微标）
-                            Rectangle {
+                            if root.kde-builtin-pending.length > 0 : VerticalLayout {
+                                spacing: 2px;
+                                ActionRow {
+                                    title: "待确认配对请求（" + root.kde-builtin-pending.length + "）";
+                                    subtitle: "手机发起，等待电脑接受或拒绝";
+                                }
+                                for p in root.kde-builtin-pending : Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 44px;
+                                    background: Theme.card-bg;
+                                    border-radius: 4px;
+                                    clip: true;
+                                    HorizontalLayout {
+                                        x: 0px; y: 0px;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        spacing: 8px;
+                                        cross-axis-alignment: center;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 0px;
+                                            alignment: center;
+                                            LabelText { text: p.name; }
+                                            SubText { text: p.id; }
+                                        }
+                                        SmallBtn {
+                                            width: 64px;
+                                            label: "接受";
+                                            clicked => { root.kde-builtin-accept-pair(p.id); }
+                                        }
+                                        SmallBtn {
+                                            width: 64px;
+                                            label: "拒绝";
+                                            clicked => { root.kde-builtin-reject-pair(p.id); }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.kde-builtin-devices.length == 0 : ActionRow {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "已配对设备";
+                                subtitle: "还没有已配对设备，完成上方三步后这里会出现";
+                            }
+                            for d in root.kde-builtin-devices : Rectangle {
                                 horizontal-stretch: 1;
-                                height: 44px;
+                                height: 48px;
                                 background: Theme.card-bg;
-                                border-width: 0px;
+                                border-radius: 4px;
                                 clip: true;
-                                border-top-left-radius: 12px;
-                                border-top-right-radius: 12px;
-                                border-bottom-left-radius: 4px;
-                                border-bottom-right-radius: 4px;
-
                                 HorizontalLayout {
                                     x: 0px; y: 0px;
                                     width: parent.width;
@@ -2961,94 +3152,203 @@ export component SettingsWindow inherits Window {
                                     padding-right: 12px;
                                     spacing: 8px;
                                     cross-axis-alignment: center;
-
-                                    LeftLabelColumn {
-                                        title: "已配对设备";
-                                        subtitle: "选择后自动填入 ID";
-                                        height: root.height;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        spacing: 0px;
+                                        alignment: center;
+                                        LabelText { text: d.name + (d.selected ? " · 发送目标" : ""); }
+                                        SubText {
+                                            text: d.status + " · " + d.id;
+                                            color: d.connected ? Theme.primary : Theme.on-surface-subtle;
+                                        }
                                     }
-                                    FieldSelect {
-                                        options: root.kde-device-labels;
-                                        current-index <=> root.kde-device-index;
-                                        enabled: !root.kde-loading && root.kde-device-labels.length > 0;
-                                        placeholder: root.kde-loading ? "正在加载设备…" : (root.kde-device-labels.length > 0 ? "选择设备" : "请选择设备或手动填写");
-                                        selected(idx) => { root.kde-device-picked(idx); }
+                                    SmallBtn {
+                                        width: 86px;
+                                        label: d.selected ? "当前目标" : "设为发送目标";
+                                        enabled: !d.selected;
+                                        clicked => { root.kde-builtin-select-target(d.id); }
                                     }
                                     SmallBtn {
                                         width: 72px;
-                                        horizontal-padding: 8px;
-                                        label: root.kde-loading ? "加载中…" : "刷新设备";
-                                        enabled: !root.kde-loading;
-                                        clicked => { root.kde-refresh(); }
-                                    }
-                                    SmallText {
-                                        width: 64px;
-                                        horizontal-alignment: right;
-                                        text: root.kde-status-short;
+                                        label: "取消配对";
+                                        clicked => { root.kde-builtin-forget(d.id); }
                                     }
                                 }
                             }
                             HorizontalLayout {
                                 spacing: 2px;
                                 height: 44px;
-                                CompactFieldCell {
-                                    horizontal-stretch: 65;
-                                    label-width: 84px;
-                                    title: "默认设备 ID";
-                                    subtitle: "DeviceId";
-                                    FieldInput { text <=> root.device-id; placeholder: "选择上方设备后自动填入"; }
-                                }
-                                CompactFieldCell {
-                                    horizontal-stretch: 35;
-                                    label-width: 68px;
-                                    title: "显示设备名";
-                                    subtitle: "DeviceLabel";
-                                    FieldInput { text <=> root.device-label; placeholder: "My Phone"; }
+                                ActionRow {
+                                    outer-bl: true;
+                                    title: "手动探测手机";
+                                    subtitle: "同一 Wi-Fi 广播找不到时填手机 IP";
+                                    FieldInput {
+                                        horizontal-stretch: 0;
+                                        width: 132px;
+                                        text <=> root.kde-builtin-probe-ip;
+                                        placeholder: "192.168.2.183";
+                                    }
+                                    SmallBtn {
+                                        width: 64px;
+                                        label: "连接";
+                                        clicked => { root.kde-builtin-probe(); }
+                                    }
                                 }
                             }
                             PathRow {
+                                title: "接收文件目录";
+                                subtitle: root.kde-builtin-receive-dir-effective != "" ? "当前：" + root.kde-builtin-receive-dir-effective : "留空使用默认目录";
+                                value <=> root.kde-builtin-receive-dir;
+                                placeholder: "留空 = %LOCALAPPDATA%\\MD3Notify\\kde\\received";
+                                browse => { root.browse-kde-receive-dir(); }
+                            }
+                            ActionRow {
                                 outer-bl: true;
-                                outer-br: true;
-                                title: "kdeconnect-cli";
-                                subtitle: "留空自动检测";
-                                value <=> root.kdeconnect-cli-path;
-                                placeholder: "留空自动检测 PATH / Store 路径";
-                                browse => { root.browse-kde-cli-path(); }
+                                title: "接收目录与日志";
+                                subtitle: "手机分享来的文件默认保存在接收目录";
+                                SmallBtn {
+                                    width: 96px;
+                                    label: "打开接收目录";
+                                    clicked => { root.open-kde-receive-dir(); }
+                                }
+                                SmallBtn {
+                                    width: 86px;
+                                    label: "打开日志";
+                                    clicked => { root.open-kde-log(); }
+                                }
                             }
                         }
                     }
 
                     SettingGroup {
-                        title: "发送与快捷操作";
+                        title: "高级 / 回退";
                         GroupBox {
-                            FieldRow {
-                                outer-tl: true;
-                                outer-tr: true;
-                                title: "发送失败停留时长";
-                                subtitle: "SendFailureMs，默认 6 秒";
-                                FieldInput { width: 120px; text <=> root.send-failure-ms-text; placeholder: "6"; suffix: "秒"; }
-                            }
                             ActionRow {
-                                title: "发送到手机快捷方式";
-                                subtitle: root.sendto-status-text;
+                                title: "外部 kdeconnect-cli（回退）";
+                                subtitle: "仅当你仍在使用官方 KDE Connect 桌面版时才需要填写；内置已开启时无需配置";
                                 SmallBtn {
                                     width: 72px;
-                                    label: root.sendto-status-ok ? "已就绪" : "一键创建";
-                                    enabled: !root.sendto-status-ok;
-                                    clicked => { root.create-sendto-shortcut(); }
+                                    label: root.kde-show-legacy-cli ? "收起" : "展开";
+                                    clicked => { root.kde-show-legacy-cli = !root.kde-show-legacy-cli; }
                                 }
                             }
-                            ActionRow {
-                                outer-bl: true;
-                                outer-br: true;
-                                title: "快捷操作";
-                                subtitle: "验证发送与打开 KDE Connect";
-                                SmallBtn { width: 124px; label: "测试发送文件动画"; clicked => { root.preview-send-progress(); } }
-                                SmallBtn {
-                                    width: 144px;
-                                    horizontal-padding: 14px;
-                                    label: "打开 KDE Connect";
-                                    clicked => { root.open-kde-connect(); }
+                            if root.kde-show-legacy-cli : VerticalLayout {
+                                spacing: 10px;
+
+                                SettingGroup {
+                                    title: "外部设备";
+                                    GroupBox {
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 44px;
+                                            background: Theme.card-bg;
+                                            border-width: 0px;
+                                            clip: true;
+                                            border-top-left-radius: 12px;
+                                            border-top-right-radius: 12px;
+                                            border-bottom-left-radius: 4px;
+                                            border-bottom-right-radius: 4px;
+
+                                            HorizontalLayout {
+                                                x: 0px; y: 0px;
+                                                width: parent.width;
+                                                height: parent.height;
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                spacing: 8px;
+                                                cross-axis-alignment: center;
+
+                                                LeftLabelColumn {
+                                                    title: "已配对设备";
+                                                    subtitle: "选择后自动填入 ID";
+                                                    height: root.height;
+                                                }
+                                                FieldSelect {
+                                                    options: root.kde-device-labels;
+                                                    current-index <=> root.kde-device-index;
+                                                    enabled: !root.kde-loading && root.kde-device-labels.length > 0;
+                                                    placeholder: root.kde-loading ? "正在加载设备…" : (root.kde-device-labels.length > 0 ? "选择设备" : "请选择设备或手动填写");
+                                                    selected(idx) => { root.kde-device-picked(idx); }
+                                                }
+                                                SmallBtn {
+                                                    width: 72px;
+                                                    horizontal-padding: 8px;
+                                                    label: root.kde-loading ? "加载中…" : "刷新设备";
+                                                    enabled: !root.kde-loading;
+                                                    clicked => { root.kde-refresh(); }
+                                                }
+                                                SmallText {
+                                                    width: 64px;
+                                                    horizontal-alignment: right;
+                                                    text: root.kde-status-short;
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 2px;
+                                            height: 44px;
+                                            CompactFieldCell {
+                                                horizontal-stretch: 65;
+                                                label-width: 84px;
+                                                title: "默认设备 ID";
+                                                subtitle: "DeviceId";
+                                                FieldInput { text <=> root.device-id; placeholder: "选择上方设备后自动填入"; }
+                                            }
+                                            CompactFieldCell {
+                                                horizontal-stretch: 35;
+                                                label-width: 68px;
+                                                title: "显示设备名";
+                                                subtitle: "DeviceLabel";
+                                                FieldInput { text <=> root.device-label; placeholder: "My Phone"; }
+                                            }
+                                        }
+                                        PathRow {
+                                            outer-bl: true;
+                                            outer-br: true;
+                                            title: "kdeconnect-cli";
+                                            subtitle: "留空自动检测";
+                                            value <=> root.kdeconnect-cli-path;
+                                            placeholder: "留空自动检测 PATH / Store 路径";
+                                            browse => { root.browse-kde-cli-path(); }
+                                        }
+                                    }
+                                }
+
+                                SettingGroup {
+                                    title: "发送与快捷操作";
+                                    GroupBox {
+                                        FieldRow {
+                                            outer-tl: true;
+                                            outer-tr: true;
+                                            title: "发送失败停留时长";
+                                            subtitle: "SendFailureMs，默认 6 秒";
+                                            FieldInput { width: 120px; text <=> root.send-failure-ms-text; placeholder: "6"; suffix: "秒"; }
+                                        }
+                                        ActionRow {
+                                            title: "发送到手机快捷方式";
+                                            subtitle: root.sendto-status-text;
+                                            SmallBtn {
+                                                width: 72px;
+                                                label: root.sendto-status-ok ? "已就绪" : "一键创建";
+                                                enabled: !root.sendto-status-ok;
+                                                clicked => { root.create-sendto-shortcut(); }
+                                            }
+                                        }
+                                        ActionRow {
+                                            outer-bl: true;
+                                            outer-br: true;
+                                            title: "快捷操作";
+                                            subtitle: "验证发送与打开 KDE Connect";
+                                            SmallBtn { width: 124px; label: "测试发送文件动画"; clicked => { root.preview-send-progress(); } }
+                                            SmallBtn {
+                                                width: 144px;
+                                                horizontal-padding: 14px;
+                                                label: "打开 KDE Connect";
+                                                clicked => { root.open-kde-connect(); }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3058,6 +3358,37 @@ export component SettingsWindow inherits Window {
                 if root.current-tab == 6 : VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 10px;
+
+                    SettingGroup {
+                        title: "第一次用？四步搞定";
+                        GuideCard {
+                            title: "手机和电脑双向同步文件夹";
+                            steps: [
+                                "手机安装 Syncthing（推荐 Syncthing-Fork）；电脑用完整版已自带 syncthing.exe，精简版请先安装 Syncthing，或在上方「服务与路径」填写 syncthing.exe 路径。",
+                                "在「服务与路径」确认 Syncthing 已运行，点「复制 ID」复制本机 Device ID；在手机 Syncthing 的「设备」页面添加这个 ID 发起配对。",
+                                "回到本页下方「待确认的新设备配对请求」点接受；如需双向可见，再把手机的 Device ID 用「手动填写」加入。",
+                                "点「+ 添加文件夹」选电脑本地路径并保存；在「共享给已配对设备」勾选手机；手机端接受共享的文件夹并选择保存路径，即可双向同步。"
+                            ];
+                            tip: "不需要 SyncTrayzor。手机和电脑各自选一个文件夹并互相共享即可；断网期间删除文件后重连也会同步删除。想保留电脑删除的文件，可在 Syncthing Web 管理页的高级设置里开启 Ignore Delete。";
+                        }
+                        ActionRow {
+                            outer-bl: true;
+                            outer-br: true;
+                            title: "快速操作";
+                            subtitle: "复制本机 ID 后到手机添加；服务控制见下方";
+                            SmallBtn {
+                                width: 78px;
+                                label: "复制 ID";
+                                enabled: root.syncthing-device-id != "";
+                                clicked => { root.syncthing-copy-device-id(); }
+                            }
+                            SmallBtn {
+                                width: 86px;
+                                label: "打开管理页";
+                                clicked => { root.syncthing-open-web(); }
+                            }
+                        }
+                    }
 
                     SettingGroup {
                         title: "服务与路径";

@@ -28,6 +28,7 @@ fn main() {
         device_name: "MD3 Notify".to_string(),
         auto_accept: false,
         auto_pair: true,
+        receive_dir: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
