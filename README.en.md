@@ -26,9 +26,9 @@ If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross
 
 ## What does it save? One MD3 Notify replaces three desktop apps
 
-The traditional setup means installing **official KDE Connect desktop + SyncTrayzor (Syncthing wrapper) + scrcpy** separately, plus MD3 Notify: four apps, three tray/auto-start apps and a pile of background processes. Starting with 2.9.0, the Full installer takes over all of them:
+The traditional setup means installing **official KDE Connect desktop + SyncTrayzor (Syncthing wrapper) + scrcpy** separately, plus MD3 Notify: four apps, three tray/auto-start apps and a pile of background processes. Starting with 2.10.0, the Full installer takes over all of them:
 
-| Item | Traditional separate setup | MD3 Notify 2.9.0 Full | Saved |
+| Item | Traditional separate setup | MD3 Notify 2.10.0 Full | Saved |
 | --- | --- | --- | --- |
 | Download / installer size | KDE Connect 97.9 MB + SyncTrayzor 92.6 MB + scrcpy 11.6 MB + MD3 Notify Slim 10.6 MB ≈ 212.7 MB | Single Full installer **30.05 MB** | **~182 MB download** |
 | Actual disk usage | KDE Connect unpacked ~566 MB + SyncTrayzor extracted ~227 MB + scrcpy 26 MB + MD3 Notify 24 MB ≈ 843 MB | MD3 Notify 24 MB + bundled syncthing.exe 35 MB + scrcpy 26 MB ≈ 86 MB (built-in KDE adds no files) | **~750 MB disk** |
@@ -45,12 +45,12 @@ The traditional setup means installing **official KDE Connect desktop + SyncTray
 
 ## Download and install (Full vs Slim)
 
-Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.9.0`**).
+Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.10.0`**).
 
 | Edition | Installer | Who is it for? |
 | --- | --- | --- |
-| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.9.0.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box, while phone notifications / clipboard / file transfer use the built-in Rust KDE Connect enabled in Settings (no official desktop app required) |
-| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.9.0.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing / KDE Connect installed |
+| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.10.0.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box, while phone notifications / clipboard / file transfer use the built-in Rust KDE Connect enabled in Settings (no official desktop app required) |
+| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.10.0.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing / KDE Connect installed |
 
 * **No administrator rights needed**: installs to `%LOCALAPPDATA%\MD3Notify` by default and adds Explorer's right-click **Send to → Send to phone** entry.
 * **Painless upgrades and switching**: both editions share the same directory; overwriting or switching editions automatically closes the old process and **fully preserves configuration and history** (switching from Full to Slim automatically removes the bundled third-party tools).
@@ -114,6 +114,8 @@ Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to d
 ## Settings layout (4 groups · 9 pages in the left navigation)
 
 Click **Settings...** in the tray to configure everything graphically (drag the window edges to resize, with the size remembered; click **Apply** to take effect immediately):
+
+**No manual needed for first-time use**: the Mirroring, Syncthing and KDE Connect pages each start with a numbered “First time?” guide card; the KDE page includes pending-pairing accept/reject, paired-device management (set send target, unpair), manual IP probe, device name, receive folder and log shortcuts. The external `kdeconnect-cli` settings are tucked into a collapsed Advanced/fallback section.
 
 * **Mirroring & display**: `Mirroring` / `Video & audio` / `Window & control`
 * **Notifications & system**: `Notification cards` (centralized source toggles, duration, 24 sounds, font size and 13 themes) / `System & appearance` (watched folders, notification takeover, clipboard & TXT file association, system font)

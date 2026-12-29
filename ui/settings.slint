@@ -3176,27 +3176,26 @@ export component SettingsWindow inherits Window {
                                     }
                                 }
                             }
-                            HorizontalLayout {
-                                spacing: 2px;
-                                height: 44px;
-                                ActionRow {
-                                    outer-bl: true;
-                                    title: "手动探测手机";
-                                    subtitle: "同一 Wi-Fi 广播找不到时填手机 IP";
-                                    FieldInput {
-                                        horizontal-stretch: 0;
-                                        width: 132px;
-                                        text <=> root.kde-builtin-probe-ip;
-                                        placeholder: "192.168.2.183";
-                                    }
-                                    SmallBtn {
-                                        width: 64px;
-                                        label: "连接";
-                                        clicked => { root.kde-builtin-probe(); }
-                                    }
+                            ActionRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "手动探测手机";
+                                subtitle: "同一 Wi-Fi 广播找不到时填手机 IP";
+                                FieldInput {
+                                    horizontal-stretch: 0;
+                                    width: 132px;
+                                    text <=> root.kde-builtin-probe-ip;
+                                    placeholder: "192.168.2.183";
+                                }
+                                SmallBtn {
+                                    width: 64px;
+                                    label: "连接";
+                                    clicked => { root.kde-builtin-probe(); }
                                 }
                             }
                             PathRow {
+                                outer-tl: true;
+                                outer-tr: true;
                                 title: "接收文件目录";
                                 subtitle: root.kde-builtin-receive-dir-effective != "" ? "当前：" + root.kde-builtin-receive-dir-effective : "留空使用默认目录";
                                 value <=> root.kde-builtin-receive-dir;

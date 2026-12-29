@@ -2109,6 +2109,7 @@ fn open_settings_window(
         window.set_theme_mode_index(theme_presets::theme_mode_index(&snap.theme_mode));
         window.set_theme_preset_index(theme_presets::preset_index(&snap.theme_preset));
         settings::apply_runtime_status(window, &snap, &notif_handle.status_text(), notif_handle.status_code());
+        sync_kde_builtin_ui(window, kde_builtin.borrow().as_ref(), &snap, base_dir);
         trigger_adb_refresh(window, aux);
         return;
     }
@@ -2129,6 +2130,7 @@ fn open_settings_window(
     settings::apply_runtime_status(&window, &startup_cfg, &notif_handle.status_text(), notif_handle.status_code());
     reset_kde_state(kde_state);
     reset_syncthing_page_state(syncthing_page);
+    sync_kde_builtin_ui(&window, kde_builtin.borrow().as_ref(), &startup_cfg, base_dir);
     trigger_adb_refresh(&window, aux);
 
     // 关于页：打开外部项目/开源引用链接（仅允许 https）
@@ -4727,6 +4729,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sendto_repaired = false;
     let mut editor_prewarmed = false;
     let mut startup_memory_logged = false;
+    let mut last_kde_ui_sig = String::new();
 
     poll_timer.start(
         TimerMode::Repeated,
@@ -5036,9 +5039,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 if theme_ticks % 4 == 0 {
-                    if let Some(win) = poll_settings_window.borrow().as_ref() {
-                        let cfg_now = poll_cfg.borrow();
-                        sync_kde_builtin_ui(&win, guard.as_ref(), &cfg_now, &poll_base_dir);
+                    let cfg_now = poll_cfg.borrow();
+                    let mut sig = String::new();
+                    if let Some(svc) = guard.as_ref() {
+                        for (id, name, connected) in svc.paired_devices() {
+                            sig.push_str(&format!("{}|{}|{};", id, name, connected));
+                        }
+                        for (id, name) in svc.pending_pairings() {
+                            sig.push_str(&format!("?{}|{};", id, name));
+                        }
+                        sig.push_str(&svc.receive_dir(&poll_base_dir.join("kde")).to_string_lossy());
+                    } else {
+                        sig.push_str("none;");
+                    }
+                    sig.push_str(cfg_now.kde_builtin_receive_dir.trim());
+                    sig.push('|');
+                    sig.push_str(cfg_now.kde_builtin_target_id.trim());
+                    if sig != last_kde_ui_sig {
+                        if let Some(win) = poll_settings_window.borrow().as_ref() {
+                            sync_kde_builtin_ui(win, guard.as_ref(), &cfg_now, &poll_base_dir);
+                            last_kde_ui_sig = sig;
+                        }
                     }
                 }
             }
