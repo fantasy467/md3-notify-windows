@@ -1,0 +1,91 @@
+name: Issue Notify
+
+on:
+  issues:
+    types: [opened, reopened, closed]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: ${{ github.event_name != 'issue_comment' || !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send Telegram notification
+        env:
+          TG_ISSUE_BOT_TOKEN: ${{ secrets.TG_ISSUE_BOT_TOKEN }}
+          TG_ISSUE_CHAT_ID: ${{ secrets.TG_ISSUE_CHAT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_JSON: ${{ toJson(github.event) }}
+          REPO: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          token = os.environ["TG_ISSUE_BOT_TOKEN"]
+          chat_id = os.environ["TG_ISSUE_CHAT_ID"]
+          event_name = os.environ["EVENT_NAME"]
+          event = json.loads(os.environ["EVENT_JSON"])
+          repo = os.environ["REPO"]
+          actor = (event.get("sender") or {}).get("login") or os.environ.get("ACTOR", "")
+
+          def clip(s, n=300):
+              s = (s or "").replace("\r\n", "\n").strip()
+              return s[:n] + "…" if len(s) > n else s
+
+          issue = event.get("issue") or {}
+          number = issue.get("number", "")
+          title = issue.get("title", "")
+          issue_url = issue.get("html_url", "")
+
+          if event_name == "issue_comment":
+              comment = event.get("comment") or {}
+              event_label = "新评论"
+              body = comment.get("body") or ""
+              link = comment.get("html_url") or issue_url
+          else:
+              event_label = {
+                  "opened": "新 Issue",
+                  "reopened": "重新打开",
+                  "closed": "已关闭",
+              }.get(event.get("action", ""), event.get("action", ""))
+              body = issue.get("body") or ""
+              link = issue_url
+
+          summary = clip(body) if body.strip() else "（无正文）"
+          text = "\n".join([
+              f"【{event_label}】{repo}",
+              f"Issue #{number}：{title}",
+              f"触发人：{actor}",
+              f"内容摘要：{summary}",
+              f"直达链接：{link}",
+          ])
+          payload = json.dumps({
+              "chat_id": chat_id,
+              "text": text,
+              "disable_web_page_preview": True,
+          }).encode("utf-8")
+          req = urllib.request.Request(
+              f"https://api.telegram.org/bot{token}/sendMessage",
+              data=payload,
+              headers={"Content-Type": "application/json"},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  result = json.loads(resp.read().decode("utf-8"))
+                  if not result.get("ok"):
+                      print("Telegram API error:", result.get("description", "unknown"))
+                      sys.exit(1)
+          except urllib.error.HTTPError as e:
+              detail = e.read().decode("utf-8", errors="replace").replace(token, "***")
+              print("Telegram HTTP error:", e.code, detail[:300])
+              sys.exit(1)
+          except Exception as e:
+              print("Notify failed:", str(e).replace(token, "***"))
+              sys.exit(1)
+          print("Notified:", event_label, f"{repo}#{number}")
+          PY
