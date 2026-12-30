@@ -100,14 +100,16 @@ component ToastSlotCard inherits Rectangle {
 
     changed height => { root.card-height-changed(root.info.id, self.height / 1px); }
 
-    // 动作按钮数量与每个按钮的最大宽度：单个右对齐；两个并排；三个等分宽度，
-    // 均保持右对齐并给正文/长标签省略留出空间。
+    // 动作按钮行与通知正文文字列左对齐（16px 卡片内边距 + 36px 图标 + 12px 间距 = 64px，
+    // 相对按钮行左缩进 48px），而不是对齐最左侧图标。
+    // 按钮数量与每个按钮的最大宽度：单个 148px 上限；两个并排；三个等分可用宽度，
+    // 给长标签省略留出空间，避免窄卡片溢出。
     property <int> action-count: (root.info.action1 != "" ? 1 : 0) + (root.info.action2 != "" ? 1 : 0) + (root.info.reply-available ? 1 : 0);
     property <length> action-max-width: root.action-count >= 3
-        ? (root.card-width - 32px - 12px) / 3
+        ? Math.min(148px, (root.card-width - 80px - 12px) / 3)
         : root.action-count == 2
-        ? (root.card-width - 32px - 6px) / 2
-        : 148px;
+        ? Math.min(148px, (root.card-width - 80px - 6px) / 2)
+        : Math.min(148px, root.card-width - 80px);
 
     shell := Rectangle {
         x: 0px;
@@ -273,8 +275,9 @@ component ToastSlotCard inherits Rectangle {
             if root.info.action1 != "" || root.info.action2 != "" || root.info.reply-available : HorizontalLayout {
                 width: parent.width - 32px;
                 height: 30px;
+                padding-left: 48px;
                 spacing: 6px;
-                alignment: end;
+                alignment: start;
 
                 if root.info.action1 != "" : ToastActionButton {
                     label: root.info.action1;
