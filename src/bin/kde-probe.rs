@@ -29,6 +29,8 @@ fn main() {
         auto_accept: false,
         auto_pair: true,
         receive_dir: None,
+        runcommand_enabled: false,
+        runcommand_commands: Vec::new(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {

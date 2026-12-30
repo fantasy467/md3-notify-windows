@@ -1,3 +1,4 @@
+use crate::kde::RunCommandEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -5,6 +6,106 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_HISTORY_MAX_ITEMS: usize = 50;
+
+/// 默认允许手机触发的远程命令（可在设置页 KDE Connect 中增删改）。
+pub fn default_run_command_entries() -> Vec<RunCommandEntry> {
+    vec![
+        RunCommandEntry {
+            key: "lock_screen".to_string(),
+            name: "锁屏".to_string(),
+            command: "rundll32.exe user32.dll,LockWorkStation".to_string(),
+        },
+        RunCommandEntry {
+            key: "open_notepad".to_string(),
+            name: "打开记事本".to_string(),
+            command: "notepad.exe".to_string(),
+        },
+        RunCommandEntry {
+            key: "open_calc".to_string(),
+            name: "打开计算器".to_string(),
+            command: "calc.exe".to_string(),
+        },
+        RunCommandEntry {
+            key: "open_explorer".to_string(),
+            name: "打开资源管理器".to_string(),
+            command: "explorer.exe".to_string(),
+        },
+    ]
+}
+
+/// 配置里的命令列表 → 设置页多行文本（每行 `名称=命令`）。
+pub fn run_commands_to_text(entries: &[RunCommandEntry]) -> String {
+    entries
+        .iter()
+        .filter(|e| !e.name.trim().is_empty() && !e.command.trim().is_empty())
+        .map(|e| format!("{}={}", e.name.trim(), e.command.trim()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn slugify_run_command_key(name: &str, index: usize) -> String {
+    let mut slug = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('_') {
+            slug.push('_');
+        }
+    }
+    let slug = slug.trim_matches('_');
+    if slug.is_empty() {
+        format!("cmd_{}", index + 1)
+    } else {
+        format!("cmd_{}", slug.chars().take(24).collect::<String>())
+    }
+}
+
+/// 解析设置页命令文本（每行 `名称=命令`，支持全角 `＝`；`#` 开头为注释）。
+/// 同名/同内容旧条目沿用原 key，删改后保持手机端已收藏/桌面快捷方式尽量稳定。
+/// 无效行直接忽略；仅列表中的命令会被接受执行。
+pub fn parse_run_commands_text(text: &str, previous: &[RunCommandEntry]) -> Vec<RunCommandEntry> {
+    let mut result: Vec<RunCommandEntry> = Vec::new();
+    let mut used_keys: Vec<String> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((idx, sep_len)) = line.char_indices().find_map(|(i, ch)| match ch {
+            '=' => Some((i, 1usize)),
+            '＝' => Some((i, ch.len_utf8())),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let name = line[..idx].trim();
+        let command = line[idx + sep_len..].trim();
+        if name.is_empty() || command.is_empty() {
+            continue;
+        }
+        let existing = previous
+            .iter()
+            .find(|e| e.name.trim() == name && e.command.trim() == command)
+            .or_else(|| previous.iter().find(|e| e.name.trim() == name));
+        let base_key = existing
+            .map(|e| e.key.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .unwrap_or_else(|| slugify_run_command_key(name, result.len()));
+        let mut key = base_key.clone();
+        let mut n = 2usize;
+        while used_keys.iter().any(|k| k == &key) {
+            key = format!("{base_key}_{n}");
+            n += 1;
+        }
+        used_keys.push(key.clone());
+        result.push(RunCommandEntry {
+            key,
+            name: name.to_string(),
+            command: command.to_string(),
+        });
+    }
+    result
+}
 
 /// 单个投屏设备的窗口位置（物理像素）
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -179,6 +280,10 @@ pub struct AppConfig {
     pub kde_builtin_clipboard_sync: bool,
     /// 内置 KDE 发送文件时优先使用的已配对设备 ID（留空自动选第一台已连接设备）
     pub kde_builtin_target_id: String,
+    /// 是否向手机开放 RunCommand 远程命令插件（默认关闭）
+    pub kde_runcommand_enabled: bool,
+    /// 允许手机触发的预定义命令列表（key/name/command）
+    pub kde_runcommand_commands: Vec<RunCommandEntry>,
     /// 设置页新手教程折叠状态：投屏 / KDE Connect / Syncthing（false = 展开）
     pub guide_scrcpy_collapsed: bool,
     pub guide_kde_collapsed: bool,
@@ -361,6 +466,8 @@ impl Default for AppConfig {
             kde_builtin_receive_dir: String::new(),
             kde_builtin_clipboard_sync: true,
             kde_builtin_target_id: String::new(),
+            kde_runcommand_enabled: false,
+            kde_runcommand_commands: default_run_command_entries(),
             guide_scrcpy_collapsed: false,
             guide_kde_collapsed: false,
             guide_syncthing_collapsed: false,

@@ -4027,6 +4027,8 @@ fn restart_kde_builtin_service(
         } else {
             Some(PathBuf::from(cfg.kde_builtin_receive_dir.trim()))
         },
+        runcommand_enabled: cfg.kde_runcommand_enabled,
+        runcommand_commands: cfg.kde_runcommand_commands.clone(),
     };
     match KdeService::start(opts) {
         Ok(svc) => {
@@ -5402,7 +5404,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     || old_cfg_snapshot.kde_builtin_device_name
                                         != new_cfg.kde_builtin_device_name
                                     || old_cfg_snapshot.kde_builtin_receive_dir
-                                        != new_cfg.kde_builtin_receive_dir;
+                                        != new_cfg.kde_builtin_receive_dir
+                                    || old_cfg_snapshot.kde_runcommand_enabled
+                                        != new_cfg.kde_runcommand_enabled
+                                    || old_cfg_snapshot.kde_runcommand_commands
+                                        != new_cfg.kde_runcommand_commands;
                                 if kde_restart_needed
                                     || (new_cfg.kde_builtin_enabled
                                         && poll_kde_builtin.borrow().is_none())

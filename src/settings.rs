@@ -440,6 +440,10 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_kde_builtin_receive_dir(SharedString::from(cfg.kde_builtin_receive_dir.as_str()));
     window.set_kde_builtin_clipboard_sync(cfg.kde_builtin_clipboard_sync);
     window.set_kde_builtin_target_id(SharedString::from(cfg.kde_builtin_target_id.as_str()));
+    window.set_kde_runcommand_enabled(cfg.kde_runcommand_enabled);
+    window.set_kde_runcommand_commands_text(SharedString::from(crate::config::run_commands_to_text(
+        &cfg.kde_runcommand_commands,
+    )));
     window.set_guide_scrcpy_collapsed(cfg.guide_scrcpy_collapsed);
     window.set_guide_kde_collapsed(cfg.guide_kde_collapsed);
     window.set_guide_syncthing_collapsed(cfg.guide_syncthing_collapsed);
@@ -738,6 +742,11 @@ pub fn read_config(window: &SettingsWindow, base: &AppConfig) -> AppConfig {
     cfg.kde_builtin_receive_dir = text(window.get_kde_builtin_receive_dir()).trim().to_string();
     cfg.kde_builtin_clipboard_sync = window.get_kde_builtin_clipboard_sync();
     cfg.kde_builtin_target_id = text(window.get_kde_builtin_target_id()).trim().to_string();
+    cfg.kde_runcommand_enabled = window.get_kde_runcommand_enabled();
+    cfg.kde_runcommand_commands = crate::config::parse_run_commands_text(
+        &text(window.get_kde_runcommand_commands_text()),
+        &base.kde_runcommand_commands,
+    );
 
     cfg
 }

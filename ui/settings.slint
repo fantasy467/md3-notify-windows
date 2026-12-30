@@ -1723,6 +1723,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> kde-builtin-receive-dir: "";
     in property <string> kde-builtin-receive-dir-effective: "";
     in-out property <string> kde-builtin-target-id: "";
+    in-out property <bool> kde-runcommand-enabled: false;
+    in-out property <string> kde-runcommand-commands-text: "";
     in-out property <string> kde-builtin-probe-ip: "";
     in property <[KdeBuiltinDeviceItem]> kde-builtin-devices: [];
     in property <[KdePendingPairItem]> kde-builtin-pending: [];
@@ -3126,7 +3128,7 @@ export component SettingsWindow inherits Window {
                                 "手机和电脑连同一个 Wi-Fi，勾选下方「启用内置 KDE Connect」，点右下角「应用」或「保存」。Windows 防火墙弹窗时点「允许访问」。",
                                 "手机 KDE Connect 会自动发现「MD3 Notify」并发起配对，在手机上点接受；如果手机先发起，会在下方「待确认配对请求」出现，点「接受」即可。配对后即可收通知、同步剪贴板、互传文件。"
                             ];
-                            tip: "找不到手机先检查：同一 Wi-Fi、防火墙已放行 md3-notify.exe、官方 KDE Connect 已退出；广播被路由器挡住时，可在下方填手机 IP 手动探测。手机通知权限需在手机 KDE Connect 中开启。注意：手机版 KDE Connect 自身发出的通知会被安卓端跳过，不会发送到电脑，这是手机 App 的固定行为。";
+                            tip: "找不到手机先检查：同一 Wi-Fi、防火墙已放行 md3-notify.exe、官方 KDE Connect 已退出；广播被路由器挡住时，可在下方填手机 IP 手动探测。手机通知权限需在手机 KDE Connect 中开启。注意：手机版 KDE Connect 自身发出的通知会被安卓端跳过，不会发送到电脑，这是手机 App 的固定行为。需要手机触发电脑命令时，在下方开启「允许手机运行电脑命令」并配置命令列表（默认关闭）。";
                         }
                     }
 
@@ -3163,6 +3165,31 @@ export component SettingsWindow inherits Window {
                                     label: "重启服务";
                                     clicked => { root.kde-builtin-restart(); }
                                 }
+                            }
+                        }
+                    }
+
+                    SettingGroup {
+                        title: "手机远程运行命令（RunCommand）";
+                        GroupBox {
+                            SwitchCell {
+                                outer-tl: true;
+                                outer-tr: true;
+                                title: "允许手机运行电脑命令";
+                                subtitle: "对应手机 KDE Connect 的「运行命令」插件；默认关闭，保存后自动重启服务";
+                                checked <=> root.kde-runcommand-enabled;
+                            }
+                            TextAreaRow {
+                                title: "允许的命令";
+                                subtitle: "每行一条：名称=命令；仅执行列表内命令，无效行忽略";
+                                value <=> root.kde-runcommand-commands-text;
+                                placeholder: "锁屏=rundll32.exe user32.dll,LockWorkStation\n打开记事本=notepad.exe";
+                            }
+                            ActionRow {
+                                outer-bl: true;
+                                outer-br: true;
+                                title: "安全提示";
+                                subtitle: "不接受手机端任意命令；不使用时请关闭上方开关";
                             }
                         }
                     }

@@ -12,10 +12,12 @@ use crypto::{
     make_client_config, make_server_config,
 };
 use if_addrs::IfAddr;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +32,7 @@ const MIN_TCP_PORT: u16 = 1716;
 const MAX_TCP_PORT: u16 = 1764;
 const MAX_LINE_BYTES: usize = 256 * 1024;
 
-const CAPABILITIES_IN: &[&str] = &[
+const CAPABILITIES_IN_BASE: &[&str] = &[
     "kdeconnect.ping",
     "kdeconnect.notification",
     "kdeconnect.notification.request",
@@ -40,7 +42,7 @@ const CAPABILITIES_IN: &[&str] = &[
     "kdeconnect.share.request.update",
 ];
 
-const CAPABILITIES_OUT: &[&str] = &[
+const CAPABILITIES_OUT_BASE: &[&str] = &[
     "kdeconnect.ping",
     "kdeconnect.notification.request",
     "kdeconnect.notification.action",
@@ -51,6 +53,34 @@ const CAPABILITIES_OUT: &[&str] = &[
     "kdeconnect.share.request.update",
 ];
 
+/// 动态能力列表：只有开启远程命令（RunCommand）开关时才向手机广播对应能力，
+/// 否则手机端 KDE Connect 会显示「此设备没有启用运行命令插件」。
+fn capabilities_in(runcommand_enabled: bool) -> Vec<&'static str> {
+    let mut caps = CAPABILITIES_IN_BASE.to_vec();
+    if runcommand_enabled {
+        caps.push("kdeconnect.runcommand.request");
+    }
+    caps
+}
+
+fn capabilities_out(runcommand_enabled: bool) -> Vec<&'static str> {
+    let mut caps = CAPABILITIES_OUT_BASE.to_vec();
+    if runcommand_enabled {
+        caps.push("kdeconnect.runcommand");
+        caps.push("kdeconnect.runcommand.output");
+    }
+    caps
+}
+
+/// 电脑端允许手机 KDE Connect「运行命令」插件触发的预定义命令。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RunCommandEntry {
+    pub key: String,
+    pub name: String,
+    pub command: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProbeOptions {
     pub data_dir: PathBuf,
@@ -59,6 +89,10 @@ pub struct ProbeOptions {
     pub auto_pair: bool,
     /// 接收手机文件时的保存目录；None 使用 `<data_dir>/received`
     pub receive_dir: Option<PathBuf>,
+    /// 是否向手机开放 RunCommand 远程命令插件（默认关闭）
+    pub runcommand_enabled: bool,
+    /// 允许手机触发的预定义命令；仅按 key 匹配，不接受手机端任意命令
+    pub runcommand_commands: Vec<RunCommandEntry>,
 }
 
 /// 内置 KDE Connect 服务向 MD3 Notify 主程序投递的事件。
@@ -138,6 +172,9 @@ struct Shared {
     pending_pair: HashMap<String, (u64, u64)>, // device_id -> (request timestamp, received at unix secs)
     pair_requested_at: HashMap<String, u64>,
     connecting: HashMap<String, u64>,
+    /// 正在执行的远程命令：id -> 取消标志（收到 stop 时置 true）
+    runcommand_cancels: HashMap<u32, Arc<AtomicBool>>,
+    runcommand_next_id: u32,
     events: Option<Sender<KdeEvent>>,
     running: Arc<AtomicBool>,
 }
@@ -275,7 +312,7 @@ fn identity_udp_packet(identity: &Identity, tcp_port: u16) -> Value {
     })
 }
 
-fn identity_connection_packet(identity: &Identity, target_id: &str) -> Value {
+fn identity_connection_packet(identity: &Identity, target_id: &str, runcommand_enabled: bool) -> Value {
     // 明文连接 identity 同样要带 deviceName/deviceType，否则 Android 端
     // isValidIdentityPacket 校验失败会直接关闭 TCP 连接（表现为 TLS 握手 ECONNRESET）。
     json!({
@@ -288,13 +325,13 @@ fn identity_connection_packet(identity: &Identity, target_id: &str) -> Value {
             "protocolVersion": PROTOCOL_VERSION,
             "targetDeviceId": target_id,
             "targetProtocolVersion": PROTOCOL_VERSION,
-            "incomingCapabilities": CAPABILITIES_IN,
-            "outgoingCapabilities": CAPABILITIES_OUT,
+            "incomingCapabilities": capabilities_in(runcommand_enabled),
+            "outgoingCapabilities": capabilities_out(runcommand_enabled),
         }
     })
 }
 
-fn identity_full_packet(identity: &Identity) -> Value {
+fn identity_full_packet(identity: &Identity, runcommand_enabled: bool) -> Value {
     json!({
         "id": 0,
         "type": "kdeconnect.identity",
@@ -303,8 +340,8 @@ fn identity_full_packet(identity: &Identity) -> Value {
             "protocolVersion": PROTOCOL_VERSION,
             "deviceName": identity.device_name,
             "deviceType": "desktop",
-            "incomingCapabilities": CAPABILITIES_IN,
-            "outgoingCapabilities": CAPABILITIES_OUT,
+            "incomingCapabilities": capabilities_in(runcommand_enabled),
+            "outgoingCapabilities": capabilities_out(runcommand_enabled),
         }
     })
 }
@@ -909,6 +946,13 @@ fn handle_packet(
                             .and_then(|p| p.device_name.clone())
                             .unwrap_or_else(|| peer_id.to_string());
                         let tx = shared_locked.events.clone();
+                        let command_list = if shared_locked.opts.runcommand_enabled {
+                            Some(runcommand_command_list_packet(
+                                &shared_locked.opts.runcommand_commands,
+                            ))
+                        } else {
+                            None
+                        };
                         drop(shared_locked);
                         if let Some(tx) = tx {
                             let _ =
@@ -919,6 +963,9 @@ fn handle_packet(
                             "type": "kdeconnect.pair",
                             "body": { "pair": true }
                         }));
+                        if let Some(packet) = command_list {
+                            replies.push(packet);
+                        }
                     } else {
                         shared_locked
                             .pending_pair
@@ -954,9 +1001,19 @@ fn handle_packet(
                         .and_then(|p| p.device_name.clone())
                         .unwrap_or_else(|| peer_id.to_string());
                     let tx = shared_locked.events.clone();
+                    let command_list = if shared_locked.opts.runcommand_enabled {
+                        Some(runcommand_command_list_packet(
+                            &shared_locked.opts.runcommand_commands,
+                        ))
+                    } else {
+                        None
+                    };
                     drop(shared_locked);
                     if let Some(tx) = tx {
                         let _ = tx.send(KdeEvent::Status(format!("配对成功：{dev_name}")));
+                    }
+                    if let Some(packet) = command_list {
+                        replies.push(packet);
                     }
                 }
             } else {
@@ -1129,9 +1186,336 @@ fn handle_packet(
                 "收到通知请求（来自 {peer_id}），当前探测版暂不转发本机通知"
             ));
         }
+        "kdeconnect.runcommand.request" => {
+            handle_runcommand_request(&body, peer_id, shared, logger, &mut replies);
+        }
         _ => {}
     }
     replies
+}
+
+
+fn runcommand_command_list_packet(commands: &[RunCommandEntry]) -> Value {
+    let mut map = serde_json::Map::new();
+    for entry in commands {
+        let key = entry.key.trim();
+        let command = entry.command.trim();
+        if key.is_empty() || command.is_empty() {
+            continue;
+        }
+        map.insert(
+            key.to_string(),
+            json!({
+                "name": entry.name.trim(),
+                "command": command,
+            }),
+        );
+    }
+    let command_list = Value::Object(map).to_string();
+    json!({
+        "id": 0,
+        "type": "kdeconnect.runcommand",
+        "body": {
+            "commandList": command_list,
+            "canAddCommand": false,
+        }
+    })
+}
+
+fn send_packet_to_peer(shared: &Arc<Mutex<Shared>>, peer_id: &str, packet: &Value) -> bool {
+    let tx = {
+        let st = shared.lock().unwrap();
+        st.connections.get(peer_id).map(|(_, tx)| tx.clone())
+    };
+    match tx {
+        Some(tx) => tx.send(packet.to_string()).is_ok(),
+        None => false,
+    }
+}
+
+fn spawn_runcommand_process(command: &str) -> io::Result<Child> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        ProcessCommand::new("cmd.exe")
+            .args(["/D", "/S", "/C", command])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    }
+    #[cfg(not(windows))]
+    {
+        ProcessCommand::new("sh")
+            .args(["-c", command])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    }
+}
+
+fn send_runcommand_output(
+    shared: &Arc<Mutex<Shared>>,
+    peer_id: &str,
+    id: u32,
+    is_stderr: bool,
+    batch: &mut Vec<String>,
+) {
+    if batch.is_empty() {
+        return;
+    }
+    let lines = std::mem::take(batch);
+    let (stdout, stderr) = if is_stderr {
+        (Vec::new(), lines)
+    } else {
+        (lines, Vec::new())
+    };
+    let packet = json!({
+        "id": 0,
+        "type": "kdeconnect.runcommand.output",
+        "body": {
+            "commandOutput": true,
+            "stdout": stdout,
+            "stderr": stderr,
+            "id": id,
+        }
+    });
+    let _ = send_packet_to_peer(shared, peer_id, &packet);
+}
+
+fn spawn_runcommand_reader<R: Read + Send + 'static>(
+    reader: R,
+    is_stderr: bool,
+    id: u32,
+    peer_id: String,
+    shared: Arc<Mutex<Shared>>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(reader);
+        let mut raw = Vec::new();
+        let mut batch: Vec<String> = Vec::new();
+        loop {
+            raw.clear();
+            match reader.read_until(b'\n', &mut raw) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let mut end = raw.len();
+                    if end > 0 && raw[end - 1] == b'\n' {
+                        end -= 1;
+                    }
+                    if end > 0 && raw[end - 1] == b'\r' {
+                        end -= 1;
+                    }
+                    batch.push(String::from_utf8_lossy(&raw[..end]).into_owned());
+                    if batch.len() >= 5 {
+                        send_runcommand_output(&shared, &peer_id, id, is_stderr, &mut batch);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        send_runcommand_output(&shared, &peer_id, id, is_stderr, &mut batch);
+    })
+}
+
+fn start_runcommand(
+    entry: &RunCommandEntry,
+    peer_id: &str,
+    shared: &Arc<Mutex<Shared>>,
+    logger: &Arc<Logger>,
+    replies: &mut Vec<Value>,
+) {
+    let id = {
+        let mut st = shared.lock().unwrap();
+        st.runcommand_next_id = st.runcommand_next_id.wrapping_add(1);
+        if st.runcommand_next_id == 0 {
+            st.runcommand_next_id = 1;
+        }
+        st.runcommand_next_id
+    };
+    replies.push(json!({
+        "id": 0,
+        "type": "kdeconnect.runcommand.output",
+        "body": {
+            "commandStarted": true,
+            "command": entry.command.clone(),
+            "id": id,
+        }
+    }));
+    let mut child = match spawn_runcommand_process(&entry.command) {
+        Ok(child) => child,
+        Err(err) => {
+            logger.log(format!(
+                "运行命令启动失败（来自 {peer_id}）：{}：{err}",
+                log_value_preview(&entry.command, 120)
+            ));
+            replies.push(json!({
+                "id": 0,
+                "type": "kdeconnect.runcommand.output",
+                "body": {
+                    "commandOutput": true,
+                    "stdout": [],
+                    "stderr": [format!("无法启动命令：{err}")],
+                    "id": id,
+                }
+            }));
+            replies.push(json!({
+                "id": 0,
+                "type": "kdeconnect.runcommand.output",
+                "body": {
+                    "commandFinished": true,
+                    "success": false,
+                    "exitCode": -1,
+                    "id": id,
+                }
+            }));
+            return;
+        }
+    };
+    logger.log(format!(
+        "手机 {peer_id} 触发运行命令：{}（{}）",
+        entry.name.trim(),
+        log_value_preview(&entry.command, 120)
+    ));
+    let cancel = Arc::new(AtomicBool::new(false));
+    shared
+        .lock()
+        .unwrap()
+        .runcommand_cancels
+        .insert(id, Arc::clone(&cancel));
+    let stdout_handle = child.stdout.take().map(|out| {
+        spawn_runcommand_reader(out, false, id, peer_id.to_string(), Arc::clone(shared))
+    });
+    let stderr_handle = child.stderr.take().map(|err| {
+        spawn_runcommand_reader(err, true, id, peer_id.to_string(), Arc::clone(shared))
+    });
+    let shared = Arc::clone(shared);
+    let logger = Arc::clone(logger);
+    let peer_id = peer_id.to_string();
+    let command_preview = log_value_preview(&entry.command, 80);
+    thread::spawn(move || {
+        let mut kill_sent = false;
+        let mut stopped = false;
+        let status = loop {
+            if !kill_sent && cancel.load(Ordering::Relaxed) {
+                kill_sent = true;
+                stopped = true;
+                let _ = child.kill();
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => thread::sleep(Duration::from_millis(50)),
+                Err(err) => {
+                    logger.log(format!("等待运行命令结束失败：{err}"));
+                    break None;
+                }
+            }
+        };
+        if let Some(handle) = stdout_handle {
+            let _ = handle.join();
+        }
+        if let Some(handle) = stderr_handle {
+            let _ = handle.join();
+        }
+        shared.lock().unwrap().runcommand_cancels.remove(&id);
+        let (success, exit_code) = match status {
+            Some(status) => (
+                !stopped && status.success(),
+                status.code().unwrap_or(if stopped { -1 } else { 1 }),
+            ),
+            None => (false, -1),
+        };
+        let packet = json!({
+            "id": 0,
+            "type": "kdeconnect.runcommand.output",
+            "body": {
+                "commandFinished": true,
+                "success": success,
+                "exitCode": exit_code,
+                "id": id,
+            }
+        });
+        let _ = send_packet_to_peer(&shared, &peer_id, &packet);
+        logger.log(format!(
+            "运行命令结束（{peer_id}）：{command_preview}（id={id} success={success} exitCode={exit_code}）"
+        ));
+    });
+}
+
+fn handle_runcommand_request(
+    body: &Value,
+    peer_id: &str,
+    shared: &Arc<Mutex<Shared>>,
+    logger: &Arc<Logger>,
+    replies: &mut Vec<Value>,
+) {
+    let (enabled, paired, commands) = {
+        let st = shared.lock().unwrap();
+        (
+            st.opts.runcommand_enabled,
+            st.trusted.contains_key(peer_id),
+            st.opts.runcommand_commands.clone(),
+        )
+    };
+    if !enabled {
+        logger.log(format!("收到运行命令请求（来自 {peer_id}），但电脑端未启用 RunCommand 插件"));
+        return;
+    }
+    if !paired {
+        logger.log(format!("收到未配对设备的运行命令请求（来自 {peer_id}），已忽略"));
+        return;
+    }
+    if body
+        .get("requestCommandList")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        let count = commands
+            .iter()
+            .filter(|c| !c.key.trim().is_empty() && !c.command.trim().is_empty())
+            .count();
+        logger.log(format!("已向 {peer_id} 发送运行命令列表（{count} 条）"));
+        replies.push(runcommand_command_list_packet(&commands));
+        return;
+    }
+    if let Some(key) = body
+        .get("key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        let Some(entry) = commands
+            .iter()
+            .find(|entry| entry.key.trim() == key && !entry.command.trim().is_empty())
+        else {
+            logger.log(format!("收到未配置的运行命令 key（来自 {peer_id}）：{key}"));
+            return;
+        };
+        start_runcommand(entry, peer_id, shared, logger, replies);
+        return;
+    }
+    if body.get("stop").and_then(Value::as_bool).unwrap_or(false) {
+        let cancels: Vec<Arc<AtomicBool>> = {
+            let st = shared.lock().unwrap();
+            st.runcommand_cancels.values().cloned().collect()
+        };
+        for cancel in &cancels {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        logger.log(format!(
+            "收到停止运行命令请求（来自 {peer_id}），已请求终止 {} 个命令",
+            cancels.len()
+        ));
+        return;
+    }
+    if body.get("setup").and_then(Value::as_bool).unwrap_or(false) {
+        logger.log(format!(
+            "手机请求打开运行命令设置（来自 {peer_id}）：请在 MD3 Notify 设置 → KDE Connect 中配置命令列表"
+        ));
+    }
 }
 
 fn register_connection(shared: &Arc<Mutex<Shared>>, peer_id: &str, tx: Sender<String>) -> u64 {
@@ -1235,6 +1619,22 @@ fn run_link<S: Read + Write>(
             logger.log(format!(
                 "已向 {peer_id} 发起配对请求，请在手机 KDE Connect 上点击接受"
             ));
+        }
+    }
+
+    if is_paired {
+        let list_packet = {
+            let st = shared.lock().unwrap();
+            if st.opts.runcommand_enabled {
+                Some(runcommand_command_list_packet(&st.opts.runcommand_commands))
+            } else {
+                None
+            }
+        };
+        if let Some(packet) = list_packet {
+            if let Err(e) = write_line(&mut stream, &packet) {
+                logger.log(format!("发送运行命令列表失败：{e}"));
+            }
         }
     }
 
@@ -1402,7 +1802,8 @@ fn handle_incoming_connection(
         logger.log(format!("入站 TLS 校验失败：{e}"));
         return;
     }
-    if let Err(e) = write_line(&mut tls, &identity_full_packet(&shared_identity)) {
+    let runcommand_enabled = shared.lock().unwrap().opts.runcommand_enabled;
+    if let Err(e) = write_line(&mut tls, &identity_full_packet(&shared_identity, runcommand_enabled)) {
         logger.log(format!("入站连接发送加密 identity 失败：{e}"));
         return;
     }
@@ -1452,10 +1853,13 @@ fn connect_to_peer(
     };
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
-    let shared_identity = shared.lock().unwrap().identity.clone();
+    let (shared_identity, runcommand_enabled) = {
+        let st = shared.lock().unwrap();
+        (st.identity.clone(), st.opts.runcommand_enabled)
+    };
     if let Err(e) = write_line(
         &mut tcp,
-        &identity_connection_packet(&shared_identity, &peer_id),
+        &identity_connection_packet(&shared_identity, &peer_id, runcommand_enabled),
     ) {
         logger.log(format!("发送明文 identity 失败：{e}"));
         return;
@@ -1487,7 +1891,7 @@ fn connect_to_peer(
         logger.log(format!("出站 TLS 校验失败：{e}"));
         return;
     }
-    if let Err(e) = write_line(&mut tls, &identity_full_packet(&shared_identity)) {
+    if let Err(e) = write_line(&mut tls, &identity_full_packet(&shared_identity, runcommand_enabled)) {
         logger.log(format!("出站连接发送加密 identity 失败：{e}"));
         return;
     }
@@ -1652,6 +2056,8 @@ fn start_node(
         pending_pair: HashMap::new(),
         pair_requested_at: HashMap::new(),
         connecting: HashMap::new(),
+        runcommand_cancels: HashMap::new(),
+        runcommand_next_id: 0,
         events,
         running: Arc::clone(&running),
     }));
@@ -1677,6 +2083,15 @@ fn start_node(
     } else {
         logger.log("自动接受手机发起的配对请求：未开启（由手机端接受电脑发起的配对请求）");
     }
+    logger.log(format!(
+        "RunCommand 远程命令插件：{}（{} 条命令）",
+        if opts.runcommand_enabled {
+            "已开启"
+        } else {
+            "未开启"
+        },
+        opts.runcommand_commands.len()
+    ));
 
     // TCP 服务线程（非阻塞 accept + 运行标志，禁用内置服务时可及时释放 1716 端口）
     {
