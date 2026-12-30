@@ -28,7 +28,7 @@
 
 传统装法要分别装 **官方 KDE Connect 桌面端 + SyncTrayzor（Syncthing 外壳）+ scrcpy**，再装 MD3 Notify：4 套程序、3 个托盘/自启软件、一堆常驻进程。2.10.0 起完整版一个安装包全接管：
 
-| 对比项 | 传统分开装 | MD3 Notify 2.12.0 完整版 | 省掉 |
+| 对比项 | 传统分开装 | MD3 Notify 2.13.0 完整版 | 省掉 |
 | --- | --- | --- | --- |
 | 安装包下载 | KDE Connect 97.9 MB + SyncTrayzor 92.6 MB + scrcpy 11.6 MB + MD3 Notify 精简版 10.6 MB ≈ 212.7 MB | 单个完整版 **30.05 MB** | **约 182 MB 下载** |
 | 实际磁盘占用 | KDE Connect 解包约 566 MB + SyncTrayzor 解压约 227 MB + scrcpy 26 MB + MD3 Notify 24 MB ≈ 843 MB | MD3 Notify 24 MB + 内置 syncthing.exe 35 MB + scrcpy 26 MB ≈ 86 MB（内置 KDE 无额外文件） | **约 750 MB 磁盘** |
@@ -45,12 +45,12 @@
 
 ## 下载与安装（完整版 vs 精简版）
 
-前往 [Releases](https://github.com/fantasy467/md3-notify-windows/releases) 下载最新安装包（当前最新：**`v2.12.0`**）。
+前往 [Releases](https://github.com/fantasy467/md3-notify-windows/releases) 下载最新安装包（当前最新：**`v2.13.0`**）。
 
 | 版本 | 安装包 | 适合谁 |
 | --- | --- | --- |
-| **完整版（新手推荐）** | `MD3Notify-Rust-Full-Setup-v2.12.0.exe` | 内置最新官方 **scrcpy v5.2** + **Syncthing v2.2.0**，装完即可用投屏和文件夹同步；手机通知/剪贴板/文件互传使用设置页的内置 Rust KDE Connect（无需安装官方桌面版） |
-| **精简版** | `MD3Notify-Rust-Slim-Setup-v2.12.0.exe` | 不附带第三方工具；适合只需要通知/剪贴板/TXT/关机，或电脑已装好 scrcpy / Syncthing / KDE Connect 的用户 |
+| **完整版（新手推荐）** | `MD3Notify-Rust-Full-Setup-v2.13.0.exe` | 内置最新官方 **scrcpy v5.2** + **Syncthing v2.2.0**，装完即可用投屏和文件夹同步；手机通知/剪贴板/文件互传使用设置页的内置 Rust KDE Connect（无需安装官方桌面版） |
+| **精简版** | `MD3Notify-Rust-Slim-Setup-v2.13.0.exe` | 不附带第三方工具；适合只需要通知/剪贴板/TXT/关机，或电脑已装好 scrcpy / Syncthing / KDE Connect 的用户 |
 
 * **免管理员安装**：默认装到 `%LOCALAPPDATA%\MD3Notify`，自动添加资源管理器右键「发送到 → 发送到手机」。
 * **无痛升级与切换**：两版共用目录，覆盖升级或互换时自动关闭旧进程并**完整保留配置与历史记录**（完整版换精简版会自动清理内置第三方工具）。
@@ -117,7 +117,7 @@
 
 点击托盘「设置...」即可图形化配置全部功能（支持拖动边缘缩放并记住大小，点「应用」立即生效）：
 
-**首次使用不用查教程**：投屏、Syncthing、KDE Connect 三个页面顶部都有编号步骤的「第一次用？」引导卡，直接照着做即可；KDE 页内置待配对请求接受/拒绝、已配对设备管理（设为发送目标、取消配对）、手动 IP 探测、设备名、接收文件目录与日志入口，外部 `kdeconnect-cli` 迁移到默认折叠的「高级/回退」里，不干扰新用户。
+**首次使用不用查教程**：投屏、Syncthing、KDE Connect 三个页面顶部都有编号步骤的「第一次用？」引导卡，直接照着做即可；教程卡可点击标题栏右侧「收起」折叠，折叠状态会立即保存，下次打开设置页保持收起，需要时点「展开」即可看回步骤；KDE 页内置待配对请求接受/拒绝、已配对设备管理（设为发送目标、取消配对）、手动 IP 探测、设备名、接收文件目录与日志入口，外部 `kdeconnect-cli` 迁移到默认折叠的「高级/回退」里，不干扰新用户。
 
 * **投屏与画面**：`投屏` / `画质与音频` / `窗口与控制`
 * **通知与系统**：`通知卡片`（集中管理来源开关、时长、24 种音效、字号与 13 套主题）/ `系统与外观`（监控目录、通知接管、剪贴板与 TXT 文件关联、系统字体）

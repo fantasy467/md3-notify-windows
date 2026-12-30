@@ -271,11 +271,14 @@ component SettingGroup inherits VerticalLayout {
     @children
 }
 
-// 页内新手引导卡片：浅主题底 + 编号步骤 + 补充提示，不额外弹窗打断用户
+// 页内新手引导卡片：浅主题底 + 编号步骤 + 补充提示，不额外弹窗打断用户。
+// 头部可点击收起/展开；折叠状态由配置持久化，手动收起后下次打开设置页保持折叠。
 component GuideCard inherits Rectangle {
     in property <string> title: "第一次用？";
     in property <[string]> steps: [];
     in property <string> tip: "";
+    in property <bool> collapsed: false;
+    callback toggled();
     horizontal-stretch: 1;
     height: guide-layout.preferred-height;
     background: Theme.secondary-container;
@@ -293,47 +296,97 @@ component GuideCard inherits Rectangle {
         padding-bottom: 10px;
         spacing: 7px;
 
-        MdText {
-            text: root.title;
-            type-size: 13px;
-            type-weight: Theme.type-label-large-weight;
-            color: Theme.on-secondary-container;
-            wrap: no-wrap;
-        }
-        for step[idx] in root.steps : HorizontalLayout {
-            spacing: 8px;
-            height: step-text.preferred-height;
-            Rectangle {
-                width: 20px;
-                height: 20px;
-                border-radius: 10px;
-                background: Theme.primary;
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 24px;
+            background: transparent;
+
+            HorizontalLayout {
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                spacing: 8px;
+                cross-axis-alignment: center;
+
                 MdText {
-                    width: 20px;
-                    height: 20px;
-                    text: (idx + 1);
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    type-size: 11px;
-                    type-weight: Theme.type-label-medium-weight;
-                    color: Theme.on-primary;
+                    horizontal-stretch: 1;
+                    text: root.title;
+                    type-size: 13px;
+                    type-weight: Theme.type-label-large-weight;
+                    color: Theme.on-secondary-container;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    width: toggle-label.preferred-width + 18px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: Theme.surface-container-lowest.with-alpha(0.65);
+
+                    toggle-label := MdText {
+                        x: 9px;
+                        y: 0px;
+                        width: parent.width - 18px;
+                        height: parent.height;
+                        text: root.collapsed ? "展开" : "收起";
+                        type-size: 11px;
+                        type-weight: Theme.type-label-medium-weight;
+                        color: Theme.primary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: no-wrap;
+                    }
                 }
             }
-            step-text := MdText {
-                horizontal-stretch: 1;
-                text: step;
-                type-size: 12px;
+
+            TouchArea {
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
+                mouse-cursor: pointer;
+                clicked => { root.toggled(); }
+            }
+        }
+
+        if !root.collapsed : VerticalLayout {
+            spacing: 7px;
+
+            for step[idx] in root.steps : HorizontalLayout {
+                spacing: 8px;
+                height: step-text.preferred-height;
+                Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: Theme.primary;
+                    MdText {
+                        width: 20px;
+                        height: 20px;
+                        text: (idx + 1);
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        type-size: 11px;
+                        type-weight: Theme.type-label-medium-weight;
+                        color: Theme.on-primary;
+                    }
+                }
+                step-text := MdText {
+                    horizontal-stretch: 1;
+                    text: step;
+                    type-size: 12px;
+                    color: Theme.on-secondary-container;
+                    wrap: word-wrap;
+                    horizontal-alignment: left;
+                }
+            }
+            if root.tip != "" : MdText {
+                text: root.tip;
+                type-size: 11px;
                 color: Theme.on-secondary-container;
                 wrap: word-wrap;
                 horizontal-alignment: left;
             }
-        }
-        if root.tip != "" : MdText {
-            text: root.tip;
-            type-size: 11px;
-            color: Theme.on-secondary-container;
-            wrap: word-wrap;
-            horizontal-alignment: left;
         }
     }
 }
@@ -1459,6 +1512,10 @@ export component SettingsWindow inherits Window {
     in-out property <int> current-tab: 0;
     in property <string> app-version: "v2.7.3";
     // ── 关于页：检查更新状态 ──────────────────────────────────────────────
+    // ── 新手教程折叠状态（持久化到配置，收起后下次打开保持收起）──────────
+    in-out property <bool> guide-scrcpy-collapsed: false;
+    in-out property <bool> guide-kde-collapsed: false;
+    in-out property <bool> guide-syncthing-collapsed: false;
     in property <string> update-status: "点「检查更新」获取最新版本";
     in property <string> update-release-url: "";
     in property <bool> update-checking: false;
@@ -1775,6 +1832,7 @@ export component SettingsWindow inherits Window {
     callback open-url(string);
     callback open-third-party-notices();
     callback check-update();
+    callback guide-collapsed-changed(int, bool);
 
     private property <[string]> render-driver-options: [
         "默认（自动）", "Direct3D (direct3d)", "Direct3D 11 (direct3d11)", "Direct3D 12 (direct3d12)",
@@ -1944,6 +2002,11 @@ export component SettingsWindow inherits Window {
                         title: "第一次用？三步搞定";
                         GuideCard {
                             title: "从零开始把手机投到电脑";
+                            collapsed: root.guide-scrcpy-collapsed;
+                            toggled => {
+                                root.guide-scrcpy-collapsed = !root.guide-scrcpy-collapsed;
+                                root.guide-collapsed-changed(0, root.guide-scrcpy-collapsed);
+                            }
                             steps: [
                                 "手机打开「设置 → 关于手机」，连续点击「版本号」7 次开启开发者选项；再进入「开发者选项」打开「USB 调试」。",
                                 "用数据线连接电脑，手机弹出「允许 USB 调试」时勾选「始终允许」并点确定；回到本页点下方「刷新设备」，应能看到已连接设备。",
@@ -3053,12 +3116,17 @@ export component SettingsWindow inherits Window {
                         title: "第一次用？三步搞定";
                         GuideCard {
                             title: "不用装官方桌面版，直接用手机 KDE Connect";
+                            collapsed: root.guide-kde-collapsed;
+                            toggled => {
+                                root.guide-kde-collapsed = !root.guide-kde-collapsed;
+                                root.guide-collapsed-changed(5, root.guide-kde-collapsed);
+                            }
                             steps: [
                                 "手机安装官方 KDE Connect（推荐 Shizuku 版，支持 Android 10+ 后台同步剪贴板）。电脑不要再启动官方 KDE Connect 桌面版：如果装过，请退出或卸载，避免占用 UDP 1716。",
                                 "手机和电脑连同一个 Wi-Fi，勾选下方「启用内置 KDE Connect」，点右下角「应用」或「保存」。Windows 防火墙弹窗时点「允许访问」。",
                                 "手机 KDE Connect 会自动发现「MD3 Notify」并发起配对，在手机上点接受；如果手机先发起，会在下方「待确认配对请求」出现，点「接受」即可。配对后即可收通知、同步剪贴板、互传文件。"
                             ];
-                            tip: "找不到手机先检查：同一 Wi-Fi、防火墙已放行 md3-notify.exe、官方 KDE Connect 已退出；广播被路由器挡住时，可在下方填手机 IP 手动探测。手机通知权限需在手机 KDE Connect 中开启。";
+                            tip: "找不到手机先检查：同一 Wi-Fi、防火墙已放行 md3-notify.exe、官方 KDE Connect 已退出；广播被路由器挡住时，可在下方填手机 IP 手动探测。手机通知权限需在手机 KDE Connect 中开启。注意：手机版 KDE Connect 自身发出的通知会被安卓端跳过，不会发送到电脑，这是手机 App 的固定行为。";
                         }
                     }
 
@@ -3372,6 +3440,11 @@ export component SettingsWindow inherits Window {
                         title: "第一次用？四步搞定";
                         GuideCard {
                             title: "手机和电脑双向同步文件夹";
+                            collapsed: root.guide-syncthing-collapsed;
+                            toggled => {
+                                root.guide-syncthing-collapsed = !root.guide-syncthing-collapsed;
+                                root.guide-collapsed-changed(6, root.guide-syncthing-collapsed);
+                            }
                             steps: [
                                 "手机安装 Syncthing（推荐 Syncthing-Fork）；电脑用完整版已自带 syncthing.exe，精简版请先安装 Syncthing，或在上方「服务与路径」填写 syncthing.exe 路径。",
                                 "在「服务与路径」确认 Syncthing 已运行，点「二维码」让手机 Syncthing 扫码添加，或点「复制 ID」后到手机「设备 → +」粘贴本机 Device ID 发起配对。",

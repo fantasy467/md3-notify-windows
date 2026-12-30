@@ -440,6 +440,9 @@ pub fn populate_window(window: &SettingsWindow, cfg: &AppConfig, autostart: bool
     window.set_kde_builtin_receive_dir(SharedString::from(cfg.kde_builtin_receive_dir.as_str()));
     window.set_kde_builtin_clipboard_sync(cfg.kde_builtin_clipboard_sync);
     window.set_kde_builtin_target_id(SharedString::from(cfg.kde_builtin_target_id.as_str()));
+    window.set_guide_scrcpy_collapsed(cfg.guide_scrcpy_collapsed);
+    window.set_guide_kde_collapsed(cfg.guide_kde_collapsed);
+    window.set_guide_syncthing_collapsed(cfg.guide_syncthing_collapsed);
 
     window.set_kde_device_labels(slint::ModelRc::new(slint::VecModel::from(Vec::<SharedString>::new())));
     window.set_kde_device_index(-1);

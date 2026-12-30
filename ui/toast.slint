@@ -38,11 +38,14 @@ export struct ToastSlotInfo {
 }
 
 // Toast 卡片底部动作按钮（最多两个通知动作 + 回复）
+// 按钮最大宽度由按钮行按数量均分，避免 2～3 个按钮在窄卡片里溢出；
+// 单按钮保持原 148px 上限。
 component ToastActionButton inherits Rectangle {
     in property <string> label: "";
+    in property <length> max-button-width: 148px;
     callback clicked();
     height: 30px;
-    width: Math.min(148px, Math.max(56px, action-label.preferred-width + 24px));
+    width: Math.min(root.max-button-width, Math.max(56px, action-label.preferred-width + 24px));
     border-radius: 8px;
     background: Theme.secondary-container;
     clip: true;
@@ -96,6 +99,15 @@ component ToastSlotCard inherits Rectangle {
     clip: false;
 
     changed height => { root.card-height-changed(root.info.id, self.height / 1px); }
+
+    // 动作按钮数量与每个按钮的最大宽度：单个右对齐；两个并排；三个等分宽度，
+    // 均保持右对齐并给正文/长标签省略留出空间。
+    property <int> action-count: (root.info.action1 != "" ? 1 : 0) + (root.info.action2 != "" ? 1 : 0) + (root.info.reply-available ? 1 : 0);
+    property <length> action-max-width: root.action-count >= 3
+        ? (root.card-width - 32px - 12px) / 3
+        : root.action-count == 2
+        ? (root.card-width - 32px - 6px) / 2
+        : 148px;
 
     shell := Rectangle {
         x: 0px;
@@ -262,18 +274,21 @@ component ToastSlotCard inherits Rectangle {
                 width: parent.width - 32px;
                 height: 30px;
                 spacing: 6px;
-                alignment: start;
+                alignment: end;
 
                 if root.info.action1 != "" : ToastActionButton {
                     label: root.info.action1;
+                    max-button-width: root.action-max-width;
                     clicked => { root.card-action(root.info.id, 0); }
                 }
                 if root.info.action2 != "" : ToastActionButton {
                     label: root.info.action2;
+                    max-button-width: root.action-max-width;
                     clicked => { root.card-action(root.info.id, 1); }
                 }
                 if root.info.reply-available : ToastActionButton {
                     label: "回复";
+                    max-button-width: root.action-max-width;
                     clicked => { root.card-action(root.info.id, 2); }
                 }
             }

@@ -2473,6 +2473,50 @@ fn open_settings_window(
         });
     }
 
+    // 新手教程折叠状态：点击收起/展开后即时持久化，下次打开设置页保持相同状态
+    {
+        let cfg = Rc::clone(cfg);
+        let toasts = Rc::clone(toasts);
+        let base_dir = base_dir.to_path_buf();
+        let weak = weak.clone();
+        window.on_guide_collapsed_changed(move |which, collapsed| {
+            let mut c = cfg.borrow_mut();
+            let previous = match which {
+                0 => std::mem::replace(&mut c.guide_scrcpy_collapsed, collapsed),
+                5 => std::mem::replace(&mut c.guide_kde_collapsed, collapsed),
+                6 => std::mem::replace(&mut c.guide_syncthing_collapsed, collapsed),
+                _ => return,
+            };
+            if previous == collapsed {
+                return;
+            }
+            if let Err(err) = c.save(&base_dir) {
+                match which {
+                    0 => c.guide_scrcpy_collapsed = previous,
+                    5 => c.guide_kde_collapsed = previous,
+                    6 => c.guide_syncthing_collapsed = previous,
+                    _ => {}
+                }
+                drop(c);
+                if let Some(win) = weak.upgrade() {
+                    match which {
+                        0 => win.set_guide_scrcpy_collapsed(previous),
+                        5 => win.set_guide_kde_collapsed(previous),
+                        6 => win.set_guide_syncthing_collapsed(previous),
+                        _ => {}
+                    }
+                }
+                toasts.show_toned(
+                    "保存教程折叠状态失败",
+                    &format!("写入 md3_config.json 失败：{err}"),
+                    "error",
+                    3600,
+                    2,
+                );
+            }
+        });
+    }
+
     // 外观与主题：点击深浅模式/主题色立即持久化并全局热生效，无需重启
     {
         let cfg = Rc::clone(cfg);

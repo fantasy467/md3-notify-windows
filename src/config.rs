@@ -179,6 +179,10 @@ pub struct AppConfig {
     pub kde_builtin_clipboard_sync: bool,
     /// 内置 KDE 发送文件时优先使用的已配对设备 ID（留空自动选第一台已连接设备）
     pub kde_builtin_target_id: String,
+    /// 设置页新手教程折叠状态：投屏 / KDE Connect / Syncthing（false = 展开）
+    pub guide_scrcpy_collapsed: bool,
+    pub guide_kde_collapsed: bool,
+    pub guide_syncthing_collapsed: bool,
     /// 设置窗口上次关闭时的大小（物理像素），下次打开恢复并居中
     pub settings_window_w: Option<i32>,
     pub settings_window_h: Option<i32>,
@@ -357,6 +361,9 @@ impl Default for AppConfig {
             kde_builtin_receive_dir: String::new(),
             kde_builtin_clipboard_sync: true,
             kde_builtin_target_id: String::new(),
+            guide_scrcpy_collapsed: false,
+            guide_kde_collapsed: false,
+            guide_syncthing_collapsed: false,
             settings_window_w: None,
             settings_window_h: None,
             editor_window_w: None,
