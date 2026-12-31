@@ -28,7 +28,7 @@ If you use a **Windows PC + Android phone**, MD3 Notify connects the whole cross
 
 The traditional setup means installing **official KDE Connect desktop + SyncTrayzor (Syncthing wrapper) + scrcpy** separately, plus MD3 Notify: four apps, three tray/auto-start apps and a pile of background processes. Starting with 2.10.0, the Full installer takes over all of them:
 
-| Item | Traditional separate setup | MD3 Notify 2.14.0 Full | Saved |
+| Item | Traditional separate setup | MD3 Notify 2.15.0 Full | Saved |
 | --- | --- | --- | --- |
 | Download / installer size | KDE Connect 97.9 MB + SyncTrayzor 92.6 MB + scrcpy 11.6 MB + MD3 Notify Slim 10.6 MB ≈ 212.7 MB | Single Full installer **30.05 MB** | **~182 MB download** |
 | Actual disk usage | KDE Connect unpacked ~566 MB + SyncTrayzor extracted ~227 MB + scrcpy 26 MB + MD3 Notify 24 MB ≈ 843 MB | MD3 Notify 24 MB + bundled syncthing.exe 35 MB + scrcpy 26 MB ≈ 86 MB (built-in KDE adds no files) | **~750 MB disk** |
@@ -45,12 +45,12 @@ The traditional setup means installing **official KDE Connect desktop + SyncTray
 
 ## Download and install (Full vs Slim)
 
-Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.14.0`**).
+Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to download the latest installer (current: **`v2.15.0`**).
 
 | Edition | Installer | Who is it for? |
 | --- | --- | --- |
-| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.14.0.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box, while phone notifications / clipboard / file transfer use the built-in Rust KDE Connect enabled in Settings (no official desktop app required) |
-| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.14.0.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing / KDE Connect installed |
+| **Full (recommended for beginners)** | `MD3Notify-Rust-Full-Setup-v2.15.0.exe` | Bundles the latest official **scrcpy v5.2** + **Syncthing v2.2.0**; mirroring and folder sync work out of the box, while phone notifications / clipboard / file transfer use the built-in Rust KDE Connect enabled in Settings (no official desktop app required) |
+| **Slim** | `MD3Notify-Rust-Slim-Setup-v2.15.0.exe` | No third-party tools bundled; for users who only need notifications / clipboard / TXT / shutdown, or already have scrcpy / Syncthing / KDE Connect installed |
 
 * **No administrator rights needed**: installs to `%LOCALAPPDATA%\MD3Notify` by default and adds Explorer's right-click **Send to → Send to phone** entry.
 * **Painless upgrades and switching**: both editions share the same directory; overwriting or switching editions automatically closes the old process and **fully preserves configuration and history** (switching from Full to Slim automatically removes the bundled third-party tools).
@@ -90,7 +90,7 @@ Go to [Releases](https://github.com/fantasy467/md3-notify-windows/releases) to d
   * **A persistent MD3E morphing loading card appears instantly at 0ms** (showing file name and size); submission runs silently and asynchronously in the background, with zero console windows and no spinning cursor;
   * While sending, the card title updates in place with a live percentage (about every 2 seconds); on completion **the same card changes in place to a green success or red error message**.
 * **Phone → PC**: in the phone gallery, file manager or any app, tap **Share → KDE Connect → send to PC**, and the file arrives on the PC just as quickly.
-* The built-in KDE page supports **accepting/rejecting pairing requests, paired-device management (send target, unpair), manual IP probe, device name, receive folder, restart, log and receive-folder shortcuts**, plus **remote commands from phone (RunCommand)**: off by default; enable it and edit the whitelist as `name=command` lines (Lock screen, Notepad, Calculator and Explorer are included by default), then the phone's Run Command plugin can fetch the list and receive live output — only commands in the list are executed; the external Microsoft Store KDE Connect fallback (`kdeconnect-cli`) stays collapsed under Advanced/fallback.
+* The built-in KDE page supports **accepting/rejecting pairing requests, paired-device management (send target, unpair), manual IP probe, device name, receive folder, restart, log and receive-folder shortcuts**, plus **remote commands from phone (RunCommand)**: off by default; enable it and edit the whitelist as `name=command` lines (21 presets included: Lock screen, shut down now / in 10, 30 or 60 minutes, cancel shutdown, restart, sign out, sleep, plus Notepad, Calculator, Explorer, Paint, Task Manager, Control Panel, Windows Settings, Downloads/Desktop folders, screen snip, PowerShell and Command Prompt), then the phone's Run Command plugin can fetch the list and receive live output — only commands in the list are executed; the external Microsoft Store KDE Connect fallback (`kdeconnect-cli`) stays collapsed under Advanced/fallback.
 
 ### 4. Two-way Syncthing folder sync (custom directories, no SyncTrayzor)
 

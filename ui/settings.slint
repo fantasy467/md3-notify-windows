@@ -3183,7 +3183,7 @@ export component SettingsWindow inherits Window {
                                 title: "允许的命令";
                                 subtitle: "每行一条：名称=命令；仅执行列表内命令，无效行忽略";
                                 value <=> root.kde-runcommand-commands-text;
-                                placeholder: "锁屏=rundll32.exe user32.dll,LockWorkStation\n打开记事本=notepad.exe";
+                                placeholder: "10分钟后关机=shutdown /s /t 600\n打开记事本=notepad.exe";
                             }
                             ActionRow {
                                 outer-bl: true;

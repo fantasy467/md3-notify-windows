@@ -9,29 +9,40 @@ pub const DEFAULT_HISTORY_MAX_ITEMS: usize = 50;
 
 /// 默认允许手机触发的远程命令（可在设置页 KDE Connect 中增删改）。
 pub fn default_run_command_entries() -> Vec<RunCommandEntry> {
+    let entry = |key: &str, name: &str, command: &str| RunCommandEntry {
+        key: key.to_string(),
+        name: name.to_string(),
+        command: command.to_string(),
+    };
     vec![
-        RunCommandEntry {
-            key: "lock_screen".to_string(),
-            name: "锁屏".to_string(),
-            command: "rundll32.exe user32.dll,LockWorkStation".to_string(),
-        },
-        RunCommandEntry {
-            key: "open_notepad".to_string(),
-            name: "打开记事本".to_string(),
-            command: "notepad.exe".to_string(),
-        },
-        RunCommandEntry {
-            key: "open_calc".to_string(),
-            name: "打开计算器".to_string(),
-            command: "calc.exe".to_string(),
-        },
-        RunCommandEntry {
-            key: "open_explorer".to_string(),
-            name: "打开资源管理器".to_string(),
-            command: "explorer.exe".to_string(),
-        },
+        entry("lock_screen", "锁屏", "rundll32.exe user32.dll,LockWorkStation"),
+        entry("shutdown_now", "立即关机", "shutdown /s /t 0"),
+        entry("restart_now", "重启电脑", "shutdown /r /t 0"),
+        entry("shutdown_10m", "10分钟后关机", "shutdown /s /t 600"),
+        entry("shutdown_30m", "30分钟后关机", "shutdown /s /t 1800"),
+        entry("shutdown_60m", "60分钟后关机", "shutdown /s /t 3600"),
+        entry("shutdown_cancel", "取消定时关机", "shutdown /a"),
+        entry("logoff", "注销当前用户", "shutdown /l"),
+        entry("sleep", "睡眠", "rundll32.exe powrprof.dll,SetSuspendState 0,1,0"),
+        entry("open_notepad", "打开记事本", "notepad.exe"),
+        entry("open_calc", "打开计算器", "calc.exe"),
+        entry("open_explorer", "打开资源管理器", "explorer.exe"),
+        entry("open_paint", "打开画图", "start \"\" mspaint.exe"),
+        entry("open_taskmgr", "打开任务管理器", "start \"\" taskmgr.exe"),
+        entry("open_control", "打开控制面板", "start \"\" control.exe"),
+        entry("open_settings", "打开 Windows 设置", "start \"\" ms-settings:"),
+        entry("open_downloads", "打开下载文件夹", "explorer.exe shell:Downloads"),
+        entry("open_desktop", "打开桌面文件夹", "explorer.exe shell:Desktop"),
+        entry("open_snipping", "截图（框选）", "start \"\" ms-screenclip:"),
+        entry("open_powershell", "打开 PowerShell", "start \"\" powershell.exe"),
+        entry("open_cmd", "打开命令提示符", "start \"\" cmd.exe"),
     ]
 }
+
+/// 远程命令预设版本：0 = v2.14.0 旧配置（只有 4 条默认命令），1 = 扩充后的完整预设列表。
+const RUNCOMMAND_PRESETS_VERSION: u32 = 1;
+/// v2.14.0 旧预设的 key：迁移时只给旧配置追加新增预设，不复活用户主动删掉的旧命令。
+const LEGACY_RUNCOMMAND_KEYS: &[&str] = &["lock_screen", "open_notepad", "open_calc", "open_explorer"];
 
 /// 配置里的命令列表 → 设置页多行文本（每行 `名称=命令`）。
 pub fn run_commands_to_text(entries: &[RunCommandEntry]) -> String {
@@ -284,6 +295,8 @@ pub struct AppConfig {
     pub kde_runcommand_enabled: bool,
     /// 允许手机触发的预定义命令列表（key/name/command）
     pub kde_runcommand_commands: Vec<RunCommandEntry>,
+    /// 远程命令预设列表版本（用于升级时给旧配置补齐新增默认命令）
+    pub kde_runcommand_presets_version: u32,
     /// 设置页新手教程折叠状态：投屏 / KDE Connect / Syncthing（false = 展开）
     pub guide_scrcpy_collapsed: bool,
     pub guide_kde_collapsed: bool,
@@ -468,6 +481,7 @@ impl Default for AppConfig {
             kde_builtin_target_id: String::new(),
             kde_runcommand_enabled: false,
             kde_runcommand_commands: default_run_command_entries(),
+            kde_runcommand_presets_version: 0,
             guide_scrcpy_collapsed: false,
             guide_kde_collapsed: false,
             guide_syncthing_collapsed: false,
@@ -500,6 +514,22 @@ impl AppConfig {
         }
         cfg.theme_mode = crate::theme_presets::normalize_theme_mode(&cfg.theme_mode).to_string();
         cfg.theme_preset = crate::theme_presets::normalize_preset_id(&cfg.theme_preset).to_string();
+        if cfg.kde_runcommand_presets_version < RUNCOMMAND_PRESETS_VERSION {
+            // v2.14.0 升级：保留用户已有/改过的命令与旧预设的删除状态，只追加本次新增的默认命令。
+            for preset in default_run_command_entries() {
+                if LEGACY_RUNCOMMAND_KEYS.contains(&preset.key.as_str()) {
+                    continue;
+                }
+                if !cfg
+                    .kde_runcommand_commands
+                    .iter()
+                    .any(|existing| existing.key.trim() == preset.key)
+                {
+                    cfg.kde_runcommand_commands.push(preset);
+                }
+            }
+            cfg.kde_runcommand_presets_version = RUNCOMMAND_PRESETS_VERSION;
+        }
         cfg
     }
 
